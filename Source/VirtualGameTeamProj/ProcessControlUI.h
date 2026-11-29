@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "ProcessControlTypes.h"
 #include "ProcessRecipe.h"
+#include "PlantSimulationMode.h"
 #include "Types/SlateEnums.h"
 #include "ProcessControlUI.generated.h"
 class UUserWidget;
@@ -26,6 +27,8 @@ public:
     UFUNCTION() void ToggleParticleSettings();
     UFUNCTION() void ApplyParticleSettings();
     UFUNCTION() void ClearParticleDraft();
+    UFUNCTION() void SelectFormalSimulation();
+    UFUNCTION() void SelectSimplifiedSimulation();
     UFUNCTION() void ToggleOperatorDetails();
     UFUNCTION() void ToggleIndividualSettings();
     UFUNCTION() void ToggleRecipes();
@@ -67,6 +70,7 @@ public:
 private:
     bool OperatorLayoutBuilt=false,OperatorDetailsOpen=false,IndividualSettingsOpen=false;
     bool ParticleSettingsOpen=false;
+    EPlantSimulationMode ParticleModeDraft=EPlantSimulationMode::Formal;
     FString ParticleSettingsMessage;
     UPROPERTY(Transient) TObjectPtr<UBorder> ParticleSettingsPanel;
     UPROPERTY(Transient) TArray<TObjectPtr<UProcessNumericField>> ParticleCountFields;
