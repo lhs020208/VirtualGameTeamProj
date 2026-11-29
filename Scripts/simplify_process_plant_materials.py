@@ -3,7 +3,7 @@ import json, re
 from pathlib import Path
 import unreal as u
 ROOT='/Game/ProcessPlant_20261029'
-OUT=Path('D:/GitHub/VirtualGameTeamProj/Docs/ProcessPlant_20261029')
+OUT=Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/ProcessPlant_20261029')
 world=u.get_editor_subsystem(u.UnrealEditorSubsystem).get_editor_world()
 assert world.get_path_name().startswith(ROOT+'/L_ProcessPlant_Assembly.'), 'Open the new plant level first'
 source=json.loads((OUT/'source_fbx_inventory.json').read_text(encoding='utf-8'))

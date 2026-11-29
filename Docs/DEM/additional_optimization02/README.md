@@ -87,8 +87,8 @@ GPU 이벤트 총시간을 두 반복에 걸쳐 합산한 비중:
 - 확장한 `optimization_granular_gpu` 시험 통과: 접촉/벽 궤적 비교, shaft 투영 입력, 계측 횟수, Reset, 잘못된 설정 거부 및 기존 시험.
 - 6회 모두 초기 상태 바이트 동일, 50,000개 및 그룹별 25,000개 유지, 질량 64.8kg, 유한값 유지.
 - 최종 최대 겹침/반지름: 0.02945–0.07398 (기준 ≤0.1).
-- 원본 수치·코드/바이너리 SHA: [measurement.json](measurement.json). 각 실행 디렉터리에 trace·최종 위치·계측 JSON을 보존했다. 최초 위치는 작업 01의 고정 파일을 참조한다.
-- 보존 자산·설정 변경 없음: [frozen_check.json](frozen_check.json).
+- 원본 수치·코드/바이너리 SHA: [measurement.json](../../../LocalArtifacts/Docs/DEM/additional_optimization02/measurement.json). 각 실행 디렉터리에 trace·최종 위치·계측 JSON을 보존했다. 최초 위치는 작업 01의 고정 파일을 참조한다.
+- 보존 자산·설정 변경 없음: [frozen_check.json](../../../LocalArtifacts/Docs/DEM/additional_optimization02/frozen_check.json).
 
-- 언리얼 `Powder.*` 자동화 시험 **19/19 통과**: [tests/index.json](tests/index.json).
+- 언리얼 `Powder.*` 자동화 시험 **19/19 통과**: [tests/index.json](../../../LocalArtifacts/Docs/DEM/additional_optimization02/tests/index.json).
 - 최종 벽 침투 최대 5.68e-08m, 날개 침투 최대 6.8e-08m (기준 각각 ≤0.0001m).

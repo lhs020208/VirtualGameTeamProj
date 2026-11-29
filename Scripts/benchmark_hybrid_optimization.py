@@ -3,14 +3,14 @@ from pathlib import Path
 import subprocess,json,statistics
 import numpy as np
 root=Path(__file__).resolve().parents[1]
-out=root/'Docs/ProcessPlantPhysics/hybrid/optimization'
+out=root/'LocalArtifacts/Docs/ProcessPlantPhysics/hybrid/optimization'
 exe=root/'Intermediate/PowderCore/Release/plant_bench.exe'
 reference_exe=root/'Intermediate/HybridOptimization/reference_bin/plant_bench.exe'
 assert reference_exe.exists(), 'Build the preserved pre-optimization kernel reference executable first'
 baseline=root/'Intermediate/HybridOptimization/baseline'
 candidate=root/'SourceAssets/ProcessPlantHybrid'
 summary={}
-for state,checkpoint in [('initial','initial'),('later',str(root/'Docs/ProcessPlantPhysics/hybrid/profile/evolve.bin'))]:
+for state,checkpoint in [('initial','initial'),('later',str(root/'LocalArtifacts/Docs/ProcessPlantPhysics/hybrid/profile/evolve.bin'))]:
     rates={'baseline':[],'optimized':[]};deltas=[]
     for trial in range(3):
         for label,data in [('baseline',baseline),('optimized',candidate)]:

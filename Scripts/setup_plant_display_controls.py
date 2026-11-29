@@ -6,7 +6,7 @@ import unreal as u
 ROOT='/Game/ProcessPlant_20261029'
 SOURCE_LEVEL=ROOT+'/L_ProcessPlant_Assembly'
 LEVEL=ROOT+'/L_ProcessPlant_Assembly_Display'
-OUT=Path('D:/GitHub/VirtualGameTeamProj/Docs/ProcessPlant_20261029')
+OUT=Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/ProcessPlant_20261029')
 levels=u.get_editor_subsystem(u.LevelEditorSubsystem)
 u.AssetRegistryHelpers.get_asset_registry().search_all_assets(synchronous_search=True)
 assert not u.EditorAssetLibrary.does_asset_exist(LEVEL),'Refusing to overwrite display level'

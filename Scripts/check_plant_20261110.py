@@ -1,7 +1,7 @@
 import json,time,traceback
 from pathlib import Path
 import unreal as u
-out=Path('D:/GitHub/VirtualGameTeamProj/Docs/ProcessPlant_20261110_LowPoly/play_validation.json')
+out=Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/play_validation.json')
 levels=u.get_editor_subsystem(u.LevelEditorSubsystem)
 assert levels.load_level('/Game/ProcessPlant_20261110_LowPoly/L_ProcessPlant_LowPoly')
 u.EditorPythonScripting.set_keep_python_script_alive(True)
@@ -65,7 +65,7 @@ def tick(dt):
    else:last=time.monotonic();state=4
   elif state==4:
    if time.monotonic()-last<4:return
-   u.SystemLibrary.execute_console_command(p.get_world(),'Shot showui filename=D:/GitHub/VirtualGameTeamProj/Docs/ProcessPlant_20261110_LowPoly/preview.png')
+   u.SystemLibrary.execute_console_command(p.get_world(),'Shot showui filename=D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/preview.png')
    last=time.monotonic();state=5
   elif state==5:
    if time.monotonic()-last<3:return

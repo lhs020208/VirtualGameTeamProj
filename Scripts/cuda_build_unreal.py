@@ -7,7 +7,7 @@ import json
 root=pathlib.Path(__file__).resolve().parents[1]
 assert root.name=='VirtualGameTeamProj_CUDA_20261118'
 library=root/'Intermediate/CUDA/powder_plant_cuda.lib'
-receipt=root/'Docs/CUDA20261118/unreal_cuda_link.json'
+receipt=root/'LocalArtifacts/Docs/CUDA20261118/unreal_cuda_link.json'
 library_hash=hashlib.sha256(library.read_bytes()).hexdigest()
 old=json.loads(receipt.read_text()) if receipt.exists() else {}
 if old.get('cuda_library_sha256')!=library_hash:
@@ -18,7 +18,7 @@ if old.get('cuda_library_sha256')!=library_hash:
     adapter.touch()
 build=pathlib.Path('C:/Program Files/Epic Games/UE_5.8/Engine/Build/BatchFiles/Build.bat')
 args=[str(build),'VirtualGameTeamProjEditor','Win64','Development',str(root/'VirtualGameTeamProj.uproject'),'-WaitMutex','-NoHotReloadFromIDE','-NoLiveCoding','-MaxParallelActions=2','-NoUBA']
-log=root/'Docs/CUDA20261118/unreal_build.log'
+log=root/'LocalArtifacts/Docs/CUDA20261118/unreal_build.log'
 with log.open('w',encoding='utf-8') as f:
     p=subprocess.Popen(args,cwd=root,stdout=f,stderr=subprocess.STDOUT,creationflags=0x08000000)
     print('Own Unreal build PID',p.pid,flush=True)

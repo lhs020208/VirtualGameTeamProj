@@ -1,7 +1,7 @@
 import json,time,traceback
 from pathlib import Path
 import unreal as u
-out=Path('D:/GitHub/VirtualGameTeamProj/Docs/ProcessPlant_20261103/play_validation.json')
+out=Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/ProcessPlant_20261103/play_validation.json')
 levels=u.get_editor_subsystem(u.LevelEditorSubsystem)
 assert levels.load_level('/Game/ProcessPlant_20261103/L_ProcessPlant_ParticleSetup')
 u.EditorPythonScripting.set_keep_python_script_alive(True)

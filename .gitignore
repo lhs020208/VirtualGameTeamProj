@@ -47,3 +47,17 @@ Thumbs.db
 SourceAssets/ProcessPlantPhysics/last_probe.csv
 SourceAssets/ProcessPlantPhysics/probe_checkpoint.bin
 SourceAssets/ProcessPlantPhysics/stage_*_checkpoint.bin
+
+# Local benchmark evidence, diagnostics, captures and archived generated files
+/LocalArtifacts/
+
+# Python bytecode is always generated locally
+__pycache__/
+*.py[cod]
+
+# Legacy tools may still write raw reports here; Markdown guides stay versioned.
+/Docs/**/*
+!/Docs/**/
+!/Docs/**/*.md
+/ProcessUIV2/Diagnostics/
+/SourceAssets/**/test_charge_report.json

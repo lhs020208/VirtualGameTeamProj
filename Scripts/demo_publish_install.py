@@ -1,6 +1,6 @@
 """Install only the verified 200k-display / 2500-solver module for the next launch."""
 import hashlib,json,pathlib,shutil
-root=pathlib.Path(__file__).resolve().parents[1];out=root/'Docs/Demo200kSetup'
+root=pathlib.Path(__file__).resolve().parents[1];out=root/'LocalArtifacts/Docs/Demo200kSetup'
 read=lambda name:json.loads((out/name).read_text(encoding='utf-8-sig'))
 test=read('verify_staged.json')
 assert test['configuration_pass'] and not test['error']

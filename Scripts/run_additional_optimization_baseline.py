@@ -2,7 +2,7 @@
 from pathlib import Path
 import argparse,hashlib,json,subprocess,sys,struct,math,csv,datetime
 ROOT=Path(__file__).resolve().parents[1]
-BASE=ROOT/'Docs/DEM/additional_optimization01'
+BASE=ROOT/'LocalArtifacts/Docs/DEM/additional_optimization01'
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def source_inventory():
  return {p.relative_to(ROOT).as_posix():sha(p) for folder in ['Source','Physics/PowderCore/src','Physics/PowderCore/include','Physics/PowderCore/third_party','Plugins/DEMPrototype/Source'] for p in (ROOT/folder).rglob('*') if p.is_file()}

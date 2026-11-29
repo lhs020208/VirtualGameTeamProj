@@ -63,7 +63,13 @@ def main(root):
                   simulation_executed=False, materials_calibrated=False,
                   notes=['Three colours label sources; all use the same virtual properties initially.',
                          'No teleportation, forced route, or prescribed particle trajectory. Initial state only.'])
-    (root / 'test_charge_report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+    # Charge CSV is an input asset; its generation report is local evidence.
+    project_root = Path(__file__).resolve().parents[1]
+    report_root = root
+    if root.resolve().is_relative_to(project_root / 'SourceAssets'):
+        report_root = project_root / 'LocalArtifacts' / root.resolve().relative_to(project_root)
+        report_root.mkdir(parents=True, exist_ok=True)
+    (report_root / 'test_charge_report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps(report, indent=2))
 
 

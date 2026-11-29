@@ -1,7 +1,7 @@
 """Summarize fixed-physics rate validation, including failed-rate evidence."""
 from pathlib import Path
 import json,csv,statistics,shutil,hashlib
-ROOT=Path(__file__).resolve().parents[1];base=ROOT/'Saved/SimpleVisualsRate';dest=ROOT/'Docs/DEM/simple_visuals_rate';dest.mkdir(parents=True,exist_ok=True);report={}
+ROOT=Path(__file__).resolve().parents[1];base=ROOT/'Saved/SimpleVisualsRate';dest=ROOT/'LocalArtifacts/Docs/DEM/simple_visuals_rate';dest.mkdir(parents=True,exist_ok=True);report={}
 csv.field_size_limit(10000000)
 for name in ['max30','target022_60','target020_30']:
  src=base/name

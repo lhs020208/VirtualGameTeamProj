@@ -14,7 +14,7 @@ for obj in bpy.context.scene.objects:
         materials=[s.material.name if s.material else None for s in obj.material_slots] if obj.type=='MESH' else [],
         used_material_indices=sorted(set(p.material_index for p in obj.data.polygons)) if obj.type=='MESH' else [],
         world_vertices=[list(obj.matrix_world@v.co) for v in obj.data.vertices] if obj.type=='MESH' and 'ClampLever' in obj.name else []))
-out=Path('D:/GitHub/VirtualGameTeamProj/Docs/ProcessPlant_20261029')
+out=Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/ProcessPlant_20261029')
 out.mkdir(parents=True,exist_ok=True)
 (out/'source_fbx_inventory.json').write_text(json.dumps(dict(sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
     source=str(source),scene_unit_scale=bpy.context.scene.unit_settings.scale_length,objects=rows,

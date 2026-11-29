@@ -5,7 +5,7 @@ import json
 import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
 src=ROOT/'SourceAssets/ProcessPlantPhysics'; hybrid=ROOT/'SourceAssets/ProcessPlantHybrid'
-out=ROOT/'Docs/ProcessPlantPhysics/CollisionAudit';out.mkdir(parents=True,exist_ok=True)
+out=ROOT/'LocalArtifacts/Docs/ProcessPlantPhysics/CollisionAudit';out.mkdir(parents=True,exist_ok=True)
 manifest=json.loads((src/'runtime_manifest.json').read_text())
 data=np.fromfile(hybrid/'runtime.plant',dtype='<f4',offset=4).reshape(-1,4)
 lookup={}
@@ -31,7 +31,7 @@ for at in range(int(data[12,0]),int(data[13,0]),2):
     leaves.append((data[at,:3],data[at+1,:3],ids))
 lo=np.array([a for a,b,c in leaves]);hi=np.array([b for a,b,c in leaves])
 result={'method':'Static original leaf AABB overlap at frozen sampled positions, radius 2.004 mm. Counts shape function candidates before projection; not measured GPU calls, not whole-trajectory reachability. Rotor/gates/reference fallback not included.','inventory':dict(inventory),'samples':{}}
-for label,path,cols in [('initial',hybrid/'test_charge.csv',(3,4,5)),('recorded_stall',ROOT/'Docs/ProcessPlantPhysics/BV122Inspection/live_a.csv',(2,3,4))]:
+for label,path,cols in [('initial',hybrid/'test_charge.csv',(3,4,5)),('recorded_stall',ROOT/'LocalArtifacts/Docs/ProcessPlantPhysics/BV122Inspection/live_a.csv',(2,3,4))]:
     p=np.loadtxt(path,delimiter=',',skiprows=1,usecols=cols);p=p[np.linspace(0,len(p)-1,min(512,len(p)),dtype=int)]
     calls=Counter();misses=Counter();radius=.002004
     for point in p:

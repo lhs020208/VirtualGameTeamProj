@@ -9,4 +9,4 @@ for a in u.get_editor_subsystem(u.EditorActorSubsystem).get_all_level_actors():
  m=c.static_mesh.get_static_mesh_description(0)
  positions=[list(c.get_world_transform().transform_location(m.get_vertex_position(u.VertexID(i))).to_tuple()) for i in range(m.get_vertex_count()) if m.is_vertex_valid(u.VertexID(i))]
  r.append(dict(name=a.get_actor_label(),vertices=positions))
-Path('D:/GitHub/VirtualGameTeamProj/Docs/ProcessPlant_20261029/lever_geometry.json').write_text(json.dumps(r),encoding='utf-8')
+Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/ProcessPlant_20261029/lever_geometry.json').write_text(json.dumps(r),encoding='utf-8')

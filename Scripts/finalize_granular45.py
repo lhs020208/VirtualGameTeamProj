@@ -2,7 +2,7 @@ from pathlib import Path
 import json,csv,hashlib,shutil,math
 import numpy as np
 from scipy.spatial import cKDTree
-r=Path('D:/GitHub/VirtualGameTeamProj');out=r/'Docs/DEM/optimization45';evidence=out/'render';evidence.mkdir(exist_ok=True)
+r=Path('D:/GitHub/VirtualGameTeamProj');out=r/'LocalArtifacts/Docs/DEM/optimization45';evidence=out/'render';evidence.mkdir(exist_ok=True)
 renders={}
 for label in ['ref50','fast50','fast100','final50_long','final100','final_mx50']:
  source=r/'Saved'/('Opt45_'+label);destination=evidence/label;destination.mkdir(exist_ok=True)
@@ -78,7 +78,7 @@ text+='''
 검증 세부 수치: `optimization45/acceptance.json`, `geometry_audit.json`, 각 trace와 렌더 이미지. 중간 좌표 표본은 Saved/Optimization45Snapshots에 보관하며 snapshot_archive.json에 해시를 기록했다. 이번 작업은 커밋하지 않았다.
 '''
 name='추가최적화_테스트혼합기_및_가속성능_결과.md'
-(r/'Docs/DEM'/name).write_text(text,encoding='utf-8');Path('D:/GitHub/가상현실게임',name).write_text(text,encoding='utf-8')
+(r/'LocalArtifacts/Docs/DEM'/name).write_text(text,encoding='utf-8');Path('D:/GitHub/가상현실게임',name).write_text(text,encoding='utf-8')
 manifest={str(p.relative_to(r)):hashlib.sha256(p.read_bytes()).hexdigest() for p in list((r/'Physics/PowderCore/src').glob('granular*'))+[r/'Source/VirtualGameTeamProj/PowderGranularMixer.cpp',r/'SourceAssets/Granular/MX301_convex.json']}
 (out/'source_hashes.json').write_text(json.dumps(manifest,indent=2))
 print(json.dumps({k:v['rate'] for k,v in renders.items()},indent=2))

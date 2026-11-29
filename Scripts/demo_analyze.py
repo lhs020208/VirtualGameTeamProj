@@ -1,6 +1,6 @@
 import csv,hashlib,json,pathlib
 from PIL import Image
-root=pathlib.Path(__file__).resolve().parents[1];out=root/'Docs/Demo20261119'
+root=pathlib.Path(__file__).resolve().parents[1];out=root/'LocalArtifacts/Docs/Demo20261119'
 results=[]
 for i in range(3):
     label=f'demo_final_r{i}';p=out/(label+'.json')

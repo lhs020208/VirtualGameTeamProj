@@ -3,7 +3,7 @@ import json,csv,math,hashlib
 import numpy as np
 from scipy.spatial import cKDTree
 
-ROOT=Path('D:/GitHub/VirtualGameTeamProj');OUT=ROOT/'Docs/DEM/optimization37_44'
+ROOT=Path('D:/GitHub/VirtualGameTeamProj');OUT=ROOT/'LocalArtifacts/Docs/DEM/optimization37_44'
 def analyze(folder,n):
  p=np.fromfile(folder/'final.bin',dtype=np.float32).reshape(-1,4)
  assert len(p)==n and np.isfinite(p).all()

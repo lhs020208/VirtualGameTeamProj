@@ -6,7 +6,7 @@ ROOT=Path(__file__).resolve().parents[1]
 def main():
  ap=argparse.ArgumentParser();ap.add_argument('--output',type=Path,required=True);ap.add_argument('--reference-exe',type=Path,required=True);args=ap.parse_args();out=args.output.resolve();out.mkdir(exist_ok=True,parents=True)
  old=args.reference_exe.resolve();new=ROOT/'Intermediate/PowderCore/Release/powder_opt01.exe';fixture=ROOT/'Physics/PowderCore/fixtures/optimization01.bench'
- expected=json.loads((ROOT/'Docs/DEM/optimization03/report.json').read_text(encoding='utf-8'))['grid_executable_sha256'];assert hashlib.sha256(old.read_bytes()).hexdigest()==expected,'not the recorded optimization03 executable'
+ expected=json.loads((ROOT/'LocalArtifacts/Docs/DEM/optimization03/report.json').read_text(encoding='utf-8'))['grid_executable_sha256'];assert hashlib.sha256(old.read_bytes()).hexdigest()==expected,'not the recorded optimization03 executable'
  before=sources();before['Scripts/run_optimization04_validation.py']=hashlib.sha256(Path(__file__).read_bytes()).hexdigest();report={'passed':False,'large_scale_target_achieved':False,'reference_executable_sha256':expected,'reuse_executable_sha256':hashlib.sha256(new.read_bytes()).hexdigest(),'source_files':before,'cases':[],'comparison':'exact physical CSV bytes; same inputs; 3 alternating repeats; profile on/off; archived task03 binary vs task04 reuse; exact results; retained capacities exclude other solver/mesh allocations'}
  for repeat in range(1,4):
   for mode in (('old','grid') if repeat%2 else ('grid','old')):

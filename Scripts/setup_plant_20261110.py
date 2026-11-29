@@ -79,7 +79,7 @@ for k,v in {'dynamic_global_illumination_method':u.DynamicGlobalIlluminationMeth
 pp.set_editor_property('settings',settings)
 u.get_editor_subsystem(u.UnrealEditorSubsystem).set_level_viewport_camera_info(cam.get_actor_location(),cam.get_actor_rotation())
 # Compare imported render bounds with source world SI; reflection Y and metres -> centimetres.
-source=json.loads((project/'Docs/ProcessPlant_20261110_LowPoly/visual_source.json').read_text(encoding='utf8'))
+source=json.loads((project/'LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/visual_source.json').read_text(encoding='utf8'))
 checks=[]
 for obj in source['objects']:
  if obj['type']!='MESH' or obj['name'] not in inventory:continue
@@ -90,7 +90,7 @@ for obj in source['objects']:
  checks.append(dict(name=obj['name'],error_cm=delta))
 critical=[c for c in checks if any(k in c['name'] for k in ['UpperBody_Render','LowerCone_Render','MX-301_Render_Shell','MX-301_Paddle','RigidRoute_ID44','P201_LowRoute','P202_Reducer','RH201_110_Main_shell','WH101_Body_ID700'])]
 assert max(c['error_cm'] for c in critical)<.1,sorted(critical,key=lambda c:-c['error_cm'])[:5]
-(project/'Docs/ProcessPlant_20261110_LowPoly/scale_validation.json').write_text(json.dumps(dict(count=len(checks),max_error_cm=max(c['error_cm'] for c in checks),critical_max_error_cm=max(c['error_cm'] for c in critical),critical_count=len(critical),checks=checks),indent=2))
+(project/'LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/scale_validation.json').write_text(json.dumps(dict(count=len(checks),max_error_cm=max(c['error_cm'] for c in checks),critical_max_error_cm=max(c['error_cm'] for c in critical),critical_count=len(critical),checks=checks),indent=2))
 assert levels.save_current_level()
-(project/'Docs/ProcessPlant_20261110_LowPoly/final_actor_inventory.json').write_text(json.dumps([dict(name=a.get_actor_label(),mesh=a.static_mesh_component.static_mesh.get_path_name(),transform=str(a.get_actor_transform())) for a in inventory.values()],indent=2))
-(project/'Docs/ProcessPlant_20261110_LowPoly/level_integration.json').write_text(json.dumps(dict(level=level,parts=len(parts),frames=frames,cutaway=cuts,particles=test.get_editor_property('particle_count'),valves=[n for n in inventory if re.match(r'V101[A-F]_Disc$',n)],paddles=[n for n in inventory if n.startswith('MX-301_') and 'Paddle' in n]),indent=2))
+(project/'LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/final_actor_inventory.json').write_text(json.dumps([dict(name=a.get_actor_label(),mesh=a.static_mesh_component.static_mesh.get_path_name(),transform=str(a.get_actor_transform())) for a in inventory.values()],indent=2))
+(project/'LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/level_integration.json').write_text(json.dumps(dict(level=level,parts=len(parts),frames=frames,cutaway=cuts,particles=test.get_editor_property('particle_count'),valves=[n for n in inventory if re.match(r'V101[A-F]_Disc$',n)],paddles=[n for n in inventory if n.startswith('MX-301_') and 'Paddle' in n]),indent=2))

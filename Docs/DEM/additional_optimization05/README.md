@@ -42,8 +42,8 @@ python -B Scripts/run_additional_optimization05.py --run --modes boundary --seco
 - 따라서 이번 기능은 검증된 선택 경로로 보존하고 **기본 OFF**를 유지한다. 성능 개선으로 채택했다고 해석하면 안 된다. 작업 08에서도 이 측정 결과를 반영해 조합을 선택한다.
 - 30초 연장 실행 평균 **0.255890배속**, 오류 0. 초기 SHA/수량/그룹/질량 및 최종 기록의 기하 검사 통과.
 
-자료: [12초 비교](comparison/measurement.json), [30초 연장](extended30/measurement.json), [코어 기록](core_tests.log), [보존 자산 확인](frozen_check.json).
+자료: [12초 비교](../../../LocalArtifacts/Docs/DEM/additional_optimization05/comparison/measurement.json), [30초 연장](../../../LocalArtifacts/Docs/DEM/additional_optimization05/extended30/measurement.json), [코어 기록](../../../LocalArtifacts/Docs/DEM/additional_optimization05/core_tests.log), [보존 자산 확인](../../../LocalArtifacts/Docs/DEM/additional_optimization05/frozen_check.json).
 
 연장 실행 종료 시각 30.01575026s, 마지막 저장 위치 시각 29.83575026s. 마지막 위치의 최대 겹침/반지름 0.06852349, 벽 침투 4.534e-08m, 회전체 침투 2.629e-08m. 검사 기준은 각각 0.1, 0.0001m, 0.0001m다.
 
-언리얼 Development 빌드 성공(기존 색상 float 변환 경고 유지), 자동화 **19/19** 통과. [언리얼 기록](tests/index.json), [검증 파일 해시](validation.json).
+언리얼 Development 빌드 성공(기존 색상 float 변환 경고 유지), 자동화 **19/19** 통과. [언리얼 기록](../../../LocalArtifacts/Docs/DEM/additional_optimization05/tests/index.json), [검증 파일 해시](../../../LocalArtifacts/Docs/DEM/additional_optimization05/validation.json).

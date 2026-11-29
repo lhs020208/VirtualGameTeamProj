@@ -3,7 +3,7 @@ import json
 import pathlib
 
 root=pathlib.Path(__file__).resolve().parents[1]
-out=root/'Docs/CUDA20261118'
+out=root/'LocalArtifacts/Docs/CUDA20261118'
 summary=json.loads((out/'benchmark_final/summary.json').read_text())
 metrics=json.loads((out/'benchmark_final/state_metrics.json').read_text())
 smoke=json.loads((out/'unreal_smoke_result.json').read_text())
@@ -55,7 +55,7 @@ CUDA 전환 자체의 작은 차이와 밀집 이송의 작은 개선율은 반�
 
 같은 구간의 세 단계에는 같은 밸브·공기 조건을 적용했다. 수동 압력차 1,000 Pa, 공급 A/B 개방을 사용하며, 초기 배치는 칭량/수취 배출을 닫고, 이송 배치는 칭량 배출만 열고, 혼합 배치는 두 배출을 열고 15 RPM으로 회전한다. 레벨의 대기 화면에 저장된 압력 0 조건과 이 통제된 성능 시험 조건을 혼동하지 않는다.
 
-근거: {link('실측 요약', 'Docs/CUDA20261118/benchmark_final/summary.json')}, {link('재시작 상태 출처', 'Docs/CUDA20261118/fixtures.json')}, {link('원본·실행 파일 무결성', 'Docs/CUDA20261118/integrity.json')}.
+근거: {link('실측 요약', 'LocalArtifacts/Docs/CUDA20261118/benchmark_final/summary.json')}, {link('재시작 상태 출처', 'LocalArtifacts/Docs/CUDA20261118/fixtures.json')}, {link('원본·실행 파일 무결성', 'LocalArtifacts/Docs/CUDA20261118/integrity.json')}.
 
 ## 정확성 시험과 한계
 
@@ -71,9 +71,9 @@ CUDA 전환 자체의 작은 차이와 밀집 이송의 작은 개선율은 반�
 |---|---|---:|---:|---:|
 {chr(10).join(state)}
 
-질량·종류, 질량중심, 운동에너지, 입자 겹침, 호퍼 잔류 수는 별도로 FP64 집계했다. 두 측정 묶음의 변경 없는 OpenCL 총 6회와 모든 CUDA 반복을 짝지은 {link('전체 반복 변동 분석', 'Docs/CUDA20261118/repeatability.json')}도 남겼다. 이 값들의 유사성을 실측 정확도 인증이나 장시간 궤적 일치로 확대 해석하지 않는다. 단기 이식 검증은 통과했지만 장시간 통계적 동등성의 포괄적인 인증은 남아 있다.
+질량·종류, 질량중심, 운동에너지, 입자 겹침, 호퍼 잔류 수는 별도로 FP64 집계했다. 두 측정 묶음의 변경 없는 OpenCL 총 6회와 모든 CUDA 반복을 짝지은 {link('전체 반복 변동 분석', 'LocalArtifacts/Docs/CUDA20261118/repeatability.json')}도 남겼다. 이 값들의 유사성을 실측 정확도 인증이나 장시간 궤적 일치로 확대 해석하지 않는다. 단기 이식 검증은 통과했지만 장시간 통계적 동등성의 포괄적인 인증은 남아 있다.
 
-근거: {link('최종 경계 검증', 'Docs/CUDA20261118/validation_graph_memset.json')}, {link('밀집 단기 비교', 'Docs/CUDA20261118/short_contact_final/comparison.json')}, {link('집계·겹침 진단', 'Docs/CUDA20261118/benchmark_final/state_metrics.json')}, {link('CPU 시험', 'Docs/CUDA20261118/cpu_reference_tests.xml')}.
+근거: {link('최종 경계 검증', 'LocalArtifacts/Docs/CUDA20261118/validation_graph_memset.json')}, {link('밀집 단기 비교', 'LocalArtifacts/Docs/CUDA20261118/short_contact_final/comparison.json')}, {link('집계·겹침 진단', 'LocalArtifacts/Docs/CUDA20261118/benchmark_final/state_metrics.json')}, {link('CPU 시험', 'LocalArtifacts/Docs/CUDA20261118/cpu_reference_tests.xml')}.
 
 ### 현실성 목표에 대한 판단
 
@@ -81,9 +81,9 @@ CUDA 전환 자체의 작은 차이와 밀집 이송의 작은 개선율은 반�
 
 수정 전 OpenCL에 대해 같은 0.032초를 Δt=10/5/2.5 μs로 계산했다. 혼합 재시작의 평균 속도는 약 **0.009172/0.014955/0.040782 m/s**로 변했다. 이송은 약 **0.609623/0.581637/0.578277 m/s**였다. 현재 모델의 수렴을 확인한 결과가 아니며, 더 작은 시간 간격을 자동으로 더 정확한 설정이라고 채택하지 않았다. 속도를 위해 시간 간격·반복 횟수·반지름을 변경하지도 않았다.
 
-따라서 **제1 목표인 실재료 현실성 확보는 미완료**다. 힘 기반 기준판과 공정 형상을 연결하고 접촉 이력·회전·정밀도를 검증한 뒤, 실제 재료의 보정 및 독립 검증이 필요하다. 이번에 완료한 범위는 현재 알고리즘의 CUDA 실행 경로, 보수적인 최적화, 원본 보존, 비교 측정과 한계 확인이다. 자세한 물리 개발·보정 항목은 {link('계획과 현실성 감사', 'Docs/CUDA20261118/PLAN_AND_REALISM.md')}에 남겼다.
+따라서 **제1 목표인 실재료 현실성 확보는 미완료**다. 힘 기반 기준판과 공정 형상을 연결하고 접촉 이력·회전·정밀도를 검증한 뒤, 실제 재료의 보정 및 독립 검증이 필요하다. 이번에 완료한 범위는 현재 알고리즘의 CUDA 실행 경로, 보수적인 최적화, 원본 보존, 비교 측정과 한계 확인이다. 자세한 물리 개발·보정 항목은 {link('계획과 현실성 감사', 'LocalArtifacts/Docs/CUDA20261118/PLAN_AND_REALISM.md')}에 남겼다.
 
-근거: {link('시간 간격 민감도', 'Docs/CUDA20261118/convergence/summary.json')}.
+근거: {link('시간 간격 민감도', 'LocalArtifacts/Docs/CUDA20261118/convergence/summary.json')}.
 
 ## CUDA 구현 방식과 제외한 후보
 
@@ -93,7 +93,7 @@ CUDA C++ 커널 후보도 구현했으나 밀집 단일 단계의 최대 속도 
 
 최종 추가 최적화는 CUDA Graph 제출과 `-1` 격자 초기화의 메모리 명령 대체다. 입자 수, 물리식, 벽면 처리 순서, 접촉 반복, 매 반복 격자 재구축, 오류 검사를 유지한다. Graph만 적용했던 중간 비교도 `benchmark_graph/`에 보관한다.
 
-근거: {link('PTX 출처와 재생성', 'Docs/CUDA20261118/ptx_provenance.json')}, {link('CUDA C++ 후보 오차', 'Docs/CUDA20261118/short_contact/comparison.json')}. 관련 공식 문서는 [CUDA Graph](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/cuda-graphs.html), [NVIDIA 부동소수점](https://docs.nvidia.com/cuda/floating-point/index.html), [PTX 연산 규격](https://docs.nvidia.com/cuda/parallel-thread-execution/)을 참고했다.
+근거: {link('PTX 출처와 재생성', 'LocalArtifacts/Docs/CUDA20261118/ptx_provenance.json')}, {link('CUDA C++ 후보 오차', 'LocalArtifacts/Docs/CUDA20261118/short_contact/comparison.json')}. 관련 공식 문서는 [CUDA Graph](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/cuda-graphs.html), [NVIDIA 부동소수점](https://docs.nvidia.com/cuda/floating-point/index.html), [PTX 연산 규격](https://docs.nvidia.com/cuda/parallel-thread-execution/)을 참고했다.
 
 ## Unreal 실행 확인
 
@@ -101,7 +101,7 @@ UE 5.8 에디터 모듈을 별도 프로젝트에서 빌드했다. 새 레벨의
 
 첫 자동 시험에서는 종료 요청 뒤 계산 스레드가 계속 실행되는 문제가 확인됐다. 종료 전에 해당 스레드를 정리하도록 수정하고 재시험했다. 초기 화면이 준비되기 전에 시험이 끝나지 않도록 시작도 지연했다. 검증용 촬영에서는 설비를 숨겨 입자를 관찰한다. 이 촬영 설정은 저장된 레벨의 일반 실행 설정을 바꾸지 않는다.
 
-{link('Unreal 실행 기록', 'Docs/CUDA20261118/unreal_smoke_result.json')}, {link('최종 모듈·CUDA 라이브러리 연결 해시', 'Docs/CUDA20261118/unreal_cuda_link.json')}, {link('검증 화면', 'Docs/CUDA20261118/PlantFlowPreview.png')}.
+{link('Unreal 실행 기록', 'LocalArtifacts/Docs/CUDA20261118/unreal_smoke_result.json')}, {link('최종 모듈·CUDA 라이브러리 연결 해시', 'LocalArtifacts/Docs/CUDA20261118/unreal_cuda_link.json')}, {link('검증 화면', 'LocalArtifacts/Docs/CUDA20261118/PlantFlowPreview.png')}.
 
 ## 재실행
 

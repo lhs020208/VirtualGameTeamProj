@@ -1,7 +1,7 @@
 """Short PIE check through the actual control UI's start/stop handlers."""
 import unreal as u,time,json,traceback,math
 from pathlib import Path
-out=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))/'Docs/PlantRevision1125/play_validation.json'
+out=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))/'LocalArtifacts/Docs/PlantRevision1125/play_validation.json'
 levels=u.get_editor_subsystem(u.LevelEditorSubsystem)
 assert not levels.is_in_play_in_editor()
 started=time.monotonic();state=0;report={};handle=None

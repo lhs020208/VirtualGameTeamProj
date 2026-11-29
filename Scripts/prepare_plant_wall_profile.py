@@ -5,7 +5,7 @@ import numpy as np
 
 root=Path(__file__).resolve().parents[1]
 src=root/'SourceAssets/ProcessPlantPhysics'
-out=root/'Docs/ProcessPlantPhysics/hybrid/profile'
+out=root/'LocalArtifacts/Docs/ProcessPlantPhysics/hybrid/profile'
 out.mkdir(exist_ok=True,parents=True)
 manifest=json.loads((src/'runtime_manifest.json').read_text())
 groups={}

@@ -2,7 +2,7 @@ import json,time,traceback,math
 from pathlib import Path
 import unreal as u
 root=Path('D:/GitHub/VirtualGameTeamProj')
-out=root/'Docs/ProcessPlant_20261110_LowPoly/pressure_play_validation.json'
+out=root/'LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/pressure_play_validation.json'
 profile=root/'Saved/PlantPressure_LowPoly20261110.json'
 backup=profile.read_bytes() if profile.exists() else None
 levels=u.get_editor_subsystem(u.LevelEditorSubsystem)
@@ -79,7 +79,7 @@ def tick(dt):
    assert p.get_editor_property('particle_count')==20000
    report['run_logs'].append(str(p.get_editor_property('run_log_path')))
    assert p.apply_pressure_preset(0)
-   u.SystemLibrary.execute_console_command(p.get_world(),'Shot showui filename=D:/GitHub/VirtualGameTeamProj/Docs/ProcessPlant_20261110_LowPoly/pressure_preview.png')
+   u.SystemLibrary.execute_console_command(p.get_world(),'Shot showui filename=D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/pressure_preview.png')
    advance('reset_20k_closed_and_pressure_restored')
   elif state==8 and time.monotonic()-entered>3:finish()
  except Exception:finish(traceback.format_exc())

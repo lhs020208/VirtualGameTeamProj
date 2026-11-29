@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial import cKDTree
 
-root = Path('D:/GitHub/VirtualGameTeamProj/Docs/DEM/optimization_followup')
+root = Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/DEM/optimization_followup')
 report = {'dedicated_performance_run': False, 'physical_accuracy_validated': False, 'cases': {}}
 for name, count in [('before', 30000), ('after', 30000), ('long50', 50000)]:
     folder = root / name

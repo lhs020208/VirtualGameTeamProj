@@ -3,11 +3,11 @@ import json,importlib.util,struct,shutil,uuid,sys
 sys.dont_write_bytecode=True
 root=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('baseline_runner',root/'Scripts/run_additional_optimization_baseline.py');module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-base=root/'Docs/DEM/additional_optimization01';manifest=json.loads((base/'baseline.json').read_text())
+base=root/'LocalArtifacts/Docs/DEM/additional_optimization01';manifest=json.loads((base/'baseline.json').read_text())
 results={}
 scratch=root/'Saved'/('AdditionalOpt01Selfcheck_'+uuid.uuid4().hex);scratch.mkdir()
 for label,seconds in [('integrated12',12),('integrated30',30)]:
- archived=root/'Docs/DEM/emitter_integration06'/label
+ archived=root/'LocalArtifacts/Docs/DEM/emitter_integration06'/label
  case=scratch/label;case.mkdir()
  for name in ['result.json','final.bin','trace.csv']:shutil.copy2(archived/name,case/name)
  shutil.copy2(base/manifest['initial_file'],case/'initial.bin')

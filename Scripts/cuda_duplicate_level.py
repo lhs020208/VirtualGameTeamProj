@@ -12,5 +12,5 @@ after=hashlib.sha256(old.read_bytes()).hexdigest()
 assert before==after,'original level modified'
 new=root/'Content/ProcessPlant_CUDA_20261118/L_ProcessPlant_CUDA_1118.umap'
 assert new.exists()
-(root/'Docs/CUDA20261118/level_copy.json').write_text(json.dumps({'source':source,'destination':dest,'source_before':before,'source_after':after,'destination_sha256':hashlib.sha256(new.read_bytes()).hexdigest()},indent=2))
+(root/'LocalArtifacts/Docs/CUDA20261118/level_copy.json').write_text(json.dumps({'source':source,'destination':dest,'source_before':before,'source_after':after,'destination_sha256':hashlib.sha256(new.read_bytes()).hexdigest()},indent=2))
 unreal.log('CUDA_LEVEL_COPY_VERIFIED')

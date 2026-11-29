@@ -5,7 +5,7 @@ from ctypes import wintypes
 from pathlib import Path
 ROOT=Path('D:/GitHub/VirtualGameTeamProj');sys.path.insert(0,str(ROOT/'Scripts'))
 from full_process_report_io import read_latest_report
-OUT=ROOT/'Docs/ProcessPlant_20261110_LowPoly/Followup_20261110'/('UE_ReportLock_'+datetime.datetime.now().strftime('%H%M%S'));OUT.mkdir(parents=True)
+OUT=ROOT/'LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/Followup_20261110'/('UE_ReportLock_'+datetime.datetime.now().strftime('%H%M%S'));OUT.mkdir(parents=True)
 report={'run_directory':str(OUT),'pid':os.getpid(),'kind':'short real UE Windows sharing-lock integration test','cases':[],'finished':False,'physical_parameters_changed':False};start=time.monotonic();state=0;entered=start;p=None;lock_handle=None
 node=next(n for n in ast.parse((ROOT/'Scripts/run_full_process_20261110.py').read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='save_report');exec(compile(ast.Module(body=[node],type_ignores=[]),'actual_save_report','exec'),globals())
 k=ctypes.WinDLL('kernel32',use_last_error=True);k.CreateFileW.argtypes=[wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,wintypes.LPVOID,wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE];k.CreateFileW.restype=wintypes.HANDLE;k.CloseHandle.argtypes=[wintypes.HANDLE]

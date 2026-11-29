@@ -2,7 +2,7 @@
 import bpy,bmesh,json,struct,math
 import numpy as np
 from pathlib import Path
-root=Path('D:/GitHub/VirtualGameTeamProj');src=root/'SourceAssets/ProcessPlantPhysics';dst=root/'Docs/ProcessPlantPhysics/optimization3000/simplified';dst.mkdir(exist_ok=True)
+root=Path('D:/GitHub/VirtualGameTeamProj');src=root/'SourceAssets/ProcessPlantPhysics';dst=root/'LocalArtifacts/Docs/ProcessPlantPhysics/optimization3000/simplified';dst.mkdir(exist_ok=True)
 m=json.loads((src/'runtime_manifest.json').read_text(encoding='utf-8'));triangles=[];stats=[]
 for name in m['selected_meshes']:
  d=json.loads((src/(name+'.json')).read_text(encoding='utf-8'));mesh=bpy.data.meshes.new(name);mesh.from_pydata(d['vertices'],[],d['triangles']);bm=bmesh.new();bm.from_mesh(mesh)

@@ -2,7 +2,7 @@ from pathlib import Path
 import csv,json,shutil,hashlib
 root=Path(__file__).resolve().parents[1]
 run=root/'Saved/Rate01Recheck/current12'
-out=root/'Docs/DEM/rate01_recheck'
+out=root/'LocalArtifacts/Docs/DEM/rate01_recheck'
 audit=json.loads((run/'audit_report.json').read_text())
 rows=list(csv.DictReader((run/'trace.csv').open()))
 elapsed=float(rows[-1]['active_wall_s'])

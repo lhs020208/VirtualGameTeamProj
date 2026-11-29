@@ -15,5 +15,5 @@ assert len(actors)>2000
 records=[dict(name=a.get_actor_label(),mesh=a.static_mesh_component.static_mesh.get_path_name(),transform=str(a.get_actor_transform())) for a in actors]
 assert u.EditorAssetLibrary.save_directory(root,only_if_is_dirty=True,recursive=True)
 assert ls.save_current_level()
-(p/'Docs/ProcessPlant_20261110_LowPoly/import.json').write_text(json.dumps(dict(level=target,actors=records),ensure_ascii=False,indent=2),encoding='utf8')
+(p/'LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/import.json').write_text(json.dumps(dict(level=target,actors=records),ensure_ascii=False,indent=2),encoding='utf8')
 print('LOWPOLY_IMPORT_COMPLETE',len(actors))

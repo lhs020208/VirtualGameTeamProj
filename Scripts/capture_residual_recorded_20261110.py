@@ -1,6 +1,6 @@
 import unreal as u, csv,json,time,traceback
 from pathlib import Path
-R=Path('D:/GitHub/VirtualGameTeamProj');O=R/'Docs/ProcessPlant_20261110_LowPoly/Followup_20261110/Screenshots';O.mkdir(exist_ok=True)
+R=Path('D:/GitHub/VirtualGameTeamProj');O=R/'LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/Followup_20261110/Screenshots';O.mkdir(exist_ok=True)
 L=u.get_editor_subsystem(u.LevelEditorSubsystem);A=u.get_editor_subsystem(u.EditorActorSubsystem);E=u.get_editor_subsystem(u.UnrealEditorSubsystem)
 assert L.load_level('/Game/ProcessPlant_20261110_LowPoly/L_ProcessPlant_LowPoly')
 actors=A.get_all_level_actors(); mats={}

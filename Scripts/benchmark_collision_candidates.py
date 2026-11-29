@@ -2,7 +2,7 @@
 from pathlib import Path
 import subprocess,json,statistics
 import numpy as np
-r=Path(__file__).resolve().parents[1];out=r/'Docs/ProcessPlantPhysics/CollisionCandidates';temp=r/'Intermediate/CollisionCandidates'
+r=Path(__file__).resolve().parents[1];out=r/'LocalArtifacts/Docs/ProcessPlantPhysics/CollisionCandidates';temp=r/'Intermediate/CollisionCandidates'
 exe=r/'Intermediate/PowderCore/Release/plant_candidate_bench.exe';old=temp/'reference/plant_candidate_bench.exe'
 p=np.array([[2.4+.04*i,0,.578, i%2] for i in range(30)],dtype='<f4');v=np.zeros_like(p)
 (temp/'mixer30.bin').write_bytes(np.uint32(30).tobytes()+p.tobytes()+v.tobytes())

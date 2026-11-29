@@ -9,7 +9,7 @@ import time
 root=pathlib.Path(__file__).resolve().parents[1]
 assert root.name=='VirtualGameTeamProj_CUDA_20261118'
 saved=root/'Saved'
-report=root/'Docs/CUDA20261118'
+report=root/'LocalArtifacts/Docs/CUDA20261118'
 exe='C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
 args=[exe,str(root/'VirtualGameTeamProj.uproject'),
       '/Game/ProcessPlant_CUDA_20261118/L_ProcessPlant_CUDA_1118',

@@ -7,7 +7,7 @@ root=Path(__file__).resolve().parents[1]
 raw=root/'Intermediate/Plant1125/Physics'
 hybrid=root/'Intermediate/Plant1125/Hybrid'
 out=root/'SourceAssets/PlantRevision1125/Simulation'
-doc=root/'Docs/PlantRevision1125'
+doc=root/'LocalArtifacts/Docs/PlantRevision1125'
 def run(*args):subprocess.run([sys.executable,*map(str,args)],cwd=root,check=True)
 run('Scripts/build_plant_runtime.py','--source',raw,'--mixer-pivot',3,0,.9)
 shutil.copyfile(root/'SourceAssets/ProcessPlant_20261111_LowPoly/Simulation/test_charge.csv',raw/'test_charge.csv')

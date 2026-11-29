@@ -71,7 +71,7 @@
 - 5만 개 실행의 용량 초과 fallback은 0회. fallback 동작 자체는 강제 초과 단위 시험으로 검증했다.
 - 마지막 기록 시각은 실행별로 약 11.94–12.02초로 다르다. 최종 혼합 지표나 입자별 좌표가 같은 시각에 정확히 일치한다고 주장하지 않는다.
 
-원본 수치/코드·바이너리 SHA: [measurement.json](measurement.json). 각 실행 폴더에 trace/최종 위치/계측 JSON을 보존했다.
-보존 자산·설정 검사: [frozen_check.json](frozen_check.json). 코어 시험 기록: [core_tests.log](core_tests.log).
+원본 수치/코드·바이너리 SHA: [measurement.json](../../../LocalArtifacts/Docs/DEM/additional_optimization03/measurement.json). 각 실행 폴더에 trace/최종 위치/계측 JSON을 보존했다.
+보존 자산·설정 검사: [frozen_check.json](../../../LocalArtifacts/Docs/DEM/additional_optimization03/frozen_check.json). 코어 시험 기록: [core_tests.log](../../../LocalArtifacts/Docs/DEM/additional_optimization03/core_tests.log).
 
-언리얼 Development 빌드 성공(기존 색상 double→float 경고 유지). 코어 관련 시험 2/2, 언리얼 `Powder.*` 자동화 시험 **19/19 통과**: [tests/index.json](tests/index.json).
+언리얼 Development 빌드 성공(기존 색상 double→float 경고 유지). 코어 관련 시험 2/2, 언리얼 `Powder.*` 자동화 시험 **19/19 통과**: [tests/index.json](../../../LocalArtifacts/Docs/DEM/additional_optimization03/tests/index.json).

@@ -7,7 +7,7 @@ if not (root/'Binaries/Win64/UnrealEditor.modules').exists():
         shutil.copytree(p,root/p.relative_to(original),dirs_exist_ok=True)
 exe='C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
 script=(root/'Scripts'/sys.argv[1]).resolve()
-log=root/'Docs/CUDA20261118'/('commandlet_'+script.stem+'.log')
+log=root/'LocalArtifacts/Docs/CUDA20261118'/('commandlet_'+script.stem+'.log')
 args=[exe,str(root/'VirtualGameTeamProj.uproject'),'-run=pythonscript','-script='+str(script),'-EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities','-DisablePlugins=ModelContextProtocol','-unattended','-nullrhi','-nosound','-nosplash','-NoLiveCoding','-NoMessaging','-notrace','-stdout','-FullStdOutLogOutput','-abslog='+str(log)]
 with (log.with_suffix('.stdout.txt')).open('w',encoding='utf-8') as f:
     p=subprocess.Popen(args,cwd=root,stdout=f,stderr=subprocess.STDOUT,creationflags=0x08000000)

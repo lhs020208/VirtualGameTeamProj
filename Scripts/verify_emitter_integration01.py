@@ -38,5 +38,5 @@ except Exception:
     u.log_error(report['error'])
 finally:
     if actor: u.get_editor_subsystem(u.EditorActorSubsystem).destroy_actor(actor)
-    Path('D:/GitHub/VirtualGameTeamProj/Docs/DEM/emitter_integration01/verification.json').write_text(json.dumps(report, indent=2))
+    Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/DEM/emitter_integration01/verification.json').write_text(json.dumps(report, indent=2))
 

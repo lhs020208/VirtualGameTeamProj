@@ -35,6 +35,6 @@ file=(ROOT/'Content/ProcessPlant_20261029/L_ProcessPlant_OBBTest.umap').resolve(
 if file.exists():
  try:file.unlink()
  except PermissionError:u.log_warning('Cancelled OBB map is open in another editor; leave its file intact.')
-out=ROOT/'Docs/ProcessPlantPhysics/sections';out.mkdir(exist_ok=True)
+out=ROOT/'LocalArtifacts/Docs/ProcessPlantPhysics/sections';out.mkdir(exist_ok=True)
 (out/'levels.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
 u.log('SECTION_LEVELS_READY '+json.dumps(report))

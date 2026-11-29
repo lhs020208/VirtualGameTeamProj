@@ -1,6 +1,6 @@
 from pathlib import Path
 import csv,json,subprocess,sys
-r=Path('D:/GitHub/VirtualGameTeamProj');d=r/'Docs/DEM/optimization45'
+r=Path('D:/GitHub/VirtualGameTeamProj');d=r/'LocalArtifacts/Docs/DEM/optimization45'
 rows=list(csv.DictReader((d/'reference12/trace.csv').open()));first=rows[0];last=rows[-1]
 p=d/'synthetic_tool_selfcheck.csv'
 with p.open('w',newline='') as f:

@@ -1,7 +1,7 @@
 from pathlib import Path
 import json,csv,hashlib,shutil
 root=Path(__file__).resolve().parents[1]
-out=root/'Docs/DEM/material_extension'
+out=root/'LocalArtifacts/Docs/DEM/material_extension'
 report={'all_seven_complete':False,'physical_accuracy_validated':False,'status':{'01':'implemented binary monodisperse contract','02':'implemented and tested','03':'implemented and tested','04':'implemented and independently audited','05':'rotation/rolling implemented; cohesion outstanding','06':'blocked on grade-specific material and calibration data','07':'virtual A/B geometry and performance only'},'runs':{},'recommended_test_target_s_per_wall_s':.1}
 for name in ['run1','final30','final_guard12']:
  folder=root/'Saved/MaterialExtension'/name

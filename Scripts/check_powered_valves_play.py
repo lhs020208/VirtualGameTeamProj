@@ -1,7 +1,7 @@
 """Exercise a powered valve through the existing GUI handlers; preserve saved charge."""
 import unreal as u,time,json,traceback,csv,shutil
 from pathlib import Path
-root=Path(u.Paths.project_dir()).resolve();out=root/'Docs/PoweredValves1127/play_validation.json'
+root=Path(u.Paths.project_dir()).resolve();out=root/'LocalArtifacts/Docs/PoweredValves1127/play_validation.json'
 out.parent.mkdir(parents=True,exist_ok=True)
 levels=u.get_editor_subsystem(u.LevelEditorSubsystem);assert not levels.is_in_play_in_editor()
 es=u.get_editor_subsystem(u.EditorActorSubsystem);source=next(a for a in es.get_all_level_actors() if a.get_class().get_name()=='PowderPlantTest')

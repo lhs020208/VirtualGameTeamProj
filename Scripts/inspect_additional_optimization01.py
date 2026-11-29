@@ -6,7 +6,7 @@ def transform(t):
  q=t.rotation;p=t.translation;s=t.scale3d
  return dict(position_cm=[p.x,p.y,p.z],rotation_xyzw=[q.x,q.y,q.z,q.w],scale=[s.x,s.y,s.z])
 root=Path(__file__).resolve().parents[1]
-out=root/'Docs/DEM/additional_optimization01'
+out=root/'LocalArtifacts/Docs/DEM/additional_optimization01'
 assert u.get_editor_subsystem(u.LevelEditorSubsystem).load_level('/Game/L_MX301_Test')
 actors=u.get_editor_subsystem(u.EditorActorSubsystem).get_all_level_actors()
 ms=[a for a in actors if a.get_class().get_name()=='PowderGranularMixer'];assert len(ms)==1

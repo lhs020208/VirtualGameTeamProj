@@ -16,4 +16,4 @@ for prefix,axis,centre in [('BV122',0,[0,2.682]),('BV272',2,[3,0])]:
     ranges.sort();assert seal['a'][axis]<ranges[0][1] and seal['b'][axis]>ranges[1][0]
     results.append({'joint':prefix,'body_bore_radius_m':bore,'matched':True,'overlaps_both_body_ends':True})
 report={'passed':True,'joints':results,'note':'Bore/axial overlap check. Does not certify every source surface is watertight.'}
-(root/'Docs/ProcessPlantPhysics/seal_fit.json').write_text(json.dumps(report,indent=2),encoding='utf-8');print(json.dumps(report,indent=2))
+(root/'LocalArtifacts/Docs/ProcessPlantPhysics/seal_fit.json').write_text(json.dumps(report,indent=2),encoding='utf-8');print(json.dumps(report,indent=2))

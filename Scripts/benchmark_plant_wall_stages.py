@@ -1,7 +1,7 @@
 from pathlib import Path
 import subprocess,json,statistics,numpy as np
-root=Path(__file__).resolve().parents[1];out=root/'Docs/ProcessPlantPhysics/hybrid/wall_stages';exe=root/'Intermediate/PowderCore/Release/plant_bench.exe';old=root/'Intermediate/HybridWallStages/baseline_bench.exe';summary={}
-for state,checkpoint in [('initial','initial'),('later',str(root/'Docs/ProcessPlantPhysics/hybrid/profile/evolve.bin'))]:
+root=Path(__file__).resolve().parents[1];out=root/'LocalArtifacts/Docs/ProcessPlantPhysics/hybrid/wall_stages';exe=root/'Intermediate/PowderCore/Release/plant_bench.exe';old=root/'Intermediate/HybridWallStages/baseline_bench.exe';summary={}
+for state,checkpoint in [('initial','initial'),('later',str(root/'LocalArtifacts/Docs/ProcessPlantPhysics/hybrid/profile/evolve.bin'))]:
  rates={};deltas={}
  for trial in range(3):
   for label,data,mode in [('baseline','baseline',0),('cached','indexed',2),('shared','indexed',3),('analytic','analytic',3)]:

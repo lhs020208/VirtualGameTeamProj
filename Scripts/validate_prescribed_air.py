@@ -5,7 +5,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'Saved/PrescribedAirValidation'
-REPORT=ROOT/'Docs/DEM/air_extension'
+REPORT=ROOT/'LocalArtifacts/Docs/DEM/air_extension'
 INITIAL=ROOT/'Saved/Rate01Recheck/current12/initial.bin'
 EXPECTED='9547042760b376c83d3820068abe4e52b4093235062f4476a97c3fbb1cb8e29d'
 def audit(path,angle):

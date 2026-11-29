@@ -68,7 +68,7 @@ def main():
  report['median_rate']=rates;report['relative_elapsed_overhead']={mode:rates['off']/rates[mode]-1 for mode in ['on','split']}
  report['limitation']='Two short repetitions by default; split timings include extra dispatch/global-memory costs and cannot be added to fused timings. ISM timing is CPU submission, not render GPU time.'
  (root/'summary.json').write_text(json.dumps(report,indent=2))
- dest=ROOT/'Docs/DEM/additional_optimization02';dest.mkdir(exist_ok=True)
+ dest=ROOT/'LocalArtifacts/Docs/DEM/additional_optimization02';dest.mkdir(exist_ok=True)
  shutil.copy2(root/'summary.json',dest/'measurement.json')
  for run in report['runs']:
   source=Path(run['folder']);target=dest/source.name;target.mkdir(exist_ok=True)

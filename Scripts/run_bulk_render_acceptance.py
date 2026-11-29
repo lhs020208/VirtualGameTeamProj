@@ -5,7 +5,7 @@ ROOT=Path(__file__).resolve().parents[1]
 EXE=Path('C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor.exe')
 def main():
  p=argparse.ArgumentParser();p.add_argument('--start-repeat',type=int,default=0);p.add_argument('--repeats',type=int,default=3);a=p.parse_args()
- out=ROOT/'Docs/DEM/optimization29_36';out.mkdir(exist_ok=True)
+ out=ROOT/'LocalArtifacts/Docs/DEM/optimization29_36';out.mkdir(exist_ok=True)
  runs=[]
  for rep in range(a.start_repeat,a.start_repeat+a.repeats):
   for kg in [10,30,50]:

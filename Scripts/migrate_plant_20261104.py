@@ -27,4 +27,4 @@ tests=[a for a in es.get_all_level_actors() if a.get_class()==u.load_class(None,
 t=tests[0];t.set_editor_property('data_directory','SourceAssets/ProcessPlant_20261104/Simulation');t.reset_simulation();assert not str(t.get_editor_property('error'))
 assert t.get_editor_property('particle_count')==20000
 assert ls.save_current_level()
-(p/'Docs/ProcessPlant_20261104/migration.json').write_text(json.dumps({'level':target,'count':len(records),'actors':records},ensure_ascii=False,indent=2),encoding='utf8')
+(p/'LocalArtifacts/Docs/ProcessPlant_20261104/migration.json').write_text(json.dumps({'level':target,'count':len(records),'actors':records},ensure_ascii=False,indent=2),encoding='utf8')

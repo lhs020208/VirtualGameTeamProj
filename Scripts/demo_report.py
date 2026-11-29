@@ -1,6 +1,6 @@
 """Assemble the implementation receipt from measured evidence, without git writes."""
 import hashlib,json,pathlib,subprocess
-root=pathlib.Path(__file__).resolve().parents[1];out=root/'Docs/Demo20261119'
+root=pathlib.Path(__file__).resolve().parents[1];out=root/'LocalArtifacts/Docs/Demo20261119'
 def read(name):return json.loads((out/name).read_text(encoding='utf-8-sig'))
 files=['Source/VirtualGameTeamProj/PowderPlantTest.cpp','Source/VirtualGameTeamProj/PowderPlantTest.h','Source/VirtualGameTeamProj/PowderPlantRuntime.inl','Source/VirtualGameTeamProj/PowderPlantDemo.inl','Physics/PowderCore/include/powder/demo_plant.hpp','SourceAssets/ProcessPlant_Demo20261119/rotor_boxes.txt','Content/ProcessPlant_Demo20261119/L_ProcessPlant_Demo30FPS_1119.umap']
 report=dict(date_kst='2026-11-19',project=str(root/'VirtualGameTeamProj.uproject'),level=read('level.json'),

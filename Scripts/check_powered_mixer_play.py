@@ -8,7 +8,7 @@ import time, json, traceback, csv, shutil
 from pathlib import Path
 
 root = Path(u.Paths.project_dir()).resolve()
-out = root / 'Docs/PoweredMixer1128/play_validation.json'
+out = root / 'LocalArtifacts/Docs/PoweredMixer1128/play_validation.json'
 out.parent.mkdir(parents=True, exist_ok=True)
 levels = u.get_editor_subsystem(u.LevelEditorSubsystem)
 assert not levels.is_in_play_in_editor()

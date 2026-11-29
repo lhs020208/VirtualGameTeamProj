@@ -8,7 +8,7 @@ def manifest():
 def main():
  ap=argparse.ArgumentParser();ap.add_argument('--output',type=Path,required=True);ap.add_argument('--reference-exe',type=Path,required=True);a=ap.parse_args();out=a.output.resolve();out.mkdir(exist_ok=True,parents=True)
  old=a.reference_exe.resolve();new=ROOT/'Intermediate/PowderCore/Release/powder_opt01.exe';fixture=ROOT/'Physics/PowderCore/fixtures/optimization01.bench'
- expected=json.loads((ROOT/'Docs/DEM/optimization04/report.json').read_text(encoding='utf-8'))['reuse_executable_sha256'];assert hashlib.sha256(old.read_bytes()).hexdigest()==expected
+ expected=json.loads((ROOT/'LocalArtifacts/Docs/DEM/optimization04/report.json').read_text(encoding='utf-8'))['reuse_executable_sha256'];assert hashlib.sha256(old.read_bytes()).hexdigest()==expected
  before=manifest();report={'passed':False,'large_scale_target_achieved':False,'reference_executable_sha256':expected,'walls_executable_sha256':hashlib.sha256(new.read_bytes()).hexdigest(),'source_files':before,'comparison':'same-input 3 alternating repeats; abs 1e-12 + rel 1e-9; discrete counts exact; source unchanged','cases':[]}
  def run(name,exe,mode,profile):
   print('RUN',name,flush=True)
