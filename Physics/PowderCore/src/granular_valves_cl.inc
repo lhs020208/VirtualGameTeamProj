@@ -1,4 +1,12 @@
 R"CLC(
+#if PLANT_IMPLICIT_CONTACT
+// Solve F = k*(overlap - dt*v_next) - damping*v_next, v_next = vn + dt*F/m.
+// Return the unilateral force for both the particle and the opposite drive torque.
+float implicit_normal_force(float overlap,float vn,float stiffness,float damping,float mass,float dt){
+ float resistance=damping+stiffness*dt;
+ return fmax(0.f,(stiffness*overlap-resistance*vn)/(1.f+dt*resistance/mass));
+}
+#endif
 #if GRANULAR_PLANT && PLANT_POWERED_VALVES
 // SI Blender world X; the UE visual uses the reflected-Y equivalent (-world-X).
 float3 valve_rotate(float3 p,float a){float s=sin(a),c=cos(a);return (float3)(p.x,c*p.y-s*p.z,s*p.y+c*p.z);}
@@ -22,7 +30,12 @@ __kernel void valve_contacts(__global const float4* pos,__global const float4* v
    if(penetration>0){normal=valve_rotate(normal,state.x);float3 arm=offset-normal*r;
     float3 wall=(float3)(0,-state.y*arm.z,state.y*arm.y),relative=vel[i].xyz-wall;
     float vn=dot(relative,normal);float damping=2*cfg.z*sqrt(cfg.y*mass);
-    float fn=fmax(0.f,cfg.y*penetration-damping*vn);float3 tangent=relative-vn*normal;float speed=length(tangent);
+    #if PLANT_IMPLICIT_CONTACT
+    float fn=implicit_normal_force(penetration,vn,cfg.y,damping,mass,dt);
+#else
+    float fn=fmax(0.f,cfg.y*penetration-damping*vn);
+#endif
+    float3 tangent=relative-vn*normal;float speed=length(tangent);
     float3 force=fn*normal;if(speed>1.e-9f)force-=tangent*(fmin(mu*fn,mass*speed/dt)/speed);
     acceleration+=force/mass;ledger=(float4)(-cross(arm,force).x,fn,penetration,0);
     // Never silently tunnel through a driven disc or conceal an invalid contact step.

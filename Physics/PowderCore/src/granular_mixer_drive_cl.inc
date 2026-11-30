@@ -5,6 +5,18 @@ R"CLC(
 __kernel void mixer_contacts(__global const float4* pos,__global const float4* vel,
  __global const float4* d,__global float4* motor,int n,float r,float dt,float mu,__global int* error){
  int i=get_global_id(0);if(i>=n)return;
+#if PLANT_IMPLICIT_CONTACT
+ // Rotation is about world X. A point outside the complete rotor X bounds
+ // cannot contact any of its shapes, at any shaft angle.
+ if(d[10].x==2.f){
+  int root=(int)d[12].y;
+  float x=pos[i].x;
+  if(x<d[root].x-r || x>d[root+1].x+r){
+   motor[7+i]=(float4)(0);motor[7+n+i]=(float4)(0);
+   return;
+  }
+ }
+#endif
  float4 s=motor[1],cfg=motor[4];float3 pivot=d[1].xyz,offset=pos[i].xyz-pivot;
  float3 rotorPoint=plant_rotate(offset,-s.x)+pivot,correction=(float3)(0);
  float3 moved=d[10].x==2.f?plant_hybrid(rotorPoint,r,(int)d[12].y,(int)d[13].y,d,&correction):plant_mesh(rotorPoint,r,(int)d[0].y,d,&correction);
@@ -14,7 +26,12 @@ __kernel void mixer_contacts(__global const float4* pos,__global const float4* v
  if(penetration>1.e-9f){
   float3 normal=plant_rotate(correction/penetration,s.x),arm=offset-normal*r;
   float3 relative=vel[i].xyz-(float3)(0,-s.y*arm.z,s.y*arm.y);
-  float vn=dot(relative,normal),fn=fmax(0.f,cfg.x*penetration-2*cfg.y*sqrt(cfg.x*mass)*vn);
+  float vn=dot(relative,normal);
+#if PLANT_IMPLICIT_CONTACT
+  float fn=implicit_normal_force(penetration,vn,cfg.x,2*cfg.y*sqrt(cfg.x*mass),mass,dt);
+#else
+  float fn=fmax(0.f,cfg.x*penetration-2*cfg.y*sqrt(cfg.x*mass)*vn);
+#endif
   float3 tangent=relative-vn*normal;float speed=length(tangent);force=fn*normal;
   if(speed>1.e-9f)force-=tangent*(fmin(mu*fn,mass*speed/dt)/speed);
   ledger=(float4)(-cross(arm,force).x,fn,penetration,0);

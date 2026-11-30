@@ -83,11 +83,16 @@ struct GranularGPU::Impl {
  Api api;cl_device_id device=nullptr;cl_context context=nullptr;cl_command_queue queue=nullptr;cl_program program=nullptr;
  std::array<std::array<std::vector<unsigned char>,24>,21> argument_cache;
  cl_event read_event=nullptr;std::vector<Grain> read_buffer;
- std::array<cl_kernel,21> kernels{};std::array<cl_mem,28> buffers{};GranularGasField gas_field;bool cohesive=false;bool gas_ready=false;unsigned gas_steps=0;
+ static constexpr std::size_t peak_group_size=128;
+ std::size_t peak_groups=0;
+ std::vector<float> batch_summary;
+ float adaptive_peak2=0;
+ std::array<cl_kernel,22> kernels{};std::array<cl_mem,28> buffers{};GranularGasField gas_field;bool cohesive=false;bool gas_ready=false;unsigned gas_steps=0;
  std::array<PlantFeedBrake,6> feed_brakes;
  PlantMixerDriveState mixer_state;std::vector<Grain> mixer_initial;
  size_t valve_offset=0,valve_scratch=0;Grain valve_header{};size_t plant_buffer_bytes=0,plant_extra_bytes=0;std::vector<std::pair<size_t,Grain>> plant_upload_patches;Grain plant_thread_header{},plant_cache_header{};size_t plant_cache_offset=0,plant_cache_particles=0;GranularConfig c;int nx=0,ny=0,nz=0,cells=0;float cell=0,angle=0;double time=0;std::string name;bool poisoned=false;GranularTiming timing;std::vector<std::pair<cl_event,unsigned>> events;
  Impl(GranularConfig cfg,const std::vector<Grain>* external=nullptr,const std::vector<Grain>* velocity=nullptr):api(cfg.backend==GranularBackend::OpenCL&&!(cfg.plant&&cfg.count==0)),c(cfg){try{
+ require(!c.simplified_plant||(c.plant&&c.backend==GranularBackend::OpenCL),"simplified contacts require an OpenCL plant");
  c.mixer_stops.validate();require(!c.mixer_stops.enabled||(c.plant&&c.plant_powered_mixer&&c.backend==GranularBackend::OpenCL),"fixed mixer obstacles require powered OpenCL plant");
  if(c.plant&&c.count==0){require(external&&velocity&&external->empty()&&velocity->empty(),"empty equipment requires explicit empty state");validate_plant_data(c.plant_data);empty=std::make_unique<EmptyPlantDrive>(c);name="CPU equipment only (no particles / no GPU allocation)";mixer_state=empty->mixer;return;}
  require(!c.plant_powered_mixer||(c.plant&&c.backend==GranularBackend::OpenCL),"powered mixer requires OpenCL plant");
@@ -136,6 +141,9 @@ struct GranularGPU::Impl {
  }
  if(c.air.enabled||c.coupled_air)for(int g=0;g<2;++g)defines<<" -DAIR_SOLID_RHO"<<g<<"="<<float(c.materials[g].density_kg_m3)<<"f";
  defines<<" -DGRANULAR_ROTATION="<<(c.rotation?1:0)<<" -DMAT_ROLL="<<c.rolling_friction<<"f";
+ const bool reuse_wall_normal=c.simplified_plant && c.plant_powered_mixer && !c.profile_split;
+ if(reuse_wall_normal)defines<<" -DPLANT_FINAL_WALL=1";
+ if(c.simplified_plant)defines<<" -DPLANT_IMPLICIT_CONTACT=1";
  defines<<" -DPLANT_WALL_MODE="<<c.plant_wall_mode;
  defines<<" -DPLANT_BOUNDARY_AUDIT="<<(c.plant_boundary_audit?1:0);
  defines<<" -DPLANT_TRIANGLE_FAST="<<(c.plant_triangle_fast?1:0)<<" -DPLANT_THREADED="<<(c.plant_threaded?1:0);
@@ -147,8 +155,27 @@ struct GranularGPU::Impl {
  if(c.candidates){kernels[8]=api.clCreateKernel(program,"build_candidates",&err);check(err,"candidate kernel");}
  if(c.candidate_reuse){kernels[9]=api.clCreateKernel(program,"reuse_begin",&err);check(err,"reuse begin kernel");kernels[10]=api.clCreateKernel(program,"reuse_check",&err);check(err,"reuse check kernel");}
  if(c.candidate_audit){kernels[11]=api.clCreateKernel(program,"audit_candidates",&err);check(err,"candidate audit kernel");}
- cell=2*c.radius+(c.candidate_reuse?c.radius*c.candidate_skin_ratio:0);nx=static_cast<int>(std::ceil((c.test_mixer?1.6:(c.fast_bounds?.92:1.2))/cell));ny=static_cast<int>(std::ceil((c.test_mixer?1.0:(c.fast_bounds?.52:.8))/cell));nz=static_cast<int>(std::ceil((c.test_mixer?1.0:(c.fast_bounds?1.02:1.2))/cell));cells=nx*ny*nz;if(c.plant){nx=ny=nz=1;cells=262144;}
- for(unsigned i=0;i<(c.profile_split?10u:8u);i++){std::size_t bytes=(i<4||i>=7)?c.count*sizeof(Grain):i==4?cells*sizeof(int):i==5?c.count*sizeof(int):sizeof(int);buffers[i]=api.clCreateBuffer(context,CL_MEM_READ_WRITE,bytes,nullptr,&err);check(err,"buffer");}
+ cell=(c.simplified_plant?4.01f:2.f)*c.radius+(c.candidate_reuse?c.radius*c.candidate_skin_ratio:0);nx=static_cast<int>(std::ceil((c.test_mixer?1.6:(c.fast_bounds?.92:1.2))/cell));ny=static_cast<int>(std::ceil((c.test_mixer?1.0:(c.fast_bounds?.52:.8))/cell));nz=static_cast<int>(std::ceil((c.test_mixer?1.0:(c.fast_bounds?1.02:1.2))/cell));cells=nx*ny*nz;if(c.plant){nx=ny=nz=1;cells=262144;}
+ if(c.simplified_plant){
+  peak_groups=(c.count+peak_group_size-1)/peak_group_size;
+  batch_summary.resize(1+peak_groups+(c.plant_powered_mixer?28:0));
+ }
+ for(unsigned i=0;i<(c.profile_split?10u:8u);i++){
+  std::size_t bytes=(i<4 || i>=7)?c.count*sizeof(Grain):i==4?cells*sizeof(int):i==5?c.count*sizeof(int):sizeof(int);
+  if(i==6 && c.simplified_plant)bytes=batch_summary.size()*sizeof(float);
+  buffers[i]=api.clCreateBuffer(context,CL_MEM_READ_WRITE,bytes,nullptr,&err);check(err,"buffer");
+ }
+ if(c.simplified_plant){
+  kernels[21]=api.clCreateKernel(program,"peak_speed_squared",&err);check(err,"peak speed kernel");
+  const cl_uint n=c.count;
+  check(api.clSetKernelArg(kernels[21],0,sizeof(cl_mem),&buffers[2]),"peak velocity input");
+  check(api.clSetKernelArg(kernels[21],1,sizeof(n),&n),"peak particle count");
+  check(api.clSetKernelArg(kernels[21],2,sizeof(cl_mem),&buffers[6]),"peak speed and guard output");
+ }
+ if(reuse_wall_normal){
+  buffers[8]=api.clCreateBuffer(context,CL_MEM_READ_WRITE,c.count*sizeof(Grain),nullptr,&err);
+  check(err,"plant wall normals");arg(3,16,buffers[8]);arg(4,13,buffers[8]);
+ }
  if(c.candidates){for(unsigned i=10;i<13;++i){std::size_t bytes=i==10?std::size_t(c.count)*c.candidate_capacity*sizeof(int):i==11?std::size_t(c.count)*sizeof(int):2*sizeof(cl_uint);buffers[i]=api.clCreateBuffer(context,CL_MEM_READ_WRITE,bytes,nullptr,&err);check(err,"candidate buffer allocation");}}
  if(c.candidate_reuse){buffers[13]=api.clCreateBuffer(context,CL_MEM_READ_WRITE,c.count*sizeof(Grain),nullptr,&err);check(err,"reference positions");buffers[14]=api.clCreateBuffer(context,CL_MEM_READ_WRITE,6*sizeof(cl_uint),nullptr,&err);check(err,"reuse control");arg(0,2,buffers[14]);arg(1,9,buffers[14]);}
  if(c.boundary_candidates){kernels[12]=api.clCreateKernel(program,"init_boundary_groups",&err);check(err,"boundary group kernel");buffers[15]=api.clCreateBuffer(context,CL_MEM_READ_WRITE,44*sizeof(Grain),nullptr,&err);check(err,"boundary group buffer");arg(12,0,buffers[15]);run(12,22);}
@@ -157,7 +184,7 @@ struct GranularGPU::Impl {
 
  if(c.plant_powered_valves){
   float mass=4.188790204786391f*c.radius*c.radius*c.radius*c.plant_data[1].w;
-  c.small_valve.validate(c.dt,mass);c.large_valve.validate(c.dt,mass);
+  c.small_valve.validate(c.dt,mass,c.simplified_plant);c.large_valve.validate(c.dt,mass,c.simplified_plant);
   valve_offset=upload.size();int valveCount=int(upload[5].y);upload[5].z=float(valve_offset);
   for(int j=0;j<valveCount;++j){auto g=upload[int(upload[5].x)+2*j];const auto& v=g.w>.06f?c.large_valve:c.small_valve;
    upload.push_back({v.torque_nm,v.electrical_w,1.57079632679f/v.travel_seconds,v.inertia_kg_m2});
@@ -171,10 +198,11 @@ struct GranularGPU::Impl {
  if(c.plant_wall_mode>=2&&upload[10].x==2&&upload[13].z>0){plant_cache_offset=upload.size();plant_cache_particles=std::min(size_t(c.count),size_t(65536));upload[10].z=float(plant_cache_offset);upload[10].w=float(plant_cache_particles);upload.resize(upload.size()+plant_cache_particles*139);}
  plant_buffer_bytes=upload.size()*sizeof(Grain);require(upload.size()<16777216,"plant GPU indices exceed exact float range");plant_cache_header=upload[10];buffers[15]=api.clCreateBuffer(context,(plant_cache_offset||c.plant_powered_valves)?CL_MEM_READ_WRITE:CL_MEM_READ_ONLY,upload.size()*sizeof(Grain),nullptr,&err);check(err,"plant buffer");check(api.clEnqueueWriteBuffer(queue,buffers[15],CL_TRUE,0,upload.size()*sizeof(Grain),upload.data(),0,nullptr,nullptr),"plant geometry upload");}
  if(c.plant_powered_mixer){
-  const auto& m=c.mixer_drive;m.validate(c.dt,4.188790204786391f*c.radius*c.radius*c.radius*c.plant_data[1].w);
+  const auto& m=c.mixer_drive;m.validate(c.dt,4.188790204786391f*c.radius*c.radius*c.radius*c.plant_data[1].w,c.simplified_plant);
   mixer_initial={{m.input_w,m.torque_nm,m.efficiency,m.inertia_kg_m2},{0,0,0,m.supply_fraction},{0,0,0,0},{0,0,m.trip_seconds,m.brake_nm},{m.stiffness_n_m,m.damping_ratio,m.bearing_nm_s,1.57079632679f/m.ramp_seconds},{m.test_resisting_nm,0,0,0},{0,0,0,0}};
   auto upload=mixer_initial;upload.resize(7+2*size_t(c.count));buffers[27]=api.clCreateBuffer(context,CL_MEM_READ_WRITE,upload.size()*sizeof(Grain),nullptr,&err);check(err,"mixer state buffer");
   check(api.clEnqueueWriteBuffer(queue,buffers[27],CL_TRUE,0,upload.size()*sizeof(Grain),upload.data(),0,nullptr,nullptr),"mixer state upload");
+  if(c.simplified_plant)check(api.clSetKernelArg(kernels[21],3,sizeof(cl_mem),&buffers[27]),"peak kernel mixer telemetry");
   kernels[19]=api.clCreateKernel(program,"mixer_contacts",&err);check(err,"mixer contacts kernel");kernels[20]=api.clCreateKernel(program,"mixer_drive",&err);check(err,"mixer drive kernel");
   int stops=c.mixer_stops.enabled?1:0;arg(20,5,stops);arg(20,6,c.mixer_stops.lower_rad);arg(20,7,c.mixer_stops.upper_rad);
  }
@@ -210,6 +238,20 @@ struct GranularGPU::Impl {
  if(c.kernel_optimize){cached.resize(sizeof(v));std::memcpy(cached.data(),&v,sizeof(v));}
  }
  void run(unsigned k,std::size_t n){std::size_t local=(k==18||k==20)?128:c.diagnostic_local_size,global=(n+local-1)/local*local;cl_event event=nullptr;check(api.clEnqueueNDRangeKernel(queue,kernels[k],1,nullptr,&global,&local,0,nullptr,c.profile?&event:nullptr),"dispatch");if(event)events.push_back({event,k});}
+ int read_batch_guard(){
+  int error=0;
+  if(!c.simplified_plant){
+   check(api.clEnqueueReadBuffer(queue,buffers[6],CL_TRUE,0,sizeof(error),&error,0,nullptr,nullptr),"guard");
+   return error;
+  }
+  const std::size_t global=peak_groups*peak_group_size;
+  check(api.clEnqueueNDRangeKernel(queue,kernels[21],1,nullptr,&global,&peak_group_size,0,nullptr,nullptr),"peak speed dispatch");
+  check(api.clEnqueueReadBuffer(queue,buffers[6],CL_TRUE,0,batch_summary.size()*sizeof(float),batch_summary.data(),0,nullptr,nullptr),"batch guard and telemetry");
+  static_assert(sizeof(error)==sizeof(float) && sizeof(Grain)==4*sizeof(float),"unexpected OpenCL word layout");
+  std::memcpy(&error,batch_summary.data(),sizeof(error));
+  adaptive_peak2=*std::max_element(batch_summary.begin()+1,batch_summary.begin()+1+peak_groups);
+  return error;
+ }
  void clear_plant_cache(){if(plant_cache_offset){std::vector<Grain> zero(plant_cache_particles*139);check(api.clEnqueueWriteBuffer(queue,buffers[15],CL_TRUE,plant_cache_offset*sizeof(Grain),zero.size()*sizeof(Grain),zero.data(),0,nullptr,nullptr),"reset plant wall cache");}}
  void set(const std::vector<Grain>& state,const std::vector<Grain>& vel){
  if(empty){require(state.empty()&&vel.empty(),"empty equipment cannot accept particles without reinitialization");empty->reset();mixer_state=empty->mixer;time=angle=0;poisoned=false;return;}
@@ -218,6 +260,11 @@ struct GranularGPU::Impl {
 #endif
 require(state.size()==c.count&&vel.size()==c.count,"state count mismatch");for(unsigned i=0;i<c.count;i++)for(float v:{state[i].x,state[i].y,state[i].z,state[i].w,vel[i].x,vel[i].y,vel[i].z})require(std::isfinite(v),"nonfinite input state");
  for(const auto& a:state)require(c.plant?(a.w>=0&&a.w<32&&std::floor(a.w)==a.w):(a.w==0||a.w==1),"invalid group ID");
+ // An explicit state reset supplies host velocities before the first GPU batch.
+ if(c.simplified_plant){
+  adaptive_peak2=0;
+  for(const auto& v:vel)adaptive_peak2=std::max(adaptive_peak2,(v.x*v.x+v.y*v.y)+v.z*v.z);
+ }
  if(c.plant_powered_mixer){check(api.clEnqueueWriteBuffer(queue,buffers[27],CL_TRUE,0,mixer_initial.size()*sizeof(Grain),mixer_initial.data(),0,nullptr,nullptr),"reset mixer drive");mixer_state={};mixer_state.supported=true;mixer_state.power_fraction=c.mixer_drive.supply_fraction;}
  gas_ready=false;gas_steps=0;for(auto& brake:feed_brakes)brake.enabled=false;drain_read();clear_plant_cache();check(api.clEnqueueWriteBuffer(queue,buffers[0],CL_TRUE,0,state.size()*sizeof(Grain),state.data(),0,nullptr,nullptr),"state write");check(api.clEnqueueWriteBuffer(queue,buffers[2],CL_TRUE,0,vel.size()*sizeof(Grain),vel.data(),0,nullptr,nullptr),"velocity write");time=0;angle=0;poisoned=false;for(auto e:events)if(e.first)api.clReleaseEvent(e.first);events.clear();timing={};timing.profiling_enabled=c.profile;timing.split_boundaries=c.profile_split;timing.candidates_enabled=c.candidates;timing.candidate_capacity=c.candidates?c.candidate_capacity:0;timing.boundary_candidates_enabled=c.boundary_candidates;timing.kernel_optimize_enabled=c.kernel_optimize;timing.candidate_reuse_enabled=c.candidate_reuse;timing.candidate_audit_enabled=c.candidate_audit;timing.candidate_skin_m=c.candidate_reuse?c.radius*c.candidate_skin_ratio:0;
  if(c.rotation){std::vector<Grain> zeros(c.count);for(unsigned b=16;b<19;++b)check(api.clEnqueueWriteBuffer(queue,buffers[b],CL_TRUE,0,zeros.size()*sizeof(Grain),zeros.data(),0,nullptr,nullptr),"reset angular state");}
@@ -247,6 +294,7 @@ auto begin=Clock::now();const double cpuBegin=thread_cpu_seconds();require(!pois
   arg(2,0,buffers[0]);arg(2,1,buffers[1]);arg(2,2,buffers[2]);arg(2,3,n);arg(2,4,c.dt);arg(2,5,c.radius);arg(2,6,buffers[6]);arg(2,7,buffers[7]);if(c.plant){arg(2,8,buffers[15]);for(unsigned i=0;i<feed_brakes.size();++i){const auto& brake=feed_brakes[i];arg(2,9+2*i,brake.region);float rate=brake.enabled?1.f/brake.response_time_s:0.f;arg(2,10+2*i,rate);}}if(c.rotation){arg(2,8,buffers[16]);arg(2,9,buffers[18]);}if(c.coupled_air){unsigned a=c.rotation?10:8;for(unsigned j=0;j<3;++j)arg(2,a+j,buffers[19+j]);Grain origin{gas_field.origin[0],gas_field.origin[1],gas_field.origin[2],0};std::array<int,4> dims{gas_field.cells[0],gas_field.cells[1],gas_field.cells[2],0};arg(2,a+3,origin);arg(2,a+4,dims);arg(2,a+5,gas_field.h);arg(2,a+6,gas_field.viscosity);arg(2,a+7,buffers[22]);arg(2,a+8,buffers[23]);arg(2,a+9,buffers[24]);}if(cohesive){unsigned a=(c.rotation?10:8)+(c.coupled_air?10:0);arg(2,a,buffers[25]);arg(2,a+1,buffers[26]);}run(2,c.count);
   if(c.coupled_air){arg(15,0,buffers[23]);arg(15,1,buffers[24]);arg(15,2,buffers[1]);arg(15,3,buffers[22]);arg(15,4,buffers[21]);arg(15,5,buffers[20]);Grain origin{gas_field.origin[0],gas_field.origin[1],gas_field.origin[2],0};std::array<int,4> dims{gas_field.cells[0],gas_field.cells[1],gas_field.cells[2],0};arg(15,6,origin);arg(15,7,dims);arg(15,8,gas_field.h);arg(15,9,buffers[6]);arg(15,10,n);run(15,gas_field.velocity_density.size());}
   for(unsigned it=0;it<c.iterations;it++){
+   if(c.simplified_plant && c.plant_powered_mixer && !c.profile_split){int final_sweep=it+1==c.iterations;arg(3,17,final_sweep);}
    if(c.candidate_reuse)check_reuse();
    arg(0,0,buffers[4]);arg(0,1,cells);run(0,cells);
    arg(1,0,buffers[0]);arg(1,1,buffers[4]);arg(1,2,buffers[5]);arg(1,3,n);arg(1,4,cell);arg(1,5,nx);arg(1,6,ny);arg(1,7,nz);arg(1,8,buffers[6]);run(1,c.count);
@@ -262,10 +310,13 @@ auto begin=Clock::now();const double cpuBegin=thread_cpu_seconds();require(!pois
   if(c.plant_powered_mixer){arg(20,0,buffers[27]);arg(20,1,n);arg(20,2,c.dt);arg(20,3,omega);arg(20,4,buffers[6]);run(20,128);}
  }
  timing.submit_wall+=elapsed(begin);timing.submit_thread_cpu+=thread_cpu_seconds()-cpuBegin;auto guardBegin=Clock::now();
- int error=0;check(api.clEnqueueReadBuffer(queue,buffers[6],CL_TRUE,0,sizeof(int),&error,0,nullptr,nullptr),"guard");timing.guard_wait_wall+=elapsed(guardBegin);
+ const int error=read_batch_guard();timing.guard_wait_wall+=elapsed(guardBegin);
  if(c.candidates){cl_ulong overflow=0;check(api.clEnqueueReadBuffer(queue,buffers[12],CL_TRUE,0,sizeof(overflow),&overflow,0,nullptr,nullptr),"candidate fallback count");timing.candidate_fallback_particle_iterations+=overflow;}
  if(c.candidate_reuse){cl_uint counts[2]{};check(api.clEnqueueReadBuffer(queue,buffers[14],CL_TRUE,3*sizeof(cl_uint),sizeof(counts),counts,0,nullptr,nullptr),"reuse counters");timing.candidate_builds+=counts[0];timing.reuse_checks+=counts[1];timing.candidate_reuses+=counts[1]-counts[0];}
- if(c.plant_powered_mixer){Grain d[7];check(api.clEnqueueReadBuffer(queue,buffers[27],CL_TRUE,0,sizeof(d),d,0,nullptr,nullptr),"mixer telemetry");auto& m=mixer_state;m.supported=true;m.angle_rad=double(d[6].x)*6.283185307179586+double(d[1].x);m.omega_rad_s=d[1].y;m.target_rad_s=d[1].z;m.power_fraction=d[1].w;m.motor_nm=d[2].x;m.contact_nm=d[2].y;m.electrical_w=d[2].z;m.energy_j=d[2].w;m.stalled_seconds=d[3].x;m.tripped=d[3].y!=0;m.normal_n=d[5].z;m.penetration_m=d[5].w;angle=float(m.angle_rad);}
+ if(c.plant_powered_mixer){Grain d[7];
+  if(c.simplified_plant)std::memcpy(d,batch_summary.data()+1+peak_groups,sizeof(d));
+  else check(api.clEnqueueReadBuffer(queue,buffers[27],CL_TRUE,0,sizeof(d),d,0,nullptr,nullptr),"mixer telemetry");
+  auto& m=mixer_state;m.supported=true;m.angle_rad=double(d[6].x)*6.283185307179586+double(d[1].x);m.omega_rad_s=d[1].y;m.target_rad_s=d[1].z;m.power_fraction=d[1].w;m.motor_nm=d[2].x;m.contact_nm=d[2].y;m.electrical_w=d[2].z;m.energy_j=d[2].w;m.stalled_seconds=d[3].x;m.tripped=d[3].y!=0;m.normal_n=d[5].z;m.penetration_m=d[5].w;angle=float(m.angle_rad);}
  collect();timing.advance_wall+=elapsed(begin);timing.advance_thread_cpu+=thread_cpu_seconds()-cpuBegin;
  if(error){std::ostringstream details;if(c.plant){std::vector<Grain> state(c.count),velocity(c.count);if(api.clEnqueueReadBuffer(queue,buffers[0],CL_TRUE,0,state.size()*sizeof(Grain),state.data(),0,nullptr,nullptr)==CL_SUCCESS&&api.clEnqueueReadBuffer(queue,buffers[2],CL_TRUE,0,velocity.size()*sizeof(Grain),velocity.data(),0,nullptr,nullptr)==CL_SUCCESS){size_t fastest=0;double speed=-1;for(size_t i=0;i<velocity.size();++i){double v=std::hypot(velocity[i].x,velocity[i].y,velocity[i].z);if(v>speed){speed=v;fastest=i;}}auto a=state[fastest],v=velocity[fastest];details<<" id="<<fastest<<" p="<<a.x<<","<<a.y<<","<<a.z<<" v="<<v.x<<","<<v.y<<","<<v.z<<" max_speed="<<speed;}}throw std::runtime_error("granular safety rejection bits="+std::to_string(error)+" (1=domain,2=step displacement,4=nonfinite,8=missing candidate,16=excessive mass-weighted correction,32=air Re/slip/relaxation outside contract,128=valve penetration,256=valve angular step,512=mixer penetration,1024=mixer drive step); reset required"+details.str());}time+=steps*c.dt;if(c.coupled_air)gas_steps+=steps;
  }
@@ -273,7 +324,27 @@ auto begin=Clock::now();const double cpuBegin=thread_cpu_seconds();require(!pois
 GranularGPU::GranularGPU(GranularConfig c):p(std::make_unique<Impl>(c)){}
 GranularGPU::GranularGPU(GranularConfig c,const std::vector<Grain>& a,const std::vector<Grain>& b):p(std::make_unique<Impl>(c,&a,&b)){}
 GranularGPU::~GranularGPU()=default;
-void GranularGPU::advance(unsigned s,float rpm,bool gate){try{p->advance(s,rpm,gate);}catch(...){p->poisoned=true;throw;}}
+void GranularGPU::advance(unsigned steps,float rpm,bool gate){
+ const float nominal=p->c.dt;
+ try{
+  if(!p->c.simplified_plant || p->empty){p->advance(steps,rpm,gate);return;}
+  require(!p->poisoned && steps>0 && steps<=1000,"invalid simplified batch or reset required");
+  while(steps){
+   // Re-evaluate displacement before each short batch, including after a valve opens.
+   const unsigned batch=std::min(steps,16u);
+   const float peak2=p->adaptive_peak2;
+   const float duration=batch*nominal;
+   const float safe=p->c.radius*.38f/(std::sqrt(peak2)+.25f+9.81f*duration);
+   const float required=std::ceil(duration/safe);
+   require(std::isfinite(required) && double(required)<double(std::numeric_limits<unsigned>::max())-1000,"invalid adaptive substep count");
+   const unsigned substeps=std::max(batch,static_cast<unsigned>(required));
+   p->c.dt=duration/substeps;
+   for(unsigned done=0;done<substeps;done+=1000)p->advance(std::min(1000u,substeps-done),rpm,gate);
+   steps-=batch;
+  }
+  p->c.dt=nominal;
+ }catch(...){p->c.dt=nominal;p->poisoned=true;throw;}
+}
 void GranularGPU::set_gas_field(const GranularGasField& f){
  require(p->c.coupled_air&&!p->poisoned,"coupled gas unavailable or solver invalid");std::size_t count=1;for(int n:f.cells){require(n>=2&&n<=64,"gas grid dimensions must be 2..64");count*=n;}
  require(std::isfinite(f.h)&&f.h>0&&2*p->c.radius<=.5f*f.h,"gas grid requires particle diameter <= h/2");require(std::isfinite(f.viscosity)&&f.viscosity>=1e-7f&&f.viscosity<=1e-3f,"invalid gas viscosity");for(float x:f.origin)require(std::isfinite(x),"invalid gas origin");require(f.velocity_density.size()==count&&f.gradient_epsilon.size()==count,"gas grid field size mismatch");

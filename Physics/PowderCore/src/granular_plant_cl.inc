@@ -1,7 +1,16 @@
 R"CLC(
 #if GRANULAR_PLANT
 // Full world coordinates, collision buckets with exact cell-key filtering.
+#if PLANT_IMPLICIT_CONTACT
+// Reserve three low bits for parity: every cell in a 2x2x2 query has a distinct bucket.
+int plant_hash(int3 c){
+ uint3 u=as_uint3(c),tile=u>>1;
+ uint h=(tile.x*73856093u)^(tile.y*19349663u)^(tile.z*83492791u);
+ return ((h&32767u)<<3)|(u.x&1u)|((u.y&1u)<<1)|((u.z&1u)<<2);
+}
+#else
 int plant_hash(int3 c){uint h=(uint)c.x*73856093u^(uint)c.y*19349663u^(uint)c.z*83492791u;return h&262143u;}
+#endif
 float3 plant_rotate(float3 p,float a){float s=sin(a),c=cos(a);return (float3)(p.x,c*p.y-s*p.z,s*p.y+c*p.z);}
 float3 plant_closest(float3 p,float3 a,float3 b,float3 c){
  float3 ab=b-a,ac=c-a,ap=p-a;float d1=dot(ab,ap),d2=dot(ac,ap);if(d1<=0&&d2<=0)return a;

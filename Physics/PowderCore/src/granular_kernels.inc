@@ -351,6 +351,9 @@ __kernel void solve(__global const float4* pos,__global const float4* old,__glob
  ,__global const int* candidates,__global const int* counts,int capacity
 #endif
  ,__global const float4* bounds,__global int* error
+#if PLANT_FINAL_WALL
+ ,__global float4* wall_normals,int final_sweep
+#endif
 #if GRANULAR_ROTATION
  ,__global const float4* angular,__global float4* nextangular
 #endif
@@ -368,6 +371,13 @@ __kernel void solve(__global const float4* pos,__global const float4* old,__glob
  else
 #endif
  { // On overflow traverse the entire original grid; never consume a truncated list.
+#if PLANT_IMPLICIT_CONTACT
+ // Cell width exceeds twice the contact diameter; search only buckets touched by the contact AABB.
+ int3 lo=convert_int3(floor((p+GRID_OFFSET-2*r)/cell));
+ int3 hi=convert_int3(floor((p+GRID_OFFSET+2*r)/cell));
+ for(int z=lo.z;z<=hi.z;++z)for(int y=lo.y;y<=hi.y;++y)for(int x=lo.x;x<=hi.x;++x){
+  int j=head[plant_hash((int3)(x,y,z))];while(j>=0){if(j!=i){
+#else
  for(int z=-1;z<=1;z++)for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
   int3 c=q+(int3)(x,y,z);
 #if GRANULAR_PLANT
@@ -375,6 +385,7 @@ __kernel void solve(__global const float4* pos,__global const float4* old,__glob
 #else
   if(any(c<(int3)(0))||c.x>=nx||c.y>=ny||c.z>=nz)continue;
   int j=head[(c.z*ny+c.y)*nx+c.x];while(j>=0){if(j!=i){
+#endif
 #endif
 correction+=pair_correction(pos[i],pos[j],old[i].xyz,old[j].xyz,i,j,r,mu
 #if GRANULAR_ROTATION
@@ -396,7 +407,19 @@ correction+=pair_correction(pos[i],pos[j],old[i].xyz,old[j].xyz,i,j,r,mu
 #else
  float3 wn,wv;float3 unbounded=p+correction;
 #if GRANULAR_PLANT
+#if PLANT_FINAL_WALL
+ // The final Jacobi sweep resolves the static wall and records its friction normal.
+ p=unbounded;
+ if(final_sweep){
+  float shell=r*.002f;
+  float3 projected=plant_boundary_ref(p,r+shell,angle,bounds,&wn,&wv,old[i].xyz);
+  float3 shift=projected-p;
+  p=projected-wn*fmin(shell,length(shift));
+  wall_normals[i]=(float4)(wn,0);
+ }
+#else
  p=plant_boundary_ref(unbounded,r,angle,bounds,&wn,&wv,old[i].xyz);
+#endif
 #else
  p=boundaries(unbounded,r,angle,gate,&wn,&wv,bounds);
 #endif
@@ -414,6 +437,9 @@ __kernel void velocity(__global float4* pos,__global const float4* old,__global 
  ,__global const float4* normals,__global const float4* wallvelocities
 #endif
  ,__global const float4* bounds
+#if PLANT_FINAL_WALL
+ ,__global const float4* wall_normals
+#endif
 #if GRANULAR_ROTATION
  ,__global const float4* angular,__global float4* spin
 #endif
@@ -430,7 +456,11 @@ __kernel void velocity(__global float4* pos,__global const float4* old,__global 
  wn=normals[i].xyz;wv=wallvelocities[i].xyz;
 #else
 #if GRANULAR_PLANT
+#if PLANT_FINAL_WALL
+ wn=wall_normals[i].xyz;wv=(float3)(0);
+#else
  plant_boundary_ref(p,r*1.002f,angle,bounds,&wn,&wv,old[i].xyz);
+#endif
 #else
  boundaries(p,r*1.002f,angle,gate,&wn,&wv,bounds);
 #endif
@@ -473,6 +503,34 @@ __kernel void probe_boundary(__global const float4* pos,int n,float r,float angl
 // Separate read-only diagnostic; never writes particle state or the plant field.
 __kernel void inspect_plant_air(__global const float4* pos,int n,__global const float4* bounds,__global float4* air){
  int i=get_global_id(0);if(i<n)air[i]=(float4)(plant_air(pos[i].xyz,bounds),0);
+}
+#endif
+
+#if PLANT_IMPLICIT_CONTACT
+__kernel void peak_speed_squared(__global const float4* velocities, uint count, __global float* summary
+#if PLANT_POWERED_MIXER
+                                , __global const float4* drive
+#endif
+                                ) {
+    #pragma OPENCL FP_CONTRACT OFF
+    __local float partial[128];
+    const uint id=get_global_id(0), lane=get_local_id(0);
+    float speed2=0;
+    if (id<count) {
+        float4 v=velocities[id];
+        speed2=(v.x*v.x+v.y*v.y)+v.z*v.z;
+    }
+    partial[lane]=speed2;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (uint stride=64; stride>0; stride>>=1) {
+        if (lane<stride) partial[lane]=fmax(partial[lane],partial[lane+stride]);
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+    // Word zero holds the safety flags set by the physics kernels.
+    if (lane==0) summary[1+get_group_id(0)]=partial[0];
+#if PLANT_POWERED_MIXER
+    if (id<7) vstore4(drive[id], id, summary+1+get_num_groups(0));
+#endif
 }
 #endif
 )CLC"

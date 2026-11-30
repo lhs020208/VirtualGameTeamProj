@@ -81,7 +81,7 @@ def tick(dt):
             epoch = test.get_simulation_snapshot().epoch
             ui.call_method('SelectSimplifiedSimulation')
             assert mode()==u.PlantSimulationMode.FORMAL and test.get_simulation_snapshot().epoch==epoch
-            assert '간이' in text('ParticleModeStatus') and '아직 실행할 수 없습니다' in text('ParticleModeDescription')
+            assert '간이' in text('ParticleModeStatus') and '개별 계산' in text('ParticleModeDescription')
             apply([0]*6); phase=1
         elif phase==1:
             if not ready(): return
@@ -103,12 +103,11 @@ def tick(dt):
             report['simplified_zero'] = dict(device=snap.gpu_device,max_fps=60,sim_seconds_per_second=rate,editor_tick_fps=frames/(now-mark))
             epoch=snap.epoch
             apply([2,3,1,0,0,0])
-            assert test.get_simulation_snapshot().epoch==epoch and mode()==u.PlantSimulationMode.SIMPLIFIED
-            assert json.loads(settings.read_text(encoding='utf-8-sig'))==saved
-            assert '준비 중' in text('ParticleSettingsMessage')
-            test.set_particle_simulation_settings([1,0,0,0,0,0],u.PlantSimulationMode.SIMPLIFIED)
-            assert test.get_simulation_snapshot().epoch==epoch
-            report['unsupported_positive_rejected_without_reset_or_save']=True
+            assert test.get_simulation_snapshot().epoch>epoch and mode()==u.PlantSimulationMode.SIMPLIFIED
+            assert list(test.get_initial_particle_counts())==[2,3,1,0,0,0]
+            assert json.loads(settings.read_text(encoding='utf-8-sig'))['simulation_mode']=='simplified'
+            report['simplified_accepts_real_particles']=True
+            epoch=test.get_simulation_snapshot().epoch
             ui.call_method('SelectFormalSimulation');apply([-1,0,0,0,0,0])
             assert test.get_simulation_snapshot().epoch==epoch
             apply([2,3,1,0,0,0]);phase=3

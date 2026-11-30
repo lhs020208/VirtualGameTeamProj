@@ -11,12 +11,12 @@ struct PlantActuatorSettings {
  float torque_nm=10, electrical_w=15, travel_seconds=11, inertia_kg_m2=.1f;
  float voltage=24, stiffness_n_m=5000, damping_ratio=.7f, holding_nm=10;
  float supply_fraction=1, trip_seconds=2, external_torque_nm=0;
- void validate(float dt,float mass)const {
+ void validate(float dt,float mass,bool implicit_contact=false)const {
   for(float x:{torque_nm,electrical_w,travel_seconds,inertia_kg_m2,voltage,stiffness_n_m,trip_seconds})
    if(!std::isfinite(x)||x<=0)throw std::invalid_argument("invalid powered valve parameter");
   if(!std::isfinite(damping_ratio)||damping_ratio<0||damping_ratio>1||!std::isfinite(holding_nm)||holding_nm<0||!std::isfinite(external_torque_nm)||!std::isfinite(supply_fraction)||supply_fraction<0||supply_fraction>1)
    throw std::invalid_argument("invalid powered valve load/power");
-  if(dt*std::sqrt(stiffness_n_m/mass)>.25f)throw std::invalid_argument("valve contact timestep too large: reduce dt");
+  if(!implicit_contact && dt*std::sqrt(stiffness_n_m/mass)>.25f)throw std::invalid_argument("valve contact timestep too large: reduce dt");
  }
  static PlantActuatorSettings large(){PlantActuatorSettings v;v.torque_nm=100;v.electrical_w=45;v.travel_seconds=24;v.inertia_kg_m2=1;v.holding_nm=100;return v;}
 };
