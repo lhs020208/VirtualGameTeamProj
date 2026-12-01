@@ -360,6 +360,9 @@ __kernel void solve(__global const float4* pos,__global const float4* old,__glob
 #if GRANULAR_COHESION
  ,__global float4* contact_correction
 #endif
+#if PLANT_WEIGHING
+ ,__global float4* weighing
+#endif
  ){
  int i=get_global_id(0);if(i>=n)return;float3 ac=(float3)(0);float3 p=pos[i].xyz;int3 q=convert_int3(floor((p+GRID_OFFSET)/cell));float3 correction=(float3)(0);
 #if GRANULAR_CANDIDATES
@@ -412,13 +415,29 @@ correction+=pair_correction(pos[i],pos[j],old[i].xyz,old[j].xyz,i,j,r,mu
  p=unbounded;
  if(final_sweep){
   float shell=r*.002f;
+#if PLANT_WEIGHING
+  float3 load;
+  float3 projected=plant_boundary_measured(p,r+shell,angle,bounds,&wn,&wv,old[i].xyz,&load);
+#else
   float3 projected=plant_boundary_ref(p,r+shell,angle,bounds,&wn,&wv,old[i].xyz);
+#endif
   float3 shift=projected-p;
   p=projected-wn*fmin(shell,length(shift));
   wall_normals[i]=(float4)(wn,0);
+#if PLANT_WEIGHING
+  float share=load.z>0.f?load.y/load.z:0.f;
+  weighing[i].x+=load.x+(p.z-projected.z)*share;
+  weighing[i].z=share;
+#endif
  }
 #else
+#if PLANT_WEIGHING
+ float3 load;
+ p=plant_boundary_measured(unbounded,r,angle,bounds,&wn,&wv,old[i].xyz,&load);
+ weighing[i].x+=load.x;
+#else
  p=plant_boundary_ref(unbounded,r,angle,bounds,&wn,&wv,old[i].xyz);
+#endif
 #endif
 #else
  p=boundaries(unbounded,r,angle,gate,&wn,&wv,bounds);
@@ -446,6 +465,9 @@ __kernel void velocity(__global float4* pos,__global const float4* old,__global 
 #if GRANULAR_COHESION
  ,__global const float4* contact_correction
 #endif
+#if PLANT_WEIGHING
+ ,__global float4* weighing
+#endif
  ){
  int i=get_global_id(0);if(i>=n)return;r=grain_radius(pos[i].w,r);mu=grain_wall_mu(pos[i].w,mu);float3 p=pos[i].xyz;float3 v=vel[i].xyz+(p-predicted[i].xyz)/dt,wn,wv;
  #if GRANULAR_COHESION
@@ -459,11 +481,20 @@ __kernel void velocity(__global float4* pos,__global const float4* old,__global 
 #if PLANT_FINAL_WALL
  wn=wall_normals[i].xyz;wv=(float3)(0);
 #else
+#if PLANT_WEIGHING
+ float3 load;
+ plant_boundary_measured(p,r*1.002f,angle,bounds,&wn,&wv,old[i].xyz,&load);
+ weighing[i].z=load.z>0.f?load.y/load.z:0.f;
+#else
  plant_boundary_ref(p,r*1.002f,angle,bounds,&wn,&wv,old[i].xyz);
+#endif
 #endif
 #else
  boundaries(p,r*1.002f,angle,gate,&wn,&wv,bounds);
 #endif
+#endif
+#if PLANT_WEIGHING
+ float before_wall_z=v.z;
 #endif
  wv*=omega;
 #if GRANULAR_ROTATION
@@ -486,12 +517,35 @@ __kernel void velocity(__global float4* pos,__global const float4* old,__global 
  if(tl>1.e-9f)v-=tangent*fmin(1.f,mu*normalImpulse/tl);
 #endif
  if(vn<0)v-=vn*wn;}
+#if PLANT_WEIGHING
+ // Sum signed support impulse per unit mass across the actual solver substeps.
+ float dv=weighing[i].x/dt+(v.z-before_wall_z)*weighing[i].z;
+#if PLANT_POWERED_VALVES
+ dv+=bounds[(int)bounds[5].w+i].w*dt;
+#endif
+ weighing[i].y+=dv;
+ weighing[i].x=0.f;
+#endif
 
 #if GRANULAR_ROTATION
  if(!all(isfinite(w))){atomic_or(error,4);return;}spin[i]=(float4)(w,0);
 #endif
  if(!all(isfinite(v))||!all(isfinite(p))){atomic_or(error,4);return;}vel[i]=(float4)(v,0);
 }
+#if PLANT_WEIGHING
+__kernel void read_weighing_impulses(__global float4* weighing,__global float* groups,int n){
+ int i=get_global_id(0),lane=get_local_id(0);
+ __local float sum[128];
+ sum[lane]=i<n?weighing[i].y:0.f;
+ if(i<n)weighing[i].y=0.f;
+ barrier(CLK_LOCAL_MEM_FENCE);
+ for(int stride=64;stride>0;stride/=2){
+  if(lane<stride)sum[lane]+=sum[lane+stride];
+  barrier(CLK_LOCAL_MEM_FENCE);
+ }
+ if(!lane)groups[get_group_id(0)]=sum[0];
+}
+#endif
 // Diagnostic split only: preserve projection order, expose the cost of boundary work.
 __kernel void project_boundary(__global float4* pos,int n,float r,float angle,int gate,__global const float4* bounds){
  int i=get_global_id(0);if(i>=n)return;r=grain_radius(pos[i].w,r);float3 wn,wv;pos[i].xyz=boundaries(pos[i].xyz,r,angle,gate,&wn,&wv,bounds);

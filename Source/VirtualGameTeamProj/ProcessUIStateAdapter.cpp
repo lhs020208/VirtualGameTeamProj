@@ -197,6 +197,7 @@ FProcessEquipmentSnapshot UProcessUIStateAdapter::BuildEquipment(const FString& 
     if(Id==TEXT("supply-f")){R.SupplyFPurge=S->SupplyFPurge;if(Validity!=EPlantValueValidity::Valid)R.SupplyFPurge.Valid=false;}
     if(Id==TEXT("weigher")||Id==TEXT("receiver"))
     {
+        if(Id==TEXT("weigher")){R.WeighingLoadCell=S->WeighingLoadCell;if(Validity!=EPlantValueValidity::Valid)R.WeighingLoadCell.Validity=Validity;}
         R.CurrentMass=Id==TEXT("weigher")?S->WeighingMass:S->ReceiverMass;R.Transfer=S->Transfer;
         if(Validity==EPlantValueValidity::Valid)R.FeedPreparation=S->FeedPreparation;
         if(Validity!=EPlantValueValidity::Valid){R.CurrentMass.Validity=Validity;R.Transfer.Validity=Validity;}
@@ -311,7 +312,9 @@ void UProcessUIStateAdapter::Format(const FProcessEquipmentSnapshot& S, FText& S
     }
     Status = FText::FromString(FString::Printf(TEXT("%s\n시뮬레이션 시간 %.4f초"), ExecutionText(S.Execution), S.SimulationTime.Value));
     if(S.EquipmentId==TEXT("weigher")||S.EquipmentId==TEXT("receiver"))
-        Quantity=FText::FromString(FormatMass(S.CurrentMass)+TEXT("\n모델 기준 · 배치 환산 없음"));
+        Quantity=FText::FromString(S.EquipmentId==TEXT("weigher")
+            ? TEXT("입자 집계  ")+FormatMass(S.CurrentMass)+(S.RegionParticleCount.Validity==EPlantValueValidity::Valid?FString::Printf(TEXT(" · %d개"),int32(S.RegionParticleCount.Value)):FString())+TEXT("\n가상 로드셀  ")+ProcessDisplay::LoadCell(S.WeighingLoadCell.Kg,S.WeighingLoadCell.Validity==EPlantValueValidity::Valid)
+            : FormatMass(S.CurrentMass)+TEXT("\n모델 기준 · 배치 환산 없음"));
     else if(ProcessPlantBinding::SupplierIndex(S.EquipmentId)>=0)
         Quantity=FText::FromString(FormatMass(S.CurrentMass)+(S.InitialParticleCount.Validity==EPlantValueValidity::Valid&&S.InitialParticleCount.Value==0?TEXT("\n장입 원료 없음"):TEXT("\n현재 상류 모델 질량")));
     else if (S.RegionParticleCount.Validity == EPlantValueValidity::Valid)

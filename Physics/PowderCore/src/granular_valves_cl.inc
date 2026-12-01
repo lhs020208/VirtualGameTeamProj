@@ -22,7 +22,7 @@ float valve_distance(float3 p,float radius,float halfthickness,float3* normal){
 // Soft normal spring/dashpot + Coulomb friction. Reaction is exactly -r x F.
 __kernel void valve_contacts(__global const float4* pos,__global const float4* vel,__global float4* d,int n,float r,float dt,float mu,__global int* error){
  int i=get_global_id(0);if(i>=n)return;int count=(int)d[5].y,base=(int)d[5].z,scratch=(int)d[5].w;
- float mass=4.188790204786391f*r*r*r*d[1].w;float3 acceleration=(float3)(0);
+ float mass=4.188790204786391f*r*r*r*d[1].w;float3 acceleration=(float3)(0);float weighing_acceleration=0;
  for(int j=0;j<count;++j){int k=base+6*j;float4 g=d[(int)d[5].x+2*j],state=d[k+1],cfg=d[k+4];float3 offset=pos[i].xyz-g.xyz;
   float4 ledger=(float4)(0);
   if(dot(offset,offset)<(g.w+r+.006f)*(g.w+r+.006f)){
@@ -37,6 +37,9 @@ __kernel void valve_contacts(__global const float4* pos,__global const float4* v
 #endif
     float3 tangent=relative-vn*normal;float speed=length(tangent);
     float3 force=fn*normal;if(speed>1.e-9f)force-=tangent*(fmin(mu*fn,mass*speed/dt)/speed);
+    #if PLANT_WEIGHING
+    if(d[(int)d[5].x+2*j+1].x==1.f)weighing_acceleration=force.z/mass;
+#endif
     acceleration+=force/mass;ledger=(float4)(-cross(arm,force).x,fn,penetration,0);
     // Never silently tunnel through a driven disc or conceal an invalid contact step.
     if(penetration>r*.8f)atomic_or(error,128);
@@ -44,7 +47,7 @@ __kernel void valve_contacts(__global const float4* pos,__global const float4* v
   }
   d[scratch+n+j*n+i]=ledger;
  }
- d[scratch+i]=(float4)(acceleration,0);
+ d[scratch+i]=(float4)(acceleration,weighing_acceleration);
 }
 // One workgroup per actuator. In-order dispatch gives a complete contact reduction.
 __kernel void valve_drive(__global float4* d,int n,float dt,__global int* error){

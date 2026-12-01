@@ -627,6 +627,8 @@ elseif(POWDER_ENABLE_CUDA)
 endif()
 
 if(TARGET powder_granular)
+ add_executable(plant_weighing_tests tests/plant_weighing_tests.cpp)
+ target_link_libraries(plant_weighing_tests PRIVATE powder_granular)
  add_executable(plant_actuator_tests tests/plant_actuator_tests.cpp)
  target_link_libraries(plant_actuator_tests PRIVATE powder_granular)
  add_executable(plant_mixer_drive_tests tests/plant_mixer_drive_tests.cpp)

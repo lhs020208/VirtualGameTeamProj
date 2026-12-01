@@ -95,6 +95,7 @@ void UProcessControlUI::BuildOperatorLayout(UCanvasPanel* Root)
  Move(PressureControls,Right);
  for(const TCHAR* N:{TEXT("RPMLabel"),TEXT("RPMInput"),TEXT("SetRPM")})Move(Get(N),Right);
  Right->AddChildToVerticalBox(Panel);
+ Right->AddChildToVerticalBox(Text(TEXT("WeighingComparison"),TEXT("칭량값 확인 중"),25))->SetPadding(FMargin(0,0,0,12));
  Right->AddChildToVerticalBox(Text(TEXT("OperatorSummary"),TEXT("질량 확인 중"),25))->SetPadding(FMargin(0,0,0,16));
  auto* CalcRow=Tree->ConstructWidget<UHorizontalBox>();Right->AddChildToVerticalBox(CalcRow)->SetPadding(FMargin(0,5));
  for(const TCHAR* N:{TEXT("ManualResume"),TEXT("ManualPause")})if(auto* X=Get(N)){X->RemoveFromParent();auto* S=CalcRow->AddChildToHorizontalBox(X);S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));S->SetPadding(FMargin(3,0));}
@@ -221,6 +222,11 @@ void UProcessControlUI::RefreshOperatorLayout()
  Put(W,TEXT("OperatorStage"),Title);Put(W,TEXT("OperatorReason"),ProcessDisplay::CompactText(Why));
  if(auto* P=Cast<UBorder>(W->GetWidgetFromName(TEXT("OperatorStatePanel"))))P->SetBrushColor(Error?FLinearColor(1,.86f,.85f):Complete?FLinearColor(.80f,.94f,.85f):FLinearColor(.86f,.93f,.98f));
  if(auto* T=Cast<UTextBlock>(W->GetWidgetFromName(TEXT("OperatorStage"))))T->SetColorAndOpacity(Error?Red:Complete?FLinearColor(.02f,.32f,.14f):Blue);
+ FString Comparison=TEXT("칭량호퍼 입자 집계  ")+ProcessDisplay::Mass(Snap.WeighingMass.Kg,Fresh&&Snap.WeighingMass.Validity==EPlantValueValidity::Valid);
+ if(Fresh&&Snap.WeighingMass.Validity==EPlantValueValidity::Valid)
+  Comparison+=FString::Printf(TEXT(" · %d개"),Snap.InWeighingHopper);
+ Comparison+=TEXT("\n가상 로드셀  ")+ProcessDisplay::LoadCell(Snap.WeighingLoadCell.Kg,Fresh&&Snap.WeighingLoadCell.Validity==EPlantValueValidity::Valid);
+ Put(W,TEXT("WeighingComparison"),Comparison);
  FString Summary;
  if(Complete&&!A.Entries.IsEmpty())Summary=TEXT("배치 완료\n최종 혼합기 도착량\n")+ProcessDisplay::CompactText(A.FinalSummary());
  else if(Complete){
@@ -231,15 +237,16 @@ void UProcessControlUI::RefreshOperatorLayout()
   Summary+=TEXT("\n합계  ")+ProcessDisplay::Mass(AKg+(A.BatchMode==EProcessBatchMode::SequentialAB?A.FinalBKg:0)+(A.AdditiveEnabled?A.FinalAdditiveKg:0));
  }else{
   auto Mass=[&](const FPlantMassValue& V){return ProcessDisplay::Mass(V.Kg,Fresh&&V.Validity==EPlantValueValidity::Valid);};
-  Summary=TEXT("칭량호퍼 현재량  ")+Mass(Snap.WeighingMass)+TEXT("\n배관 이동 중  ")+Mass(Snap.PipeMass)+TEXT("\n수취호퍼에 남은 양  ")+Mass(Snap.ReceiverMass);
+  Summary=TEXT("배관 이동 중  ")+Mass(Snap.PipeMass)+TEXT("\n수취호퍼에 남은 양  ")+Mass(Snap.ReceiverMass);
   Summary+=TEXT("\n혼합기 현재량  ")+ProcessDisplay::Mass(Snap.InMixer*Snap.ModelParticleMassKg,Fresh&&Snap.ModelParticleMassKg>0);
-
  }
  Summary+=TEXT("\n계산 적용 RPM  ")+(Fresh&&Snap.AppliedRPMValid?ProcessDisplay::Number(Snap.AppliedRPM):FString(TEXT("미확인")));
  if(A.MixingDurationSeconds>0&&Same)Summary+=TEXT("\n혼합  ")+ProcessDisplay::Number(A.MixingElapsedSeconds)+TEXT(" / ")+ProcessDisplay::Number(A.MixingDurationSeconds)+TEXT("초");
  Summary+=Snap.EquipmentOnly?TEXT("\n입자 없음 · 설비 동작 1배속"):FString::Printf(TEXT("\n입자 %d개 · 물리 계산"),Snap.TotalParticleCount);Summary+=TEXT("\n시뮬레이션 계산값 · 모델 기준");Put(W,TEXT("OperatorSummary"),Summary);
  // Retain unrounded diagnostic evidence in a separate explicit view.
  FString Exact=FString::Printf(TEXT("정밀 수치 · 스냅샷 %lld / 초기화 %lld\n해석 시간 %.17g초\n칭량 %.17g kg / 배관 %.17g kg / 수취 %.17g kg\n요청 압력 [%.17g, %.17g, %.17g] Pa(g)\n적용 압력 [%.17g, %.17g, %.17g] Pa(g)\n목표 RPM %.17g / 계산 적용 RPM %.17g\n\n현재 진단: %s\n작업자: %s\n\n"),Snap.Sequence,Snap.Epoch,Snap.PhysicalSeconds,Snap.WeighingMass.Kg,Snap.PipeMass.Kg,Snap.ReceiverMass.Kg,Snap.RequestedGaugePressurePa.X,Snap.RequestedGaugePressurePa.Y,Snap.RequestedGaugePressurePa.Z,Snap.AppliedGaugePressurePa.X,Snap.AppliedGaugePressurePa.Y,Snap.AppliedGaugePressurePa.Z,Snap.RequestedRPM,Snap.AppliedRPM,*Why,*Snap.Error);
+ if(Fresh&&Snap.WeighingLoadCell.Validity==EPlantValueValidity::Valid)
+  Exact+=TEXT("칭량 로드셀 (접촉 하중)  ")+ProcessDisplay::Exact(Snap.WeighingLoadCell.Kg)+TEXT(" kg\n");
  Exact+=TEXT("적용 레시피 원본 설정\n")+ProcessRecipe::Encode(R)+TEXT("\n\n단계별 진단 / 이력\n");
  if(auto* T=Cast<UTextBlock>(W->GetWidgetFromName(TEXT("PurgeSummary"))))Exact+=TEXT("\n선택 공급 공기 정밀 수치\n")+T->GetText().ToString();
  Put(W,TEXT("OperatorExactValues"),Exact);

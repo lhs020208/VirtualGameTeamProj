@@ -19,7 +19,8 @@ __kernel void mixer_contacts(__global const float4* pos,__global const float4* v
 #endif
  float4 s=motor[1],cfg=motor[4];float3 pivot=d[1].xyz,offset=pos[i].xyz-pivot;
  float3 rotorPoint=plant_rotate(offset,-s.x)+pivot,correction=(float3)(0);
- float3 moved=d[10].x==2.f?plant_hybrid(rotorPoint,r,(int)d[12].y,(int)d[13].y,d,&correction):plant_mesh(rotorPoint,r,(int)d[0].y,d,&correction);
+ float3 unmeasured=(float3)(0);
+ float3 moved=d[10].x==2.f?plant_hybrid(rotorPoint,r,(int)d[12].y,(int)d[13].y,d,&correction,&unmeasured):plant_mesh(rotorPoint,r,(int)d[0].y,d,&correction);
  float penetration=length(correction),mass=4.188790204786391f*r*r*r*d[1].w;
  float3 force=(float3)(0);float4 ledger=(float4)(0);
  if(!all(isfinite(moved))||!isfinite(penetration)){atomic_or(error,512);return;}

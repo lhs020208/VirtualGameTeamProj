@@ -65,6 +65,10 @@ bool FProcessOperatorEditing::RunTest(const FString&)
  Input(TEXT("RecipeDelay"))->SetText(FText::FromString(TEXT("0.2")));CastChecked<UButton>(W->GetWidgetFromName(TEXT("RecipeDelayPlus")))->OnClicked.Broadcast();TestEqual(TEXT("decimal step does not expose binary rounding tail"),Input(TEXT("RecipeDelay"))->GetText().ToString(),FString(TEXT("0.3")));
  Input(TEXT("RecipeTargetA"))->SetText(FText::FromString(TEXT("125000000000000000000")));Plus->OnClicked.Broadcast();double Large=0;ProcessDisplay::Parse(Input(TEXT("RecipeTargetA"))->GetText().ToString(),Large);TestEqual(TEXT("large exponent zero is never trimmed by decimal step"),Large,1.25e20);
  TestFalse(TEXT("Start cannot steal Enter focus"),CastChecked<UButton>(W->GetWidgetFromName(TEXT("AutoStartA")))->GetIsFocusable());
+ S.WeighingMass.Validity=S.WeighingLoadCell.Validity=EPlantValueValidity::Valid;
+ S.WeighingMass.Kg=.002;S.InWeighingHopper=8;S.WeighingLoadCell.Kg=.00125;
+ UI->Refresh();
+ TestTrue(TEXT("physical load and inventory are separately visible"),Text(TEXT("WeighingComparison")).Contains(TEXT("1.25 g"))&&Text(TEXT("WeighingComparison")).Contains(TEXT("2 g · 8개")));
  S.PipeMass.Validity=EPlantValueValidity::Valid;S.PipeMass.Kg=.0000001;UI->Refresh();TestTrue(TEXT("tiny residue visible in main screen"),Text(TEXT("OperatorSummary")).Contains(TEXT("<0.01 g")));
  auto& A=Service->AutoRun.State;A.RunId=FGuid::NewGuid();A.Epoch=S.Epoch;A.Connection=M.Connection;A.Stage=EProcessAutoStage::Complete;A.Active=false;A.BatchMode=EProcessBatchMode::SequentialAB;A.AdditiveEnabled=true;A.FinalAKg=.039971117;A.FinalBKg=.040051542;A.FinalAdditiveKg=.019864921;
  UI->Refresh();TestTrue(TEXT("compact final arrival"),Text(TEXT("OperatorSummary")).Contains(TEXT("39.97 g")));TestTrue(TEXT("raw final values available in details"),Text(TEXT("TransferTelemetry")).Contains(TEXT("39.971117 g")));TestFalse(TEXT("main screen omits old transfer diagnosis"),Text(TEXT("OperatorSummary")).Contains(TEXT("판정 불가")));

@@ -41,6 +41,10 @@ struct GranularConfig {
 // Idealized braked feeder: finite distributed support and viscous resistance in an
 // upstream control volume. Not a pressure setting, wall insertion, or particle reset.
 struct PlantFeedBrake { Grain region{}; float response_time_s=.001f; bool enabled=false; }; // xy centre, z lower face, w radius
+struct PlantWeighingLoad {
+ bool supported=false,valid=false;
+ double kg=0,window_seconds=0,sample_seconds=0;
+};
 struct GranularBoundarySample {Grain position,normal,velocity;unsigned plane_tests=0,rotor_tests=0;};
 struct GranularCandidates {std::vector<std::vector<unsigned>> neighbors;unsigned overflow_particles=0;};
 void validate_granular_initial(GranularConfig config,const std::vector<Grain>& positions);
@@ -56,6 +60,8 @@ public:
  void update_plant_controls(const std::vector<Grain>&); // Only known gate/flow fields; geometry cannot be replaced.
  void update_plant_field(const std::vector<Grain>&);
  std::vector<PlantActuatorState> plant_valve_states();
+ // Mean signed vertical grain reaction over physical time. One worker owns sampling.
+ PlantWeighingLoad plant_weighing_load();
  void set_plant_valve_power(unsigned valve,float fraction);
  PlantMixerDriveState plant_mixer_state()const;
  void set_plant_mixer_power(float fraction);

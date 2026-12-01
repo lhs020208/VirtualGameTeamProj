@@ -172,7 +172,7 @@ void UProcessControlUI::RefreshResponsiveOperatorLayout()
     const FLinearColor Ink(.035f,.075f,.12f);
     Font(TEXT("Title"),22,FLinearColor::White);
     CastChecked<UTextBlock>(Get(TEXT("Title")))->SetAutoWrapText(false);
-    Font(TEXT("OperatorReason"),17,Ink);Font(TEXT("OperatorSummary"),20,Ink);Font(TEXT("SelectedOverview"),20,Ink);
+    Font(TEXT("OperatorReason"),17,Ink);Font(TEXT("OperatorSummary"),20,Ink);Font(TEXT("WeighingComparison"),20,Ink);Font(TEXT("SelectedOverview"),20,Ink);
     Font(TEXT("OperatorActionHint"),16,FLinearColor::White);Font(TEXT("ThreeDNotice"),17,FLinearColor::White);
     for(const TCHAR* Name:{TEXT("View2D"),TEXT("View3D"),TEXT("RecipeToggle"),TEXT("OperatorDetailsToggle"),TEXT("AutoStartA"),TEXT("ResumeBatch"),TEXT("GlobalStop"),TEXT("ManualResume"),TEXT("ManualPause"),TEXT("OperatorOpenRecipe"),TEXT("CheckBatch")}){
         if(auto* B=Cast<UButton>(Get(Name))){auto S=B->GetStyle();S.NormalPadding=S.PressedPadding=FMargin(10,8);B->SetStyle(S);

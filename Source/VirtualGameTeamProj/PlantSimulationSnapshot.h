@@ -442,6 +442,7 @@ struct FPlantSimulationSnapshot
     double SpeedAppliedSeconds=-1, SpeedStartAngleRadians=0;
     UPROPERTY(BlueprintReadOnly) double AppliedRPMStartAngleRadians=0;
     UPROPERTY(BlueprintReadOnly) FPlantMassValue WeighingMass;
+    UPROPERTY(BlueprintReadOnly) FPlantMassValue WeighingLoadCell;
     UPROPERTY(BlueprintReadOnly) FPlantMassValue PipeMass;
     UPROPERTY(BlueprintReadOnly) FPlantMassValue ReceiverMass;
     UPROPERTY(BlueprintReadOnly) double ModelParticleMassKg = 0;
@@ -493,6 +494,7 @@ struct FProcessEquipmentSnapshot
     UPROPERTY(BlueprintReadOnly) FProcessStateValue AppliedPressurePa;
     UPROPERTY(BlueprintReadOnly) FString PressureScope;
     UPROPERTY(BlueprintReadOnly) FPlantMassValue CurrentMass;
+    UPROPERTY(BlueprintReadOnly) FPlantMassValue WeighingLoadCell;
     UPROPERTY(BlueprintReadOnly) FPlantTransferSnapshot Transfer;
     UPROPERTY(BlueprintReadOnly) FPlantFeedPreparationSnapshot FeedPreparation;
     UPROPERTY(BlueprintReadOnly) FPlantSupplyAPurgeSnapshot SupplyAPurge;
