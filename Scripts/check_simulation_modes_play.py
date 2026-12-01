@@ -105,6 +105,7 @@ def tick(dt):
             apply([2,3,1,0,0,0])
             assert test.get_simulation_snapshot().epoch>epoch and mode()==u.PlantSimulationMode.SIMPLIFIED
             assert list(test.get_initial_particle_counts())==[2,3,1,0,0,0]
+            assert u.SystemLibrary.get_console_variable_float_value('t.MaxFPS')==60
             assert json.loads(settings.read_text(encoding='utf-8-sig'))['simulation_mode']=='simplified'
             report['simplified_accepts_real_particles']=True
             epoch=test.get_simulation_snapshot().epoch

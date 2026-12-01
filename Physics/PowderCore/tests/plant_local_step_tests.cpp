@@ -1,0 +1,98 @@
+#include "powder/plant_pressure.hpp"
+#include <cmath>
+#include <iostream>
+
+// Small deterministic fixtures accompany the 20k transfer comparison.
+using namespace powder;
+namespace {
+void check(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
+
+struct Trial {
+ std::vector<Grain> positions;
+ GranularTiming timing;
+ std::vector<PlantActuatorState> valves;
+ double time;
+};
+Trial run(GranularConfig config,bool open,bool backdrive,unsigned iterations=2){
+ auto& d=config.plant_data;
+ const auto gates=plant_supplier_gates(d);
+ const Grain a=d[gates[0]];
+ for(unsigned j=0;j<unsigned(d[5].y);++j)d[int(d[5].x)+2*j+1].z=1;
+ d[4].y=1;d[gates[0]+1].y=open?1.f:0.f;
+ if(backdrive)config.small_valve.external_torque_nm=12.f;
+ config.iterations=iterations;
+ // An isolated airborne grain above A, one in WH and a fast pair in the straight transfer tube.
+ std::vector<Grain> p{{a.x,a.y,a.z+.15f,0},{0,0,1.1f,1},
+                      {2.3f,0,2.682f,0},{2.307f,0,2.682f,1}};
+ std::vector<Grain> v(p.size());v[2].x=6.f;
+ config.count=unsigned(p.size());GranularGPU gpu(config,p,v);
+ gpu.update_plant_controls(d);gpu.advance(16,0,false);
+ return {gpu.snapshot(),gpu.timing(),gpu.plant_valve_states(),gpu.time()};
+}
+void compare(const Trial& a,const Trial& b,float tolerance){
+ check(std::abs(a.time-b.time)<1.e-7,"window time mismatch");
+ for(size_t i=0;i<a.positions.size();++i){
+  auto p=a.positions[i],q=b.positions[i];
+  check(p.w==q.w && std::hypot(p.x-q.x,p.y-q.y,p.z-q.z)<tolerance,"contact island displacement or ID mismatch");
+ }
+}
+// Exercise the overflow chain when more than eight real neighbors occupy one hashed bucket.
+void packed_neighbors(GranularConfig c){
+ c.count=27;c.iterations=2;
+ const float width=4.01f*c.radius;
+ auto lower=[&](float p,float offset){return std::floor((p+offset)/width)*width-offset;};
+ std::vector<Grain> initial(c.count),touching(c.count),zero(c.count);
+ for(unsigned i=0;i<c.count;++i){
+  float x=float(i%3),y=float((i/3)%3),z=float(i/9);
+  initial[i]={x*.008f,y*.008f,1.1f+z*.008f,float(i%2)};
+  touching[i]={lower(0,.46f)+.0005f+x*.003f,lower(0,.26f)+.0005f+y*.003f,
+               lower(1.1f,.61f)+.0005f+z*.003f,initial[i].w};
+ }
+ std::vector<Grain> reference;
+ for(unsigned mode:{0u,2u}){
+  c.plant_local_step_level=mode;GranularGPU gpu(c,initial,zero);
+  gpu.set_state(touching,zero);gpu.advance(1,0,false);auto actual=gpu.snapshot();
+  if(!mode)reference=actual;
+  else for(size_t i=0;i<actual.size();++i){
+   auto p=actual[i],q=reference[i];
+   check(p.w==q.w && std::hypot(p.x-q.x,p.y-q.y,p.z-q.z)<2.e-6f,"packed bucket lost or duplicated contact");
+  }
+ }
+}
+void sparse_load(GranularConfig c){
+ auto a=c.plant_data[plant_supplier_gates(c.plant_data)[0]];
+ // IDs 31 and 32 straddle mask words. ID 64 is the last, partially occupied word.
+ std::vector<Grain> p(65);for(unsigned i=0;i<p.size();++i)p[i]={0.f+(i%9)*.006f,(i/9)*.006f,1.1f,0};
+ p[31]={a.x,a.y+.012f,a.z+.0048f,0};p[32]={a.x,a.y-.012f,a.z-.0048f,1};
+ p[64]={a.x+.012f,a.y,a.z+.0048f,0};c.count=unsigned(p.size());c.plant_local_step_level=0;
+ std::vector<Grain> v(p.size());std::array<PlantActuatorState,2> state;
+ for(int sparse=0;sparse<2;++sparse){
+  c.plant_sparse_valves=sparse!=0;GranularGPU gpu(c,p,v);gpu.advance(1,0,false);state[sparse]=gpu.plant_valve_states()[0];
+  auto away=p;for(auto& q:away)q.z+=.03f;
+  gpu.set_state(away,v);gpu.advance(1,0,false);
+  check(gpu.plant_valve_states()[0].normal_n==0,"stale contact after reset");
+ }
+ check(state[0].normal_n>0 && std::abs(state[1].normal_n-state[0].normal_n)<1.e-5f &&
+       std::abs(state[1].contact_nm-state[0].contact_nm)<1.e-6f,"sparse drive reaction differs");
+}
+}
+int main(int argc,char** argv){try{
+ check(argc==2,"expected plant data directory");GranularConfig c;
+ c.plant_data=read_plant_data(std::string(argv[1])+"/runtime.plant");
+ c.plant=c.plant_threaded=c.kernel_optimize=c.simplified_plant=c.plant_powered_valves=c.plant_powered_mixer=true;
+ c.radius=.002f;c.dt=.0005f;c.plant_wall_mode=5;
+ c.plant_local_step_level=0;auto uniform=run(c,false,false);
+ c.plant_local_step_level=1;auto closed=run(c,false,false);compare(closed,uniform,3.e-5f);
+ check(closed.timing.local_particle_updates_saved>0,"closed supplier never used local steps");
+ check(run(c,true,false).timing.local_particle_updates_saved==0,"opening command retained closed-supplier schedule");
+ c.plant_local_step_level=2;auto routes=run(c,false,false);compare(routes,uniform,3.e-5f);
+ check(routes.timing.local_particle_updates_saved>closed.timing.local_particle_updates_saved,"isolated WH region never used local steps");
+ auto odd=run(c,false,false,3);c.plant_local_step_level=0;compare(odd,run(c,false,false,3),3.e-5f);
+ c.plant_local_step_level=2;
+ auto retry=run(c,false,true);c.plant_local_step_level=0;auto reference=run(c,false,true);
+ check(retry.timing.local_batch_replays==1,"backdriven closed disc did not retry in lockstep");
+ compare(retry,reference,2.e-6f);
+ check(std::abs(retry.valves[0].angle_rad-reference.valves[0].angle_rad)<1.e-6f,"replay advanced drive twice");
+ packed_neighbors(c);sparse_load(c);
+ std::cout<<"PASS local contacts, valve change, odd sweeps, rollback, IDs, clock and sparse reaction\n";return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

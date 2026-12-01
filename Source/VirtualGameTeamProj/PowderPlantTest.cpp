@@ -50,6 +50,8 @@
 namespace {
 // Work/pause proportion of the particle worker. GPU scheduling remains with the OS.
 TAutoConsoleVariable<float> SimplifiedDuty(TEXT("plant.SimplifiedDuty"),.65f,TEXT("Simplified solver work fraction (0.1 to 0.9)."));
+TAutoConsoleVariable<int32> LocalStepLevel(TEXT("plant.LocalStepLevel"),2,TEXT("Simplified mode on reset: 0 uniform, 1 closed supplies, 2 all isolated contact islands."));
+TAutoConsoleVariable<int32> SparseValveLoads(TEXT("plant.SparseValveLoads"),1,TEXT("Use contact-only valve reaction reduction on simplified mode reset."));
 TAutoConsoleVariable<int32> PaceReference(TEXT("plant.PaceReference"),0,TEXT("Apply the same work/rest budget to formal mode for a shared-GPU comparison."));
 void FillParticleTransforms(const std::vector<powder::Grain>& Points,const TArray<FVector>& Offsets,const FVector& Scale,TArray<TArray<FTransform>>& Transforms){
  for(auto& Group:Transforms)Group.Reset();
@@ -619,7 +621,8 @@ bool APowderPlantTest::SetParticleSimulationSettings(const TArray<int32>& Counts
 void APowderPlantTest::ApplySimulationFrameRate(){
  if(!HasActorBegunPlay())return;
  if(auto* FPS=IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"))){
-  AppliedMaxFPS=(!DemoRealtime&&ParticleCount==0)?60.f:30.f;
+  const bool bUse60FPS = !DemoRealtime && (ParticleCount == 0 || SimulationMode == EPlantSimulationMode::Simplified);
+  AppliedMaxFPS = bUse60FPS ? 60.f : 30.f;
   FPS->Set(AppliedMaxFPS,ECVF_SetByCode);
  }
 }
@@ -638,12 +641,14 @@ void APowderPlantTest::ResetSimulation(){if(DemoRealtime){ResetDemoSimulation();
   C.radius=ParticleRadiusM;C.count=unsigned(P.size());C.dt=P.empty()?.001f:float(FixedDt);C.iterations=unsigned(ContactIterations);
   if(!P.empty() && SimulationMode==EPlantSimulationMode::Simplified){
    C.simplified_plant=true;
+   C.plant_local_step_level=unsigned(FMath::Clamp(LocalStepLevel.GetValueOnGameThread(),0,2));
+   C.plant_sparse_valves=SparseValveLoads.GetValueOnGameThread()!=0;
    C.dt=FMath::Min(float(FixedDt)*50.f,.0005f);
    C.iterations=FMath::Clamp(unsigned(ContactIterations)/4,2u,4u);
   }
   auto Routes=powder::read_plant_routes(TCHAR_TO_UTF8(*(Root/TEXT("runtime.routes"))));for(auto V:Rotor)if(V.Actor)V.Actor->SetActorTransform(V.Initial);ControlTargets.Running=Running;ControlTargets.RPM=MixerRPM;ControlTargets.Pressure=TestPressureDropPa;Runtime=new FPlantRuntime(std::move(C),std::move(P),std::move(Routes),StageTimeoutSeconds,MinimumReceiverFraction,ReceiverTransferSeconds,Running,TestPressureDropPa,0,TransferSettings,MixerBoundsMinM,MixerBoundsMaxM,RegulatedPressureEnabled,ProcessPlantBinding::IsLowPoly(GetPathName())&&SectionTest==0,MoveTemp(SupplierById));PublishControls();ApplySimulationFrameRate();}
  }catch(const std::exception&E){Error=UTF8_TO_TCHAR(E.what());Running=false;}}
-void APowderPlantTest::BeginPlay(){if(DemoRealtime){BeginDemoPlay();return;}Super::BeginPlay();TArray<int32> SavedParticleCounts;EPlantSimulationMode SavedMode;if(UProcessControlService::LoadParticleSettings(DataDirectory,SavedParticleCounts,SavedMode)){OverrideParticleCounts=true;InitialParticleCountsOverride=MoveTemp(SavedParticleCounts);SimulationMode=SavedMode;ComputeBackend=EPlantComputeBackend::OpenCL;}if(GEngine)GEngine->RemoveOnScreenDebugMessage(3101);if(auto*FPS=IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"))){PreviousMaxFPS=FPS->GetFloat();AppliedMaxFPS=30.f;FPS->Set(AppliedMaxFPS,ECVF_SetByCode);}FParse::Value(FCommandLine::Get(),TEXT("PlantSmokeSeconds="),SmokeSeconds);FParse::Value(FCommandLine::Get(),TEXT("PlantWallLimit="),SmokeWallLimit);SmokeStart=FPlatformTime::Seconds();CacheRotor();ValveVisuals.Empty();for(TActorIterator<AActor>It(GetWorld());It;++It){if(auto*C=Cast<APlantVisibilityController>(*It))Display=C;const FString N=It->GetActorNameOrLabel();if((N.StartsWith(TEXT("V101"))&&N.EndsWith(TEXT("_Disc")))||N==TEXT("ASSUMED_VT_MovingGate")||N==TEXT("BV272_210_Disc")||N==TEXT("BV272_212_Disc_hub")||N==TEXT("BV122_210_Disc")||N==TEXT("BV122_212_Disc_hub")){ValveVisuals.Add(*It);if(auto* Mesh=It->GetComponentByClass<UStaticMeshComponent>())Mesh->SetMobility(EComponentMobility::Movable);}}ResetSimulation();}
+void APowderPlantTest::BeginPlay(){if(DemoRealtime){BeginDemoPlay();return;}Super::BeginPlay();TArray<int32> SavedParticleCounts;EPlantSimulationMode SavedMode;if(UProcessControlService::LoadParticleSettings(DataDirectory,SavedParticleCounts,SavedMode)){OverrideParticleCounts=true;InitialParticleCountsOverride=MoveTemp(SavedParticleCounts);SimulationMode=SavedMode;ComputeBackend=EPlantComputeBackend::OpenCL;}if(GEngine)GEngine->RemoveOnScreenDebugMessage(3101);if(auto*FPS=IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"))){PreviousMaxFPS=FPS->GetFloat();}FParse::Value(FCommandLine::Get(),TEXT("PlantSmokeSeconds="),SmokeSeconds);FParse::Value(FCommandLine::Get(),TEXT("PlantWallLimit="),SmokeWallLimit);SmokeStart=FPlatformTime::Seconds();CacheRotor();ValveVisuals.Empty();for(TActorIterator<AActor>It(GetWorld());It;++It){if(auto*C=Cast<APlantVisibilityController>(*It))Display=C;const FString N=It->GetActorNameOrLabel();if((N.StartsWith(TEXT("V101"))&&N.EndsWith(TEXT("_Disc")))||N==TEXT("ASSUMED_VT_MovingGate")||N==TEXT("BV272_210_Disc")||N==TEXT("BV272_212_Disc_hub")||N==TEXT("BV122_210_Disc")||N==TEXT("BV122_212_Disc_hub")){ValveVisuals.Add(*It);if(auto* Mesh=It->GetComponentByClass<UStaticMeshComponent>())Mesh->SetMobility(EComponentMobility::Movable);}}ResetSimulation();}
 void APowderPlantTest::Show(){
  if(DemoRealtime){ShowDemo();return;}
  if(!Runtime)return;

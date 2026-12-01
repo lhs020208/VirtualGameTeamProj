@@ -23,6 +23,7 @@ struct GranularTiming {
  bool boundary_candidates_enabled=false,kernel_optimize_enabled=false;
  std::uint64_t argument_calls=0,argument_cache_hits=0;
  bool candidate_reuse_enabled=false,candidate_audit_enabled=false;
+ std::uint64_t local_particle_updates_saved=0,local_batch_replays=0;
  double candidate_skin_m=0;std::uint64_t reuse_checks=0,candidate_reuses=0;
 };
 void write_granular_timing(std::ostream& out,const GranularTiming& timing);
@@ -37,7 +38,11 @@ struct GranularGasExchange {std::vector<Grain> impulse_volume;std::vector<float>
 enum class GranularBackend { OpenCL=0, Cuda=1, CudaGraph=2, CudaPtx=3, CudaPtxGraph=4 };
 struct GranularConfig {
  // Semi-implicit driven-surface contacts for the operator simplified mode.
- PlantMixerStops mixer_stops;bool plant_powered_mixer=false;bool simplified_plant=false; PlantMixerDriveSettings mixer_drive;bool plant_powered_valves=false; PlantActuatorSettings small_valve,large_valve=PlantActuatorSettings::large();GranularBackend backend=GranularBackend::OpenCL;std::string cuda_ptx_file="SourceAssets/PowderCUDA/plant_sm89.ptx";unsigned plant_wall_mode=0;bool plant_boundary_audit=false;bool plant_triangle_fast=false;bool plant_threaded=false;bool plant=false;std::vector<Grain> plant_data;float cohesion_gamma_j_m2=0,wall_adhesion_gamma_j_m2=0;bool simple_box=false;bool coupled_air=false;GranularAir air;unsigned diagnostic_local_size=128;bool rotation=false;float rolling_friction=0;bool binary_materials=false;std::array<GranularMaterial,2> materials{};float cross_friction=.4f;unsigned count=30000,iterations=16;bool fast_bounds=true,profile=false,test_mixer=false,profile_split=false,candidates=false,candidate_reuse=false,candidate_audit=false,boundary_candidates=false,kernel_optimize=false;float candidate_skin_ratio=.5f;unsigned candidate_capacity=64;float radius=0,dt=.00025f,friction=.4f;};
+ PlantMixerStops mixer_stops;bool plant_powered_mixer=false;bool simplified_plant=false; PlantMixerDriveSettings mixer_drive;bool plant_powered_valves=false; PlantActuatorSettings small_valve,large_valve=PlantActuatorSettings::large();GranularBackend backend=GranularBackend::OpenCL;std::string cuda_ptx_file="SourceAssets/PowderCUDA/plant_sm89.ptx";unsigned plant_wall_mode=0;bool plant_boundary_audit=false;bool plant_triangle_fast=false;bool plant_threaded=false;bool plant=false;std::vector<Grain> plant_data;float cohesion_gamma_j_m2=0,wall_adhesion_gamma_j_m2=0;bool simple_box=false;bool coupled_air=false;GranularAir air;unsigned diagnostic_local_size=128;bool rotation=false;float rolling_friction=0;bool binary_materials=false;std::array<GranularMaterial,2> materials{};float cross_friction=.4f;unsigned count=30000,iterations=16;bool fast_bounds=true,profile=false,test_mixer=false,profile_split=false,candidates=false,candidate_reuse=false,candidate_audit=false,boundary_candidates=false,kernel_optimize=false;float candidate_skin_ratio=.5f;unsigned candidate_capacity=64;float radius=0,dt=.00025f,friction=.4f;
+ // Simplified powered plant only: 0 uniform, 1 closed suppliers, 2 all isolated contact islands.
+ unsigned plant_local_step_level=2;
+ bool plant_sparse_valves=true;
+};
 // Idealized braked feeder: finite distributed support and viscous resistance in an
 // upstream control volume. Not a pressure setting, wall insertion, or particle reset.
 struct PlantFeedBrake { Grain region{}; float response_time_s=.001f; bool enabled=false; }; // xy centre, z lower face, w radius
