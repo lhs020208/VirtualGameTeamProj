@@ -32,5 +32,23 @@ int main(int argc,char** argv){try{
  gpu.update_plant_controls(commands);reference.controls(commands);for(int i=0;i<1000;++i)reference.advance(cfg.dt,15);gpu.advance(1000,15,false);
  auto actual=gpu.plant_mixer_state();check(std::abs(actual.rpm()-reference.mixer.rpm())<.01&&std::abs(actual.angle_rad-reference.mixer.angle_rad)<1.e-4,"CPU/OpenCL mixer mismatch");
  auto valves=gpu.plant_valve_states();for(size_t i=0;i<valves.size();++i){std::cout<<i<<" GPU "<<valves[i].angle_rad<<" CPU "<<reference.valves[i].angle_rad<<" contact "<<valves[i].contact_nm<<std::endl;check(std::abs(valves[i].angle_rad-reference.valves[i].angle_rad)<.001,"CPU/OpenCL valve mismatch");}
+ // Reverse twice within the travel on the same loaded OpenCL scene and empty CPU drive.
+ auto stroke=[&](bool opening,unsigned steps){
+  for(int i=0;i<n;++i)commands[base+2*i+1].y=opening?1.f:0.f;
+  gpu.update_plant_controls(commands);reference.controls(commands);
+  for(unsigned i=0;i<steps;++i)reference.advance(cfg.dt,15);
+  gpu.advance(steps,15,false);
+  const auto states=gpu.plant_valve_states();
+  for(size_t i=0;i<states.size();++i){
+   const auto& v=states[i];const auto& cpu=reference.valves[i];
+   check(v.angle_rad>0&&v.angle_rad<1.5707964f&&!v.tripped,"stroke reached limit or tripped during reversal");
+   check(opening?v.omega_rad_s>0:v.omega_rad_s<0,"motor did not reverse");
+   check(std::abs(v.angle_rad-cpu.angle_rad)<.001,"reversing CPU/OpenCL valve mismatch");
+  }
+  return states;
+ };
+ const auto closing=stroke(false,400);const auto reopening=stroke(true,400);
+ for(size_t i=0;i<valves.size();++i)
+  check(closing[i].angle_rad<valves[i].angle_rad&&reopening[i].angle_rad>closing[i].angle_rad,"valve did not change travel direction");
  std::cout<<"PASS independent counts, 20400 nonoverlapping generated grains, zero GPU allocation, clock, valves, powered mixer and CPU/OpenCL equivalence\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

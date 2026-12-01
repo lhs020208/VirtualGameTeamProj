@@ -157,12 +157,12 @@ void UProcessControlUI::Refresh()
         B->SetVisibility(Show&&(!Observation||C==EProcessCommand::StopAll)?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
         const FString Reason=C!=EProcessCommand::StopAll&&S->WebOwnsControl()?S->LocalOperatorReason():State.UnavailableReason(Target,C,V,Now);
         bool Pending=false;for(const auto& Pair:State.History)if(Pair.Value.IsPending()&&Pair.Value.EquipmentId==Target&&Pair.Value.Command==C&&Pair.Value.Value==V)Pending=true;
-        // Closing and stop remain reachable even while an opening is in flight.
+        // Only a duplicate direction waits for the current powered stroke.
         B->SetIsEnabled(Show&&(!Observation||C==EProcessCommand::StopAll)&&Reason.IsEmpty()&&!Pending);B->SetToolTipText(FText::FromString(Pending?TEXT("같은 요청의 적용 확인 중"):Reason));
     };
     Update(TEXT("ValveOpen"),EProcessCommand::Valve,1,!Mixer&&!Id.IsEmpty(),Id);
     if(auto* B=Cast<UButton>(W->GetWidgetFromName(TEXT("ValveOpen"))))
-        ButtonLabel(B,Id==TEXT("weigher")&&State.Snapshot.FeedPreparation.Enabled?TEXT("공급 완료 확인 후 열기"):TEXT("밸브 열기"));
+        ButtonLabel(B,Id==TEXT("weigher")&&State.Snapshot.FeedPreparation.Enabled&&!State.Snapshot.AppliedHopperOpen?TEXT("공급 완료 확인 후 열기"):TEXT("밸브 열기"));
     Update(TEXT("ValveClose"),EProcessCommand::Valve,0,!Mixer&&!Id.IsEmpty(),Id);
     Update(TEXT("MixerStart"),EProcessCommand::MixerEnabled,1,Mixer,Id);
     Update(TEXT("MixerStop"),EProcessCommand::MixerEnabled,0,Mixer,Id);

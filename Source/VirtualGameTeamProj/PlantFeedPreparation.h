@@ -16,7 +16,7 @@ public:
     int32 SupplyAInventory(const std::vector<powder::Grain>& Positions,int32 Supplier=0) const;
     void SyncIntent(const FPlantControlTargets& Control, double Time, double WallTime);
     bool Evaluate(const std::vector<powder::Grain>& Positions, double Time, double WallTime,
-        const FPlantControlTargets& Control, uint32 AppliedSuppliers, bool ContinuingTransfer, bool PurgeApplied=false, double PurgeFlow=0, double PurgePressure=0);
+        const FPlantControlTargets& Control, uint32 AppliedSuppliers, bool ContinuingTransfer, bool PurgeApplied=false, double PurgeFlow=0, double PurgePressure=0, bool ResumingStroke=false);
     bool RejectOpening(const FString& Reason) { return Fail(Reason); }
     void Opened(double BaselineTime, double AppliedTime);
     const FPlantFeedPreparationSnapshot& Snapshot() const { return State; }

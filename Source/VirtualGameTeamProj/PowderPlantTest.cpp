@@ -324,7 +324,8 @@ struct FPlantRuntime {
      auto Begin=std::chrono::steady_clock::now();double S=Control.MixerEnabled?Control.RPM:0,D=Control.Pressure;
      if(!std::isfinite(Control.RPM)||Control.RPM<PlantControl::MinRPM||Control.RPM>PlantControl::MaxRPM)throw std::runtime_error("invalid live RPM");
      bool WantHopper=Control.WeighingOpen,WantReceiver=Control.ReceiverOpen;
-     const bool Preparing=GuardOpening&&C.count>0&&WantHopper&&!OpenHopper;
+     const bool NewPoweredOpening=C.plant_powered_valves&&Control.WeighingOpenRevision>0&&Control.WeighingOpenRevision!=LastPreparationRevision;
+     const bool Preparing=GuardOpening&&C.count>0&&WantHopper&&(!OpenHopper||NewPoweredOpening);
      const bool PurgeChanged=DesiredPurge.enabled!=PressureState.purge.enabled||DesiredPurge.gauge_pa!=PressureState.purge.gauge_pa||DesiredPurge.supplier!=PressureState.purge.supplier;
      if(Control.TransferPressureRevision>0&&(Control.TransferPressureRevision>PressureRevision||Control.TransferPressureRevision<=RejectedTransferPressure)){
       FPlantSimulationSnapshot Current;Telemetry.Publish(Current);
@@ -351,6 +352,8 @@ struct FPlantRuntime {
      }
      if(PurgeChanged||PressureChanged||Request!=PreviousRequest||(!Preparing&&WantHopper!=PreviousHopper)||(Preparing&&Control.WeighingOpenRevision!=LastPreparationRevision)||WantReceiver!=PreviousReceiver||((Preparing||Open!=Request||OpenHopper!=WantHopper||OpenReceiver!=WantReceiver)&&std::chrono::duration<double>(Begin-LastControl).count()>.1)){
       std::vector<powder::Grain> BeforePreparedOpen;
+      bool ResumingStroke=false;
+      double CapturedBaselineTime=GPU.time();
       std::unique_lock<std::mutex> OpeningCommit(Mutex,std::defer_lock);
       if(Control.TransferPressureRevision>PressureRevision&&Control.TransferPressureRevision>RejectedTransferPressure){
        OpeningCommit.lock();
@@ -361,18 +364,21 @@ struct FPlantRuntime {
       if(Preparing){
        BeforePreparedOpen=GPU.snapshot();
        FPlantSimulationSnapshot CurrentTransfer;Telemetry.Publish(CurrentTransfer);
+       ResumingStroke=C.plant_powered_valves&&Control.RequiredABatchRevision==0&&CurrentTransfer.Transfer.Id>0&&
+          (PhysicalHopperOpen()||OpenHopper);
+       if(ResumingStroke)CapturedBaselineTime=CurrentTransfer.Transfer.StartedSimulationSeconds;
        const bool Continuing=CurrentTransfer.Transfer.Id>0&&CurrentTransfer.Transfer.BaselineKg>0&&
           CurrentTransfer.Transfer.State!=EPlantTransferState::Complete&&
           (CurrentTransfer.Transfer.RemainingKg>0||CurrentTransfer.Transfer.InTransitKg>0);
-       WantHopper=Preparation.Evaluate(BeforePreparedOpen,GPU.time(),FPlatformTime::Seconds(),Control,C.plant_powered_valves?PhysicalSupplyMask():Open,Continuing,PressureState.purge.enabled,PressureState.purge_m3s,PressureState.purge.gauge_pa);
+       WantHopper=Preparation.Evaluate(BeforePreparedOpen,GPU.time(),FPlatformTime::Seconds(),Control,C.plant_powered_valves?PhysicalSupplyMask():Open,Continuing,PressureState.purge.enabled,PressureState.purge_m3s,PressureState.purge.gauge_pa,ResumingStroke);
        if(WantHopper){
         // Linearize the final admission, baseline capture and field upload against Stop/Detach/Cancel.
         // No GPU step occurs between this particle state and the actual opening upload.
-        OpeningCommit.lock();
+        if(!OpeningCommit.owns_lock())OpeningCommit.lock();
         if(Quit||Mailbox.Revision!=Control.Revision||Mailbox.ObservationConnection!=Control.ObservationConnection||
            Mailbox.WeighingOpenRevision!=Control.WeighingOpenRevision||!Mailbox.WeighingOpen||!Mailbox.Running)continue;
         Control=Mailbox;UseConfirmedSpeed(); // latest service lease; same command revision/connection
-        WantHopper=Preparation.Evaluate(BeforePreparedOpen,GPU.time(),FPlatformTime::Seconds(),Control,C.plant_powered_valves?PhysicalSupplyMask():Open,Continuing,PressureState.purge.enabled,PressureState.purge_m3s,PressureState.purge.gauge_pa);
+        WantHopper=Preparation.Evaluate(BeforePreparedOpen,GPU.time(),FPlatformTime::Seconds(),Control,C.plant_powered_valves?PhysicalSupplyMask():Open,Continuing,PressureState.purge.enabled,PressureState.purge_m3s,PressureState.purge.gauge_pa,ResumingStroke);
         if(WantHopper&&Control.RequiredABatchRevision>0&&!Batch.VerifyOpening(BeforePreparedOpen,GPU.time(),Control.RequiredABatchRevision))
             WantHopper=Preparation.RejectOpening(TEXT("A 배치 ID·총량과 개방 직전 칭량 원료가 일치하지 않습니다."));
        }
@@ -420,8 +426,7 @@ struct FPlantRuntime {
            !Mailbox.Running||FPlatformTime::Seconds()>Mailbox.DoseCutoffDeadline||DoseCutoff.Requests(Mailbox)!=Request)continue;
        }
        const bool OpeningEdge=!OpenHopper&&NextHopper;
-       double CapturedBaselineTime=GPU.time();
-       if(OpeningEdge){auto BeforeOpen=Preparing?MoveTemp(BeforePreparedOpen):GPU.snapshot();Telemetry.Begin(BeforeOpen,GPU.time(),Preparing?Control.WeighingOpenRevision:Control.Revision,PhysicalReceiverOpen());FPlantSimulationSnapshot Captured;Telemetry.Publish(Captured);CapturedBaselineTime=Captured.Transfer.StartedSimulationSeconds;if(C.count>0)Diagnostics.Capture("before_open",GPU,BeforeOpen,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver,true);}
+       if(OpeningEdge&&!ResumingStroke){auto BeforeOpen=Preparing?MoveTemp(BeforePreparedOpen):GPU.snapshot();Telemetry.Begin(BeforeOpen,GPU.time(),Preparing?Control.WeighingOpenRevision:Control.Revision,PhysicalReceiverOpen());FPlantSimulationSnapshot Captured;Telemetry.Publish(Captured);CapturedBaselineTime=Captured.Transfer.StartedSimulationSeconds;if(C.count>0)Diagnostics.Capture("before_open",GPU,BeforeOpen,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver,true);}
        int NextPhase=NextHopper?1:0;if(NextPhase!=PhaseNow){PhaseNow=NextPhase;StageStart=GPU.time();C.plant_data[4].x=float(PhaseNow);}
        auto NextPressure=PressureState;
        const bool LiveUpload=Control.TransferPressureRevision>PressureRevision&&Control.TransferPressureRevision>RejectedTransferPressure;
@@ -451,7 +456,6 @@ struct FPlantRuntime {
         UE_LOG(LogTemp,Display,TEXT("MIXER_FEED_OPEN revision=%lld batch=%lld time=%.9f kg=%.12g"),Control.AutomaticActionRevision,Control.AutomaticBatchRevision,GPU.time(),Batch.MixerSnapshot().BaselineKg);
        if(!C.plant_powered_valves&&OpenReceiver&&!NextReceiver){Batch.ReceiverClosed(GPU.time(),Control.Revision);
         UE_LOG(LogTemp,Display,TEXT("MIXER_FEED_CLOSED revision=%lld time=%.9f"),Control.Revision,GPU.time());}
-       if(OpeningEdge&&Preparing){Preparation.Opened(CapturedBaselineTime,GPU.time());UE_LOG(LogTemp,Display,TEXT("FEED_READY_OPEN revision=%lld supply_confirmed=%.9f baseline=%.9f applied_open=%.9f residual=%d stable=%.9f"),Control.WeighingOpenRevision,Preparation.Snapshot().SupplyConfirmedSimulationSeconds,CapturedBaselineTime,GPU.time(),Preparation.Snapshot().SupplyResidualCount,Preparation.Snapshot().StableSeconds);}
        // Publish settings only after the entire field upload succeeds. No pressure command bypasses this worker.
        PressureState=NextPressure;AppliedSources=Control.SupplierPa;AppliedTargets=Control.GaugePressurePa;PressureRevision=Control.Revision;PressureAppliedTime=GPU.time();ValvePressureRevision=-1;
        if(LiveUpload&&OpeningCommit.owns_lock()){ScopedPressureUploadedRevision=Control.TransferPressureRevision;ScopedPressureUploadedPa=AppliedTargets[Control.PressureAxis];}
@@ -461,7 +465,12 @@ struct FPlantRuntime {
        if(PurgeChanged)UE_LOG(LogTemp,Display,TEXT("SUPPLY_PURGE supplier=%d applied revision=%lld time=%.9f enabled=%d pressure_pa=%.9g flow_m3s=%.12g"),Control.SupplyPurgeSupplier,PurgeAppliedRevision,GPU.time(),PressureState.purge.enabled,PressureState.purge.gauge_pa,PressureState.purge_m3s);
        OpenReceiver=NextReceiver;PreviousReceiver=WantReceiver;Open=NextOpen;OpenHopper=NextHopper;PreviousHopper=WantHopper;PreviousRequest=Request;AppliedPressure=D;
        if(Diagnostics.Enabled){auto Applied=GPU.snapshot();if(C.count>0)Diagnostics.Capture("control_applied",GPU,Applied,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver,true);}
-      }LastControl=Begin;LastPreparationRevision=Control.WeighingOpenRevision;
+      }
+      if(Preparing&&NextHopper&&WantHopper){
+       Preparation.Opened(CapturedBaselineTime,GPU.time());
+       UE_LOG(LogTemp,Display,TEXT("FEED_READY_OPEN revision=%lld supply_confirmed=%.9f baseline=%.9f applied_open=%.9f residual=%d stable=%.9f"),Control.WeighingOpenRevision,Preparation.Snapshot().SupplyConfirmedSimulationSeconds,CapturedBaselineTime,GPU.time(),Preparation.Snapshot().SupplyResidualCount,Preparation.Snapshot().StableSeconds);
+      }
+      LastControl=Begin;LastPreparationRevision=Control.WeighingOpenRevision;
      }
      std::unique_lock<std::mutex> MixerCommit(Mutex,std::defer_lock);
      if(Control.MixerEnabled&&Control.AutomaticAction==2&&AuthorizedMixerRevision!=Control.AutomaticActionRevision){
@@ -896,7 +905,8 @@ bool APowderPlantTest::SetSupplierValve(int32 Index,bool Open,int64 Epoch,int64&
 bool APowderPlantTest::SetWeighingValve(bool Open,int64 Epoch,int64& Revision,FString& Reason,double PreparationDeadline,int64 RequiredBatchRevision)
 {
  if(!ValidateControl(Epoch,Reason))return false;
- const bool Prepare=Open&&ParticleCount>0&&ProcessPlantBinding::IsLowPoly(GetPathName())&&!GetSimulationSnapshot().AppliedHopperOpen;
+ const auto S=GetSimulationSnapshot();
+ const bool Prepare=Open&&S.FeedPreparation.Enabled&&(!S.AppliedHopperOpen||S.ValveActuators.IsValidIndex(S.RequestedSuppliers.Num()));
  if(Prepare&&(!FMath::IsFinite(PreparationDeadline)||PreparationDeadline<=FPlatformTime::Seconds())){Reason=TEXT("공급 준비 요청의 유효한 제한 시간이 필요합니다.");return false;}
  WeighingHopperOpen=ControlTargets.WeighingOpen=Open;Revision=++ControlTargets.Revision;
  ControlTargets.WeighingOpenRevision=Prepare?Revision:0;

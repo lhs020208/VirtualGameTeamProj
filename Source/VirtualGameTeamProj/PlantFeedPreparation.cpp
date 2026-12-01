@@ -124,7 +124,7 @@ void FPlantFeedPreparation::SyncIntent(const FPlantControlTargets& C,double Time
         Fail(TEXT("제어 서비스의 최신 상태 확인이 끊겼습니다."));
 }
 
-bool FPlantFeedPreparation::Evaluate(const std::vector<powder::Grain>& P,double Time,double Now,const FPlantControlTargets& C,uint32 Applied,bool Continuing,bool PurgeApplied,double PurgeFlow,double PurgePressure)
+bool FPlantFeedPreparation::Evaluate(const std::vector<powder::Grain>& P,double Time,double Now,const FPlantControlTargets& C,uint32 Applied,bool Continuing,bool PurgeApplied,double PurgeFlow,double PurgePressure,bool ResumingStroke)
 {
     SyncIntent(C,Time,Now);
     if(!State.Enabled||!C.WeighingOpen||!C.WeighingOpenRevision||State.State==EPlantFeedPreparationState::Failed||State.State==EPlantFeedPreparationState::Empty||State.State==EPlantFeedPreparationState::Cancelled)return false;
@@ -145,6 +145,13 @@ bool FPlantFeedPreparation::Evaluate(const std::vector<powder::Grain>& P,double 
     {ResetStability();State.State=EPlantFeedPreparationState::WaitingSupplyResidual;State.Reason=FString::Printf(TEXT("공급 잔류 대기 · 연결부 %d개 (%.6f g)"),State.SupplyResidualCount,State.SupplyResidualKg*1000);return false;}
     if(C.SupplyAPurgeEnabled||C.SupplyAPurgeGaugePa!=0||PurgeApplied||PurgeFlow!=0||PurgePressure!=0)
     {ResetStability();State.State=EPlantFeedPreparationState::WaitingPurgeStop;State.Reason=TEXT("연결부 공기 정지 확인 중 · 공기 차단·압력 설정 0·유량 0 확인 후 칭량 안정을 시작합니다.");return false;}
+    // A powered stroke already admitted for this transfer can reverse before the closed limit.
+    // The inlet and purge interlocks above still apply while material continues to move.
+    if(ResumingStroke)
+    {
+        State.State=EPlantFeedPreparationState::Ready;State.SupplyConfirmedSimulationSeconds=Time;
+        return true;
+    }
     if(Ids.IsEmpty()&&!Continuing)return Fail(TEXT("이송할 원료 없음"),EPlantFeedPreparationState::Empty);
     if(StableSince<0||StableIds!=Ids)
     {ResetStability();StableIds=MoveTemp(Ids);StableSince=Time;}
