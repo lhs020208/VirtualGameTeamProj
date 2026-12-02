@@ -2,11 +2,14 @@ R"CLC(
 #if GRANULAR_PLANT
 // Full world coordinates, collision buckets with exact cell-key filtering.
 #if PLANT_IMPLICIT_CONTACT
+#ifndef PLANT_HASH_TILES
+#define PLANT_HASH_TILES 32768
+#endif
 // Reserve three low bits for parity: every cell in a 2x2x2 query has a distinct bucket.
 int plant_hash(int3 c){
  uint3 u=as_uint3(c),tile=u>>1;
  uint h=(tile.x*73856093u)^(tile.y*19349663u)^(tile.z*83492791u);
- return ((h&32767u)<<3)|(u.x&1u)|((u.y&1u)<<1)|((u.z&1u)<<2);
+ return ((h&(PLANT_HASH_TILES-1u))<<3)|(u.x&1u)|((u.y&1u)<<1)|((u.z&1u)<<2);
 }
 #else
 int plant_hash(int3 c){uint h=(uint)c.x*73856093u^(uint)c.y*19349663u^(uint)c.z*83492791u;return h&262143u;}

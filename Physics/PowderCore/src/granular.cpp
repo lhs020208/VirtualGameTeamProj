@@ -154,7 +154,15 @@ struct GranularGPU::Impl {
  local_enabled=reuse_wall_normal&&c.plant_powered_valves&&c.plant_local_step_level>0&&c.plant_data[10].x==2;
  const bool sparse_valves=c.simplified_plant&&c.plant_powered_valves&&c.plant_sparse_valves;
  if(sparse_valves)defines<<" -DPLANT_SPARSE_VALVES=1";
- if(local_enabled)defines<<" -DPLANT_LOCAL_STEPS=1";
+ // Size the packed grid to the charge. Eight parity classes stay distinct;
+ // distant cells that hash to the same bucket use its full overflow chain.
+ constexpr int max_plant_cells=262144;
+ int plant_cells=max_plant_cells;
+ if(local_enabled){
+  plant_cells=64;
+  while(plant_cells<max_plant_cells && unsigned(plant_cells)<c.count)plant_cells*=2;
+  defines<<" -DPLANT_LOCAL_STEPS=1 -DPLANT_HASH_TILES="<<(plant_cells/8);
+ }
  if(reuse_wall_normal)defines<<" -DPLANT_FINAL_WALL=1";
  if(c.simplified_plant)defines<<" -DPLANT_IMPLICIT_CONTACT=1";
  defines<<" -DPLANT_WALL_MODE="<<c.plant_wall_mode;
@@ -168,7 +176,7 @@ struct GranularGPU::Impl {
  if(c.candidates){kernels[8]=api.clCreateKernel(program,"build_candidates",&err);check(err,"candidate kernel");}
  if(c.candidate_reuse){kernels[9]=api.clCreateKernel(program,"reuse_begin",&err);check(err,"reuse begin kernel");kernels[10]=api.clCreateKernel(program,"reuse_check",&err);check(err,"reuse check kernel");}
  if(c.candidate_audit){kernels[11]=api.clCreateKernel(program,"audit_candidates",&err);check(err,"candidate audit kernel");}
- cell=(c.simplified_plant?4.01f:2.f)*c.radius+(c.candidate_reuse?c.radius*c.candidate_skin_ratio:0);nx=static_cast<int>(std::ceil((c.test_mixer?1.6:(c.fast_bounds?.92:1.2))/cell));ny=static_cast<int>(std::ceil((c.test_mixer?1.0:(c.fast_bounds?.52:.8))/cell));nz=static_cast<int>(std::ceil((c.test_mixer?1.0:(c.fast_bounds?1.02:1.2))/cell));cells=nx*ny*nz;if(c.plant){nx=ny=nz=1;cells=262144;}
+ cell=(c.simplified_plant?4.01f:2.f)*c.radius+(c.candidate_reuse?c.radius*c.candidate_skin_ratio:0);nx=static_cast<int>(std::ceil((c.test_mixer?1.6:(c.fast_bounds?.92:1.2))/cell));ny=static_cast<int>(std::ceil((c.test_mixer?1.0:(c.fast_bounds?.52:.8))/cell));nz=static_cast<int>(std::ceil((c.test_mixer?1.0:(c.fast_bounds?1.02:1.2))/cell));cells=nx*ny*nz;if(c.plant){nx=ny=nz=1;cells=plant_cells;}
  if(c.simplified_plant){
   peak_groups=(c.count+peak_group_size-1)/peak_group_size;
   batch_summary.resize(1+peak_groups+(c.plant_powered_mixer?28:0));
@@ -189,7 +197,9 @@ struct GranularGPU::Impl {
   kernels[23]=api.clCreateKernel(program,"local_particle_sweep",&err);check(err,"local particle sweep");
   std::vector<int> bucket_storage(size_t(cells)*9,-1);
   buffers[32]=api.clCreateBuffer(context,CL_MEM_READ_WRITE|CL_MEM_COPY_HOST_PTR,bucket_storage.size()*sizeof(int),bucket_storage.data(),&err);
-  check(err,"packed particle buckets");arg(1,11,buffers[32]);arg(3,weighing_load.supported?22:21,buffers[32]);
+  check(err,"packed particle buckets");
+  arg(2,24,buffers[4]);arg(2,25,buffers[5]);arg(2,26,buffers[32]);arg(2,27,cell);
+  arg(1,11,buffers[32]);arg(3,weighing_load.supported?22:21,buffers[32]);
   buffers[30]=api.clCreateBuffer(context,CL_MEM_READ_ONLY,c.count*sizeof(Grain),nullptr,&err);check(err,"local window schedule");
   size_t checkpoint_bytes=(7+(weighing_load.supported?size_t(c.count):0))*sizeof(Grain);
   buffers[33]=api.clCreateBuffer(context,CL_MEM_READ_WRITE,checkpoint_bytes,nullptr,&err);check(err,"local device checkpoint");
@@ -340,6 +350,7 @@ auto begin=Clock::now();const double cpuBegin=thread_cpu_seconds();require(!pois
    int tick=local_stride>1?int(s+1):0;
    arg(1,9,buffers[30]);arg(1,10,tick);
    arg(2,22,buffers[30]);arg(2,23,tick);
+   arg(0,0,buffers[4]);arg(0,1,cells);run(0,cells);
    unsigned a=weighing_load.supported?19:18;
    arg(3,a,buffers[30]);arg(3,a+1,tick);arg(3,a+2,local_limit2);
    a=weighing_load.supported?15:14;arg(4,a,buffers[30]);arg(4,a+1,tick);
@@ -355,8 +366,11 @@ auto begin=Clock::now();const double cpuBegin=thread_cpu_seconds();require(!pois
   for(unsigned it=0;it<c.iterations;it++){
    if(c.simplified_plant && c.plant_powered_mixer && !c.profile_split){int final_sweep=it+1==c.iterations;arg(3,17,final_sweep);}
    if(c.candidate_reuse)check_reuse();
-   arg(0,0,buffers[4]);arg(0,1,cells);run(0,cells);
-   arg(1,0,buffers[0]);arg(1,1,buffers[4]);arg(1,2,buffers[5]);arg(1,3,n);arg(1,4,cell);arg(1,5,nx);arg(1,6,ny);arg(1,7,nz);arg(1,8,buffers[6]);run(1,active_count,active.first);
+   // The local predictor built the first grid. Later sweeps index the corrected positions.
+   if(!local_enabled || it>0){
+    arg(0,0,buffers[4]);arg(0,1,cells);run(0,cells);
+    arg(1,0,buffers[0]);arg(1,1,buffers[4]);arg(1,2,buffers[5]);arg(1,3,n);arg(1,4,cell);arg(1,5,nx);arg(1,6,ny);arg(1,7,nz);arg(1,8,buffers[6]);run(1,active_count,active.first);
+   }
    if(c.candidates){build_candidates();int capacity=static_cast<int>(c.candidate_capacity);arg(3,14,buffers[10]);arg(3,15,buffers[11]);arg(3,16,capacity);}
    if(c.candidate_audit)audit_candidates();
    if(local_enabled && it+1<c.iterations){

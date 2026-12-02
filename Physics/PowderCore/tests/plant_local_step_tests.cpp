@@ -36,16 +36,19 @@ void compare(const Trial& a,const Trial& b,float tolerance){
   check(p.w==q.w && std::hypot(p.x-q.x,p.y-q.y,p.z-q.z)<tolerance,"contact island displacement or ID mismatch");
  }
 }
-// Exercise the overflow chain when more than eight real neighbors occupy one hashed bucket.
+// Two distant clusters share a compact hash bucket. Overflow must preserve all
+// contacts within each cluster and the distance test must discard its remote aliases.
 void packed_neighbors(GranularConfig c){
- c.count=27;c.iterations=2;
+ c.count=54;c.iterations=2;
  const float width=4.01f*c.radius;
  auto lower=[&](float p,float offset){return std::floor((p+offset)/width)*width-offset;};
  std::vector<Grain> initial(c.count),touching(c.count),zero(c.count);
  for(unsigned i=0;i<c.count;++i){
-  float x=float(i%3),y=float((i/3)%3),z=float(i/9);
-  initial[i]={x*.008f,y*.008f,1.1f+z*.008f,float(i%2)};
-  touching[i]={lower(0,.46f)+.0005f+x*.003f,lower(0,.26f)+.0005f+y*.003f,
+  const unsigned point=i%27;
+  const float offset=i<27?0.f:16*width;
+  float x=float(point%3),y=float((point/3)%3),z=float(point/9);
+  initial[i]={offset+x*.008f,y*.008f,1.1f+z*.008f,float(i%2)};
+  touching[i]={offset+lower(0,.46f)+.0005f+x*.003f,lower(0,.26f)+.0005f+y*.003f,
                lower(1.1f,.61f)+.0005f+z*.003f,initial[i].w};
  }
  std::vector<Grain> reference;

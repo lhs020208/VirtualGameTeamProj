@@ -83,6 +83,13 @@ __kernel void cleargrid(__global int* head,int cells
  if(i<cells)head[i]=-1;
 #endif
 }
+#if PLANT_LOCAL_STEPS
+void insert_plant_grain(int c,int i,__global int* head,__global int* link,__global int* buckets){
+ // First eight IDs are contiguous. Only overflow needs dependent pointer loads.
+ int slot=atomic_inc(head+c),base=9*c;
+ if(slot<8)buckets[base+slot]=i;else link[i]=atomic_xchg(buckets+base+8,i);
+}
+#endif
 __kernel void grid(__global const float4* pos,__global int* head,__global int* link,int n,float cell,int nx,int ny,int nz,__global int* error
 #if PLANT_LOCAL_STEPS
  ,__global const float4* schedule,int tick,__global int* buckets
@@ -100,9 +107,7 @@ __kernel void grid(__global const float4* pos,__global int* head,__global int* l
 #endif
  int c=cellid(pos[i].xyz,cell,nx,ny,nz);if(c<0){atomic_or(error,1);link[i]=-1;return;}
 #if PLANT_LOCAL_STEPS
- // First eight IDs are contiguous. Only overflow needs dependent pointer loads.
- int slot=atomic_inc(head+c),base=9*c;
- if(slot<8)buckets[base+slot]=i;else link[i]=atomic_xchg(buckets+base+8,i);
+ insert_plant_grain(c,i,head,link,buckets);
 #else
  link[i]=atomic_xchg(head+c,i);
 #endif
@@ -137,7 +142,8 @@ __kernel void predict(__global float4* pos,__global float4* old,__global float4*
  ,__global const float4* adhesive_acceleration,__global float4* contact_correction
 #endif
 #if PLANT_LOCAL_STEPS
- ,__global const float4* schedule,int tick
+ ,__global const float4* schedule,int tick,
+ __global int* head,__global int* link,__global int* buckets,float cell
 #endif
  ){
  int i=get_global_id(0);if(i>=n)return;
@@ -205,6 +211,11 @@ __kernel void predict(__global float4* pos,__global float4* old,__global float4*
  angular[i]=(float4)(spin[i].xyz*dt,0);
 #endif
  pos[i].xyz+=v*dt;predicted[i]=pos[i];vel[i]=(float4)(v,0);
+#if PLANT_LOCAL_STEPS
+ // The first Jacobi sweep consumes exactly these predicted positions.
+ int3 key=convert_int3(floor((pos[i].xyz+GRID_OFFSET)/cell));
+ insert_plant_grain(plant_hash(key),i,head,link,buckets);
+#endif
 }
 // Solid oriented box projection, including a well-defined nearest face inside.
 float3 boxpush(float3 p,float3 h,float r){
