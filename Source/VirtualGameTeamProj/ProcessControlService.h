@@ -17,7 +17,7 @@ class VIRTUALGAMETEAMPROJ_API UProcessControlService : public UObject
 public:
     bool Attach(APowderPlantTest* Actor);
     bool ApplyParticleCounts(const TArray<int32>& Counts,FString& Reason);
-    double CommonDiameterMm() const;
+    TArray<double> LoadedDiametersMm() const;
     FString ParticleChargeReason() const;
     FString ChargeComparison(int32 Supplier, double Now) const;
     FString ScaleBlock(double Now) const;
@@ -26,9 +26,9 @@ public:
     FString ScaleActionReason(const FString& Action,double Now) const;
     bool StepScale(const FString& Action,FString& Reason);
     void InvalidateScale();
-    bool ApplyParticleSettings(const TArray<int32>& Counts,EPlantSimulationMode Mode,FString& Reason);
+    bool ApplyParticleSettings(const TArray<int32>& Counts,EPlantSimulationMode Mode,FString& Reason,const TArray<double>& Diameters={});
     static bool LoadParticleCounts(const FString& DataDirectory,TArray<int32>& Counts);
-    static bool LoadParticleSettings(const FString& DataDirectory,TArray<int32>& Counts,EPlantSimulationMode& Mode);
+    static bool LoadParticleSettings(const FString& DataDirectory,TArray<int32>& Counts,EPlantSimulationMode& Mode,TArray<double>* Diameters=nullptr);
     void Detach();
     void Tick();
     FProcessCommandRecord Request(const FString& Equipment, EProcessCommand Command, double Value, FGuid RequestId = FGuid());

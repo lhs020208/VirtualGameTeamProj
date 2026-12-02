@@ -450,7 +450,7 @@ struct FPlantSimulationSnapshot
     UPROPERTY(BlueprintReadOnly) double MixerMassKg=0;
     UPROPERTY(BlueprintReadOnly) TArray<double> SupplierParticleMassKg;
     double SourceKg(int32 I) const {return SupplierParticleMassKg.IsValidIndex(I)?SupplierParticleMassKg[I]:ModelParticleMassKg;}
-    UPROPERTY(BlueprintReadOnly) double ModelDiameterMm = 0;
+    UPROPERTY(BlueprintReadOnly) TArray<double> SupplierDiametersMm;
     UPROPERTY(BlueprintReadOnly) double ModelParticleMassKg = 0;
     UPROPERTY(BlueprintReadOnly) FString MassDiagnostic;
     UPROPERTY(BlueprintReadOnly) FPlantTransferSnapshot Transfer;

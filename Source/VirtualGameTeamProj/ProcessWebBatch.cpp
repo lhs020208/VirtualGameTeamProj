@@ -68,8 +68,9 @@ void FProcessWebBatch::Execute(const ProcessWebCommands::FCommand& C,UProcessCon
    if(OK){FString Id=C.FileId;if(Id.IsEmpty()){Id=FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens);Files.Add(Id,File);}R.Data->SetStringField(TEXT("file_id"),Id);R.Data->SetStringField(TEXT("file_version"),Store.FileVersion(File));}
   }
  }else if(C.Kind==TEXT("particle_charge")){
-  if(C.SimulationMode.IsEmpty())OK=S.ApplyParticleCounts(C.ChargeCounts,Rec.Message);
-  else OK=S.ApplyParticleSettings(C.ChargeCounts,C.SimulationMode==TEXT("formal")?EPlantSimulationMode::Formal:EPlantSimulationMode::Simplified,Rec.Message);
+  const auto* Plant=S.GetSource();
+  const auto Mode=C.SimulationMode.IsEmpty()&&Plant?Plant->SimulationMode:C.SimulationMode==TEXT("simplified")?EPlantSimulationMode::Simplified:EPlantSimulationMode::Formal;
+  OK=S.ApplyParticleSettings(C.ChargeCounts,Mode,Rec.Message,C.ChargeDiameters);
  }else if(C.Kind.StartsWith(TEXT("scale_"))){
   OK=S.StepScale(C.Kind,Rec.Message);
  }else if(C.Kind==TEXT("recipe_charge")){
@@ -106,7 +107,9 @@ TSharedPtr<FJsonObject> FProcessWebBatch::Describe(UProcessControlService& S,dou
  TArray<TSharedPtr<FJsonValue>> Rows;
  for(int32 I=0;I<6;++I)Rows.Add(MakeShared<FJsonValueString>(S.ChargeComparison(I,Now)));
  O->SetArrayField(TEXT("charge_comparison"),Rows);
- Number(O,TEXT("common_diameter_mm"),S.CommonDiameterMm(),ProcessRecipe::ValidDiameter(S.CommonDiameterMm()));
+ TArray<TSharedPtr<FJsonValue>> Sizes;
+ for(double Mm:S.LoadedDiametersMm())Sizes.Add(MakeShared<FJsonValueNumber>(Mm));
+ O->SetArrayField(TEXT("supplier_diameters_mm"),Sizes);
  if(const auto* Plant=S.GetSource())O->SetStringField(TEXT("simulation_mode"),Plant->SimulationMode==EPlantSimulationMode::Formal?TEXT("formal"):TEXT("simplified"));
  O->SetStringField(TEXT("scale_status"),S.ScaleStatus(Now));
  O->SetStringField(TEXT("scale_next"),S.ScaleNext());

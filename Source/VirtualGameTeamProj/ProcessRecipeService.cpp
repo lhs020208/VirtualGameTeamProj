@@ -18,10 +18,12 @@ FProcessRecipe UProcessControlService::GetAppliedRecipe() const
  R.FeedPressurePa=S.FeedPressurePa;R.TransferPressurePa=S.TransferPressurePa;
  R.TargetRPM=S.TargetMixerRPM!=0?S.TargetMixerRPM:State.Snapshot.RequestedRPM;R.MixingSeconds=S.MixingDurationSeconds;return R;
 }
-double UProcessControlService::CommonDiameterMm() const
+TArray<double> UProcessControlService::LoadedDiametersMm() const
 {
  const auto& P=State.Snapshot;
- return State.Connected && P.Validity==EPlantValueValidity::Valid ? P.ModelDiameterMm : 0;
+ if(!State.Connected||P.Validity!=EPlantValueValidity::Valid||P.SupplierDiametersMm.Num()!=6||
+    P.SupplierDiametersMm.ContainsByPredicate([](double Mm){return !ProcessRecipe::ValidDiameter(Mm);}))return {};
+ return P.SupplierDiametersMm;
 }
 bool UProcessControlService::ApplyRecipe(const FProcessRecipe& R,FString& Reason)
 {
@@ -31,8 +33,8 @@ bool UProcessControlService::ApplyRecipe(const FProcessRecipe& R,FString& Reason
   Reason=TEXT("자동 배치 또는 전체 정지 처리 중에는 레시피를 적용할 수 없습니다. 이번 실행 설정은 유지됩니다.");return false;
  }
  Reason=ProcessRecipe::Validate(R);if(!Reason.IsEmpty())return false;
- if(!R.DiameterMm.IsEmpty() && (!ProcessRecipe::ValidDiameter(CommonDiameterMm()) || ProcessRecipe::NeedsDiameterReview(R,CommonDiameterMm()))){
-  Reason=TEXT("현재 모델 공통 지름을 확인하고 환산된 목표 개수·g를 적용하세요.");return false;
+ if(!R.DiameterMm.IsEmpty() && ProcessRecipe::NeedsDiameterReview(R,LoadedDiametersMm())){
+  Reason=TEXT("호퍼별 현재 장입 지름을 확인하고 환산된 목표 개수·g를 적용하세요.");return false;
  }
  // Validate everything before assigning. Never Tick, Request, access the worker or issue RPM here.
  auto Next=AutoSettings;Next.RequiredTargetCounts=R.TargetCounts;Next.RequiredDiametersMm=R.DiameterMm;Next.BatchMode=R.Mode;Next.TargetMassKg=R.TargetAKg;Next.WeighingToleranceKg=R.ToleranceAKg;

@@ -6,17 +6,20 @@ const $=id=>document.getElementById(id),make=(tag,text)=>{const x=document.creat
 let original=emptyRecipe(),files=[],loaded=null,editing=false,feedback='',lastBatch='',identity='';const fields=new Map(),intents=new Map();
 const countBasis=new Set();let grainEdited=false;
 let lastDiameter,renderEpoch;
-function commonDiameter(){
+function loadedDiameter(k){
  const ctx=webContext(),p=ctx.packet;
  if(ctx.unavailable||p?.data_stale||p?.connection?.status!=='connected'||p?.envelope?.snapshot?.validity!=='valid')return null;
- const mm=p.envelope.control?.batch_workflow?.common_diameter_mm;
+ const mm=p.envelope.control?.batch_workflow?.supplier_diameters_mm?.[k.charCodeAt(0)-97];
  return validDiameter(mm)?mm:null;
 }
-function needsReview(mm){
- return Object.values(original.particle_settings??{}).some(p=>Math.fround(p.diameter_mm*.0005)!==Math.fround(mm*.0005));
+function needsReview(){
+ return Object.entries(original.particle_settings??{}).some(([id,p])=>{
+  const mm=loadedDiameter(id.slice(-1));
+  return !mm||Math.fround(p.diameter_mm*.0005)!==Math.fround(mm*.0005);
+ });
 }
 function refreshEquivalent(k){
- const mm=commonDiameter(), grams=fields.get('target-'+k).input, n=fields.get('count-'+k).input;
+ const mm=loadedDiameter(k), grams=fields.get('target-'+k).input, n=fields.get('count-'+k).input;
  if(!mm){(countBasis.has(k)?grams:n).value='';return;}
  const one=grainKg(mm)*1000;
  if(countBasis.has(k)){const count=value('count-'+k);grams.value=Number.isSafeInteger(count)&&count>0?String(count*grainKg(mm)*1000):'';}
@@ -46,7 +49,7 @@ const pressureFields=[
 for(const [id,label] of pressureFields)field(id,label,{unit:'kPa(g)',step:.1});
 for(const k of 'abcdef')field('pressure-'+k,k.toUpperCase()+' 공급 기준 압력',{unit:'kPa(g)',step:.1});
 function editDose(id){
- const match=/^(diameter|count|target)-([a-f])$/.exec(id);
+ const match=/^(count|target)-([a-f])$/.exec(id);
  if(!match)return;
  const [,unit,k]=match;
  if(unit==='count')countBasis.add(k);
@@ -55,7 +58,7 @@ function editDose(id){
  refreshEquivalent(k);
 }
 function fill(r){countBasis.clear();grainEdited=false;original=structuredClone(r);const vals={name:r.name,mode:r.mode,'c-enabled':r.additive.enabled,'c-scheduled':r.additive.scheduled,delay:r.additive.delay_s,rpm:r.mixing.target_rpm,duration:r.mixing.duration_s,receiver:r.hopper_pressure_targets.weighing_to_receiver.receiver/1000};for(const [id,,phase,axis] of pressureFields)vals[id]=r.hopper_pressure_targets[phase][axis]/1000;for(const k of 'abcdef'){vals['pressure-'+k]=(r.hopper_pressure_targets.supplier_feed_pa?.['supply-'+k]??r.hopper_pressure_targets.supply_to_weighing['supply-common'])/1000;const m=r.materials.find(m=>m.hopper_id==='supply-'+k);
- const profile=r.particle_settings?.['supply-'+k],mm=commonDiameter();
+ const profile=r.particle_settings?.['supply-'+k],mm=loadedDiameter(k);
  vals['count-'+k]=profile?.target_count||(mm?Math.round((m?.target_kg??0)/grainKg(mm)):'');
  if(profile?.target_basis==='count')countBasis.add(k);
  vals['role-'+k]=m?(m.enabled===false?'off-':'')+(m.role??(m.hopper_id===r.additive.hopper_id&&r.additive.enabled?'additive':'material')):'';
@@ -90,7 +93,7 @@ function collect(){const r=emptyRecipe();r.name=value('name');r.mode=value('mode
  if(grainEdited||original.particle_settings){
   r.version=5;r.particle_settings={};
   for(const k of 'abcdef'){
-   const id='supply-'+k,mm=commonDiameter(),m=r.materials.find(x=>x.hopper_id===id);
+   const id='supply-'+k,mm=loadedDiameter(k),m=r.materials.find(x=>x.hopper_id===id);
    const counted=countBasis.has(k)&&m&&m.enabled!==false&&r.mode!=='a_full';
    const n=counted?value('count-'+k):0;
    r.particle_settings[id]={diameter_mm:mm,target_count:n,target_basis:counted?'count':'mass'};
@@ -99,8 +102,8 @@ function collect(){const r=emptyRecipe();r.name=value('name');r.mode=value('mode
  }
  return r;}
 function validation(){let first='';for(const f of fields.values())f.err.textContent='';const fail=(k,s)=>{fields.get(k).err.textContent=s;first ||=s;};const r=collect();for(const k of 'abcdef'){
-  const mm=commonDiameter(),n=value('count-'+k),m=r.materials.find(m=>m.hopper_id==='supply-'+k);
-  if((grainEdited||original.particle_settings)&&!mm)first||='모델 공통 지름 확인 대기';
+  const mm=loadedDiameter(k),n=value('count-'+k),m=r.materials.find(m=>m.hopper_id==='supply-'+k);
+  if((grainEdited||original.particle_settings)&&!mm)first||='호퍼별 장입 지름 확인 대기';
   if(!m||m.enabled===false||r.mode==='a_full')continue;
   if(countBasis.has(k)&&(!Number.isSafeInteger(n)||n<1||n>1000000))fail('count-'+k,'1~1,000,000개 정수 입력');
   else fields.get('count-'+k).err.textContent=countBasis.has(k)?'확정 개수로 판정':Number.isFinite(n)?'질량 기준 · 예상 약 '+n+'개':'';
@@ -117,7 +120,7 @@ function validation(){let first='';for(const f of fields.values())f.err.textCont
  for(const [id,pa] of Object.entries(r.hopper_pressure_targets.supplier_feed_pa??{})){
   if(!Number.isFinite(pa)||Math.abs(pa)>1000)fail('pressure-'+id.slice(-1),'−1~+1 kPa(g) 범위');
  }
- const p=r.hopper_pressure_targets.weighing_to_receiver.receiver;if(!Number.isFinite(p)||p<-1000||p>0)fail('receiver','−1~0 kPa(g) 범위');if(!first)try{decodeRecipe(JSON.stringify(r));}catch(e){first=e.message;}if(needsReview(commonDiameter())&&!$('diameter-review').checked)first||='환산된 목표 개수와 g를 확인하고 확인란을 선택하세요.';return {r,error:first};}
+ const p=r.hopper_pressure_targets.weighing_to_receiver.receiver;if(!Number.isFinite(p)||p<-1000||p>0)fail('receiver','−1~0 kPa(g) 범위');if(!first)try{decodeRecipe(JSON.stringify(r));}catch(e){first=e.message;}if(needsReview()&&!$('diameter-review').checked)first||='환산된 목표 개수와 g를 확인하고 확인란을 선택하세요.';return {r,error:first};}
 function operationReason(k){const ctx=webContext();const ownPending=ctx.records.some(r=>r.command?.kind===k&&pending(r.status));return ownPending?'현재 요청 처리 확인 중':reason('plant',k,0);}
 async function send(k,extra={},intent=k){feedback='요청 접수 · 처리 확인 중';render();const r=await sendCommand(k,'plant',0,'none',extra);if(r){intents.set(r.request_id,intent);consume();}render();}
 function consume(){const ctx=webContext();for(const r of ctx.records){if(!intents.has(r.request_id)||pending(r.status))continue;const intent=intents.get(r.request_id);intents.delete(r.request_id);feedback=`${statusLabels[r.status]??r.status} · ${r.message??''}`;
@@ -129,11 +132,11 @@ function consume(){const ctx=webContext();for(const r of ctx.records){if(!intent
 }}
 function render(){if(!$('recipe-panel'))return;consume();const ctx=webContext(),w=ctx.packet?.envelope?.control?.batch_workflow,b=ctx.packet?.envelope?.snapshot?.batch;const id=ctx.packet?.envelope?ctx.packet.envelope.run_id+'|'+ctx.packet.envelope.snapshot?.epoch:'';
  if(identity&&identity!==id){files=[];loaded=null;intents.clear();$('recipe-files').replaceChildren(make('option','실행 변경 · 목록 새로고침 필요'));$('recipe-files').firstChild.value='';}identity=id;
- const mm=commonDiameter();
- if(mm!==lastDiameter||identity!==renderEpoch){lastDiameter=mm;renderEpoch=identity;$('diameter-review').checked=false;for(const k of 'abcdef')refreshEquivalent(k);}
- const review=needsReview(mm);
+ const sizes=[...'abcdef'].map(loadedDiameter), signature=sizes.join(',');
+ if(signature!==lastDiameter||identity!==renderEpoch){lastDiameter=signature;renderEpoch=identity;$('diameter-review').checked=false;for(const k of 'abcdef')refreshEquivalent(k);}
+ const review=needsReview();
  $('diameter-review-row').hidden=!review;
- $('recipe-common-diameter').textContent=(mm?'모델 공통 지름 '+fmt(mm)+' mm':'모델 공통 지름 확인 대기')+(review?' · 저장 지름이 달라 아래 목표를 다시 환산했습니다.':'');
+ $('recipe-common-diameter').textContent=(sizes.every(validDiameter)?'장입 지름 (mm)  '+sizes.map((mm,i)=>'ABCDEF'[i]+' '+fmt(mm)).join(' · '):'호퍼별 장입 지름 확인 대기')+(review?' · 저장 지름이 달라 목표를 다시 환산했습니다.':'');
  if(lastBatch!==w?.batch_id){$('abandon-confirm').checked=false;lastBatch=w?.batch_id;}
  const active=!!b?.active,locked=active||['requested','closing','pausing'].includes(b?.stop_stage),v=validation(),ab=value('mode')==='sequential_ab',c=ab&&value('c-enabled');
  for(const [k,f]of fields){const relevant=!((k.endsWith('-b')&&!ab)||(k.endsWith('-c')&&!c)||(k==='c-enabled'&&!ab)||(k==='c-scheduled'&&!c)||(k==='delay'&&(!c||!value('c-scheduled')))||k.startsWith('target-')&&value('mode')==='a_full'||k.startsWith('tolerance-')&&value('mode')==='a_full');const custom=value('mode')==='hopper_sequence';

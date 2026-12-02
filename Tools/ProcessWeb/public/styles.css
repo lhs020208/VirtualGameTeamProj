@@ -31,4 +31,9 @@
 #charge-panel button:disabled{opacity:.55;cursor:default}
 #charge-panel #charge-apply,#charge-panel #scale-advance{background:#205c70;color:white}
 #charge-panel h2{margin:16px 0 8px}#charge-panel p{margin:8px 0}
-#charge-panel{margin-block:14px;padding:16px}#charge-panel summary{cursor:pointer;font-weight:700;padding:6px}#charge-rows label{display:grid;grid-template-columns:8em 6em 2em 1fr;align-items:center;gap:10px;padding:5px 0}#charge-rows input{min-width:0;padding:8px;font:inherit}#charge-total,#scale-status{font-weight:700}
+#charge-panel{margin-block:14px;padding:16px}#charge-panel summary{cursor:pointer;font-weight:700;padding:6px}#charge-rows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:12px}
+#charge-rows fieldset{min-width:0;margin:0;border:1px solid var(--line);border-radius:8px;padding:8px 14px 12px}
+#charge-rows legend{padding:0 4px;font-weight:700}
+#charge-rows label{display:grid;grid-template-columns:7em minmax(4em,7em) 2em;align-items:center;gap:8px;padding:4px 0}
+#charge-rows fieldset>span{display:block;margin-top:6px;color:var(--muted);font-size:13px}
+#charge-rows input{min-width:0;padding:8px;font:inherit}#charge-total,#scale-status{font-weight:700}

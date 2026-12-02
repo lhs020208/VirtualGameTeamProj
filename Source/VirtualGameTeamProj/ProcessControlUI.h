@@ -45,7 +45,7 @@ public:
     UFUNCTION() void RecipeModeChanged(FString Value,ESelectInfo::Type Type);
     UFUNCTION() void RecipeSelectionChanged(FString Value,ESelectInfo::Type Type);
     TSet<FString> CountBasedFields;
-    double LastRecipeDiameterMm=-1;
+    TArray<double> LastRecipeDiametersMm;
     int64 LastRecipeEpoch=-1;
     bool DiameterEdited=false;
     void SyncGrainTargets(const FProcessRecipe* Loading=nullptr);
@@ -83,6 +83,7 @@ private:
     FString ParticleSettingsMessage;
     UPROPERTY(Transient) TObjectPtr<UBorder> ParticleSettingsPanel;
     UPROPERTY(Transient) TArray<TObjectPtr<UProcessNumericField>> ParticleCountFields;
+    UPROPERTY(Transient) TArray<TObjectPtr<UProcessNumericField>> ParticleDiameterFields;
     void BuildParticleControls(UCanvasPanel* Root);
     void RefreshParticleControls();
     UPROPERTY(Transient) TObjectPtr<UBorder> OperatorDetails;

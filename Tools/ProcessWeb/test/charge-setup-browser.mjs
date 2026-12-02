@@ -56,6 +56,8 @@ try{
    await page.waitForFunction(()=>document.querySelector('#recipe-name').value==='CPU D 60');
    await page.click('#recipe-charge');await compare('idle');
    const input=page.locator('#charge-count-D');assert.equal(await input.inputValue(),'100');
+   assert.equal(await page.locator('#charge-diameter-B').inputValue(),'3');
+   assert.equal(await page.locator('#charge-diameter-D').inputValue(),'4');
    await input.fill('40');await wait('charge-total','편집 합계 40개 · 적용 합계 100개');
    await page.waitForTimeout(500);assert.equal(await input.inputValue(),'40');
    await input.fill('1.5');assert.ok(await page.locator('#charge-apply').isDisabled());
@@ -75,8 +77,12 @@ try{
    stage='idle';await page.reload();
    await page.click('#open-charge');await compare('idle');await page.click('#acquire');await wait('owner','웹 · 이 화면');
    await page.click('#charge-clear');await wait('charge-total','편집 합계 0개 · 적용 합계 100개');
+   await page.locator('#charge-diameter-D').fill('20');
+   assert.ok(await page.locator('#charge-apply').isDisabled());
+   await page.locator('#charge-diameter-D').fill('3.5');
    await page.click('#charge-apply');await compare('empty');await wait('start-reason','전체 0개');
    assert.deepEqual(requests.filter(c=>c.kind==='particle_charge').map(c=>c.counts),[[0,0,0,0,0,0]]);
+   assert.deepEqual(requests.filter(c=>c.kind==='particle_charge').map(c=>c.diameters_mm),[[4,3,4,3.5,4,4]]);
    assert.deepEqual(errors,[]);results.push({viewport,commands:requests.map(c=>c.kind)});
   }finally{clearInterval(timer);await page.close();await server.close();}
  }

@@ -44,13 +44,13 @@ bool FChargeSetupTest::RunTest(const FString&)
  S.RequestedSuppliers.Init(false,6);S.InitialSupplierCounts.Init(0,6);S.InitialSupplierCounts[3]=100;S.TotalParticleCount=100;S.EquipmentOnly=false;S.AppliedRPMValid=true;
  S.SupplyABatch.Valid=S.SupplyABatch.Supported=true;S.SequentialBatch.Materials.SetNum(6);
  auto& D=S.SequentialBatch.Materials[3];D.InitialCount=D.SourceCount=100;
- S.SupplierParticleMassKg.Init(ProcessRecipe::GrainKg(4),6);S.ModelParticleMassKg=S.SourceKg(3);S.ModelDiameterMm=4;
+ S.SupplierParticleMassKg.Init(ProcessRecipe::GrainKg(4),6);S.ModelParticleMassKg=S.SourceKg(3);S.SupplierDiametersMm.Init(4,6);S.SupplierDiametersMm[1]=3;S.SupplierParticleMassKg[1]=ProcessRecipe::GrainKg(3);
  S.WeighingMass.Validity=S.PipeMass.Validity=S.ReceiverMass.Validity=EPlantValueValidity::Valid;
  S.SupplyAPurge.Valid=S.SupplyAPurge.Supported=S.SupplyDPurge.Valid=S.SupplyDPurge.Supported=true;
  S.DoseCutoff.Supported=S.FeedPreparation.Enabled=S.MixerFeed.Supported=S.MixerFeed.Valid=true;
  S.ValveActuators.SetNum(8);
  FProcessRecipe Recipe;Recipe.Name=TEXT("CPU D 60");Recipe.Mode=EProcessBatchMode::HopperSequence;Recipe.TargetRPM=15;Recipe.MixingSeconds=2;
- Recipe.DiameterMm.Init(4,6);Recipe.TargetCounts.Init(0,6);Recipe.TargetCounts[3]=60;
+ Recipe.DiameterMm=S.SupplierDiametersMm;Recipe.TargetCounts.Init(0,6);Recipe.TargetCounts[3]=60;
  FProcessFeedEntry Entry;Entry.Supplier=3;Entry.DisplayName=TEXT("시험 D");Entry.TargetKg=60*S.SourceKg(3);Recipe.Entries.Add(Entry);
  FString Why;
  if(!TestTrue(TEXT("apply count recipe"),Service->ApplyRecipe(Recipe,Why))){AddError(Why);return false;}

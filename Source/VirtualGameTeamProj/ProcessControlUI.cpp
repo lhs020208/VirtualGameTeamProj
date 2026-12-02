@@ -100,7 +100,7 @@ void UProcessControlUI::Detach()
         if(auto* B=Cast<UButton>(W->GetWidgetFromName(Name)))B->OnClicked.RemoveAll(this);
     for(auto Field:NumericFields)if(Field)Field->Detach();NumericFields.Empty();
     for(auto Field:ParticleCountFields)if(Field)Field->Detach();
-    ParticleSettingsPanel=nullptr;ParticleCountFields.Empty();ParticleSettingsOpen=false;OperatorLayoutBuilt=false;OperatorDetailsOpen=false;IndividualSettingsOpen=false;OperatorDetails=nullptr;
+    ParticleSettingsPanel=nullptr;ParticleCountFields.Empty();for(auto Field:ParticleDiameterFields)if(Field)Field->Detach();ParticleDiameterFields.Empty();ParticleSettingsOpen=false;OperatorLayoutBuilt=false;OperatorDetailsOpen=false;IndividualSettingsOpen=false;OperatorDetails=nullptr;
     ResponsiveRecipeRows.Empty();
     OriginalRecipeValid=false;OriginalRecipeText.Empty();LastCompactText.Empty();OriginalDisplayText.Empty();
     if(RecipePanel)RecipePanel->RemoveFromParent();RecipePanel=nullptr;RecipeFiles.Empty();RecipeOpen=false;RecipeMessage.Empty();

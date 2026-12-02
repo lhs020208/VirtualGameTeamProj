@@ -15,6 +15,7 @@ struct FCommand
  FString RecipeJson,FileId,FileVersion,RecipeRevision,RecipeFingerprint,BatchId,CheckToken;
  FString SimulationMode;
  TArray<int32> ChargeCounts;
+ TArray<double> ChargeDiameters;
  bool Confirm=false;
  int64 Epoch=-1,TransferId=0,MixRun=0;
  EProcessCommand Command=EProcessCommand::StopAll;

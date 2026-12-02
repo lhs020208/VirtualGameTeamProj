@@ -72,7 +72,7 @@ FString FProcessAutoRun::CanStart(const FProcessControlMachine& M,double Now) co
   for(int32 I=0;I<6;++I){
    if(S.InitialSupplierCounts.IsValidIndex(I)&&S.InitialSupplierCounts[I]>0&&
      FMath::Abs(S.SourceKg(I)-ProcessRecipe::GrainKg(Settings.RequiredDiametersMm[I]))>1e-13)
-    return TEXT("현재 모델의 공통 지름으로 목표량을 확인하고 레시피를 다시 적용하세요.");
+    return TEXT("현재 호퍼의 장입 지름으로 목표량을 확인하고 레시피를 다시 적용하세요.");
   }
  }
  if(!Settings.Entries.IsEmpty()){

@@ -10,7 +10,7 @@ FString Str(const J& Jv,const TCHAR* Key){FString V;if(Jv)Jv->TryGetStringField(
 bool Integer(const FString& V,int64& N){if(V.IsEmpty()||V.Len()>19||(V.Len()>1&&V[0]=='0'))return false;for(TCHAR C:V)if(C<'0'||C>'9')return false;return LexTryParseString(N,*V)&&N>=0&&LexToString(N)==V;}
 const TCHAR* Status(EProcessCommandStatus S){switch(S){case EProcessCommandStatus::Accepted:return TEXT("accepted");case EProcessCommandStatus::Processing:return TEXT("processing");case EProcessCommandStatus::Applied:return TEXT("applied");case EProcessCommandStatus::Rejected:return TEXT("rejected");case EProcessCommandStatus::Failed:return TEXT("failed");default:return TEXT("unknown");}}
 }
-FString ProcessWebCommands::FCommand::Fingerprint() const{return FString::Printf(TEXT("%s|%lld|%s|%s|%s|%.17g"),*Run,Epoch,*Equipment,*Kind,*Unit,InputValue)+TEXT("|")+RecipeJson+TEXT("|")+FileId+TEXT("|")+FileVersion+TEXT("|")+RecipeRevision+TEXT("|")+RecipeFingerprint+TEXT("|")+BatchId+TEXT("|")+CheckToken+LexToString(Confirm)+TEXT("|")+LexToString(TransferId)+TEXT("|")+PressureStage.ToString()+TEXT("|")+SupplierId+TEXT("|")+LexToString(MixRun)+TEXT("|")+SimulationMode+TEXT("|")+FString::JoinBy(ChargeCounts,TEXT(","),[](int32 N){return LexToString(N);});}
+FString ProcessWebCommands::FCommand::Fingerprint() const{return FString::Printf(TEXT("%s|%lld|%s|%s|%s|%.17g"),*Run,Epoch,*Equipment,*Kind,*Unit,InputValue)+TEXT("|")+RecipeJson+TEXT("|")+FileId+TEXT("|")+FileVersion+TEXT("|")+RecipeRevision+TEXT("|")+RecipeFingerprint+TEXT("|")+BatchId+TEXT("|")+CheckToken+LexToString(Confirm)+TEXT("|")+LexToString(TransferId)+TEXT("|")+PressureStage.ToString()+TEXT("|")+SupplierId+TEXT("|")+LexToString(MixRun)+TEXT("|")+SimulationMode+TEXT("|")+FString::JoinBy(ChargeDiameters,TEXT(","),[](double Mm){return FString::Printf(TEXT("%.17g"),Mm);})+TEXT("|")+FString::JoinBy(ChargeCounts,TEXT(","),[](int32 N){return LexToString(N);});}
 bool ProcessWebCommands::Decode(const J& O,FCommand& R,FString& Error)
 {
  Error=TEXT("명령 형식·ID·단위 또는 값이 잘못되었습니다.");double Version=0;
@@ -26,6 +26,15 @@ bool ProcessWebCommands::Decode(const J& O,FCommand& R,FString& Error)
    R.SimulationMode.Reset();
    if(O->HasField(TEXT("simulation_mode")) && (!O->TryGetStringField(TEXT("simulation_mode"),R.SimulationMode) ||
       (R.SimulationMode!=TEXT("formal") && R.SimulationMode!=TEXT("simplified"))))return false;
+   R.ChargeDiameters.Reset();
+   if(O->HasField(TEXT("diameters_mm"))){
+    const TArray<TSharedPtr<FJsonValue>>* Sizes=nullptr;
+    if(!O->TryGetArrayField(TEXT("diameters_mm"),Sizes)||Sizes->Num()!=6)return false;
+    for(const auto& V:*Sizes){
+     if(!V||V->Type!=EJson::Number||!ProcessRecipe::ValidDiameter(V->AsNumber()))return false;
+     R.ChargeDiameters.Add(V->AsNumber());
+    }
+   }
    R.ChargeCounts.Reset();
    for(const auto& Item:*Values){
     if(!Item||Item->Type!=EJson::Number)return false;
