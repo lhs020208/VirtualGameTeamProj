@@ -80,7 +80,8 @@ function render(){
  $('pause-explanation').textContent=packet?.envelope?.control?.pause_policy==='CloseThenPause'?'계산 일시정지는 공기 차단·압력 0·밸브 닫힘·RPM 0 확인 후 계산을 멈추는 기존 전체 정지 절차입니다.':'일시정지 정책: '+(packet?.envelope?.control?.pause_policy??'확인 대기');
  const batch=packet?.envelope?.snapshot?.batch;
  const autoOperating=batch?.active&&['none','complete'].includes(batch.stop_stage);
- $('stop-detail').textContent=autoOperating?'자동 배치 운전 중 · 전체 정지 가능':[batch?.stop_reason,packet?.envelope?.control?.unconfirmed].filter(Boolean).join(' · ');
+ const current=packet?.connection.status==='connected'&&!unavailable&&!packet?.data_stale&&packet?.envelope?.snapshot?.validity==='valid';
+ $('stop-detail').textContent=!current?'정지 상태 미확인 · 연결과 최신 작업자 응답을 확인하세요.':autoOperating?'자동 배치 운전 중 · 전체 정지 가능':batch?.stop_reason||'';
  $('requests').replaceChildren(...[...records.values()].slice(-8).reverse().map(r=>{const d=make('div');d.className='request '+r.status;const c=r.command;d.append(make('strong',`${statusLabels[r.status]??r.status} · ${c?commandLabels[c.kind]+' / '+c.equipment:'이전 요청'}`),make('p',r.message??''),make('small',`ID ${r.request_id} · 서비스 번호 ${r.revision??'미확인'}${c?` · 요청값 ${c.value} ${c.unit}`:''}`));return d;}));
 }
 export function updateManual(p,id,offline){packet=p;selected=id;unavailable=offline;if(session&&server&&p?.server_id&&server!==p.server_id){session='';state=null;}render();}

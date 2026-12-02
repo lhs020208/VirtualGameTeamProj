@@ -2,6 +2,8 @@ R"CLC(
 float grain_radius(float group,float legacy){
 #if GRANULAR_BINARY
  return group==0?MAT_R0:MAT_R1;
+#elif GRANULAR_PLANT
+ return group<0?-group:legacy;
 #else
  return legacy;
 #endif
@@ -25,6 +27,11 @@ float3 pair_correction(float4 a,float4 b,float3 olda,float3 oldb,int i,int j,flo
 #if GRANULAR_BINARY
  float mi=a.w==0?MAT_M0:MAT_M1,mj=b.w==0?MAT_M0:MAT_M1;
  weight=.5f*mj/(mi+mj);mu=a.w!=b.w?MAT_CROSS:(a.w==0?MAT_MU0:MAT_MU1);
+#elif GRANULAR_PLANT
+ if(a.w!=b.w&&(a.w<0||b.w<0)){
+  float ri=grain_radius(a.w,r),rj=grain_radius(b.w,r);
+  weight=.5f*rj*rj*rj/(ri*ri*ri+rj*rj*rj);
+ }
 #endif
  float3 relative=(a.xyz-olda)-(b.xyz-oldb);
 #if GRANULAR_ROTATION
@@ -205,7 +212,8 @@ __kernel void predict(__global float4* pos,__global float4* old,__global float4*
  v=vel[i].xyz+external*dt;
 #endif
  old[i]=pos[i];
- if(!all(isfinite(v))||length(v)*dt>r*.5f){atomic_or(error,2);return;}
+ if(!all(isfinite(v))){atomic_or(error,4);return;}
+ if(length(v)*dt>r*.5f){atomic_or(error,2);return;}
 
 #if GRANULAR_ROTATION
  angular[i]=(float4)(spin[i].xyz*dt,0);
@@ -567,6 +575,9 @@ __kernel void velocity(__global float4* pos,__global const float4* old,__global 
 #if PLANT_LOCAL_STEPS
  if(tick){int stride=(int)schedule[i].w;if(tick & (stride-1))return;dt*=stride;}
 #endif
+#if PLANT_WEIGHING
+ const float max_radius=r;
+#endif
  r=grain_radius(pos[i].w,r);mu=grain_wall_mu(pos[i].w,mu);float3 p=pos[i].xyz;float3 v=vel[i].xyz+(p-predicted[i].xyz)/dt,wn,wv;
  #if GRANULAR_COHESION
  v=vel[i].xyz+contact_correction[i].xyz/dt;
@@ -621,7 +632,9 @@ __kernel void velocity(__global float4* pos,__global const float4* old,__global 
 #if PLANT_POWERED_VALVES
  dv+=bounds[(int)bounds[5].w+i].w*dt;
 #endif
- weighing[i].y+=dv;
+ // The host converts the sum using the maximum grain's mass.
+ float ratio=r/max_radius;
+ weighing[i].y+=dv*(ratio*ratio*ratio);
  weighing[i].x=0.f;
 #endif
 

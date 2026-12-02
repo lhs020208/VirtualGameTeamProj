@@ -1,3 +1,4 @@
+#include "ProcessOperatingReadout.h"
 #include "ProcessControlUI.h"
 #include "ProcessControlService.h"
 #include "ProcessDisplay.h"
@@ -75,7 +76,7 @@ void UProcessControlUI::RefreshOperationGuidance()
    const auto* Material=S.Recovery.Materials.FindByPredicate([&](const FPlantRecoveryMaterial& V){return V.Supplier==I;});
    Totals+=FString::Printf(TEXT("%c  "),TCHAR('A'+I));
    if(!Proven||!Material||Material->Unknown){Totals+=TEXT("확인 중 · 배치 상태 확인 필요\n");continue;}
-   const auto& V=*Material;const double Unit=S.ModelParticleMassKg;const bool Final=!V.SelectedIds.IsEmpty();
+   const auto& V=*Material;const double Unit=S.SourceKg(V.Supplier);const bool Final=!V.SelectedIds.IsEmpty();
    const double Passed=(V.SupplyConnector+V.Weighing+V.Pipe+V.Receiver+V.MixerConnector+V.Mixer)*Unit;
    const double Target=A.DoseFor(I,false);
    const double Remaining=Final?FMath::Max(0,V.SelectedIds.Num()-V.Mixer)*Unit:A.BatchMode==EProcessBatchMode::Full?V.Source*Unit:FMath::Max(0.,Target-Passed);
@@ -89,7 +90,7 @@ void UProcessControlUI::RefreshOperationGuidance()
   Totals+=TEXT("시뮬레이션 계산값 · 모델 기준\n계산 적용 RPM ")+(Fresh&&S.AppliedRPMValid?ProcessDisplay::Number(S.AppliedRPM):FString(TEXT("미확인")));
   Put(TEXT("OperatorSummary"),Totals);
  }else if(A.Active){Hint=TEXT("자동 실행 중 · 현재 단계와 대기 이유는 위에 표시됩니다.\n전체 정지는 언제든 요청할 수 있습니다.");}
- else if(Same&&A.Stage==EProcessAutoStage::Complete){Hint=TEXT("배치 완료 · 확정 결과 보존\n")+(StartWhy.IsEmpty()?FString(TEXT("새 배치 시작 가능 · 적용값을 확인한 뒤 시작하세요.")):TEXT("새 배치 시작 불가: ")+StartWhy);}
+ else if(Fresh&&Same&&A.Stage==EProcessAutoStage::Complete){Hint=TEXT("배치 완료 · 확정 결과 보존\n")+(StartWhy.IsEmpty()?FString(TEXT("새 배치 시작 가능 · 적용값을 확인한 뒤 시작하세요.")):TEXT("새 배치 시작 불가: ")+StartWhy);}
  else{
   const FString RecipeState=C->RecipeRevision>0?TEXT("레시피 적용됨"):TEXT("레시피 미적용 · 개별 설정 사용 가능");
   Hint=StartWhy.IsEmpty()?RecipeState+TEXT(" · 시작 가능\n자동 배치 시작을 눌러 실행하세요."):RecipeState+TEXT("\n시작 불가: ")+StartWhy;
@@ -103,6 +104,26 @@ void UProcessControlUI::RefreshOperationGuidance()
   Put(TEXT("OperatorStage"),TEXT("정지 요청됨 · 전체 정지 확인 중"));Put(TEXT("OperatorReason"),TEXT("미확인: ")+M.UnconfirmedEquipment());Hint=TEXT("전체 정지 적용 확인 중 · ")+M.UnconfirmedEquipment();
  }else if(!Recovery&&!A.Active&&Same&&A.RecoveryAbandoned){
   Put(TEXT("OperatorStage"),TEXT("배치 중단 · 이력 보존"));Put(TEXT("OperatorReason"),A.RecoveryReason);Hint=TEXT("중단된 배치는 재개하지 않습니다.\n초기화 후 새 배치의 시작 조건을 확인하세요.");
+ }
+ if(M.IsStopping()||M.StopStage==EProcessStopStage::Failed){
+  Put(TEXT("OperatorReason"),ProcessOperatingReadout::Stop(M,Now));
+ }else if(Fresh&&!A.Active&&M.StopStage==EProcessStopStage::Complete&&S.Execution==EPlantExecutionState::Paused){
+  if(auto* Reason=Cast<UTextBlock>(W->GetWidgetFromName(TEXT("OperatorReason")))){
+   const FString Previous=Reason->GetText().ToString(),Stop=ProcessOperatingReadout::Stop(M,Now);
+   if(!Previous.Contains(Stop))Put(TEXT("OperatorReason"),Stop+TEXT("\n")+Previous);
+  }
+ }
+ if(Recovery){
+  const bool CanResume=Checked&&!C->WebOwnsControl()&&!Is3D();
+  if(auto* B=Cast<UButton>(W->GetWidgetFromName(TEXT("ResumeBatch"))))B->SetIsEnabled(CanResume);
+  if(!M.IsStopping()&&M.StopStage!=EProcessStopStage::Failed)Hint=Checked?ProcessOperatingReadout::Movement(C->AutoRun,S,true):TEXT("남은 양 확인 중 · ")+(!RecoverWhy.IsEmpty()?RecoverWhy:TEXT("배치 상태 확인을 누르세요."));
+  if(C->WebOwnsControl())Hint+=TEXT(" · ")+C->LocalOperatorReason();
+ }
+ if(!Fresh&&M.StopStage!=EProcessStopStage::None){
+  Put(TEXT("OperatorStage"),TEXT("정지 상태 미확인"));
+  FString Offline=ProcessOperatingReadout::Stop(M,Now);
+  if(Recovery&&!S.Recovery.ForeignIds.IsEmpty())Offline+=TEXT(" · ")+RecoverWhy;
+  Put(TEXT("OperatorReason"),Offline);
  }
  if(Is3D())Hint=TEXT("3D 관찰 중 · 조작은 2D 운전 화면에서 진행하세요.\n전체 정지는 계속 사용할 수 있습니다.");
  if(!S.Error.IsEmpty()){

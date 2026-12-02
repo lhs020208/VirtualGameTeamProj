@@ -18,6 +18,14 @@ public:
     bool Attach(APowderPlantTest* Actor);
     bool ApplyParticleCounts(const TArray<int32>& Counts,FString& Reason);
     bool ApplyParticleSettings(const TArray<int32>& Counts,EPlantSimulationMode Mode,FString& Reason);
+    FString ParticleChargeReason() const;
+    FString ChargeComparison(int32 Supplier, double Now) const;
+    FString ScaleBlock(double Now) const;
+    FString ScaleNext() const;
+    FString ScaleStatus(double Now) const;
+    FString ScaleActionReason(const FString& Action,double Now) const;
+    bool StepScale(const FString& Action,FString& Reason);
+    void InvalidateScale();
     static bool LoadParticleCounts(const FString& DataDirectory,TArray<int32>& Counts);
     static bool LoadParticleSettings(const FString& DataDirectory,TArray<int32>& Counts,EPlantSimulationMode& Mode);
     void Detach();
@@ -39,7 +47,12 @@ public:
     bool StartAutomaticA();
     UFUNCTION(BlueprintCallable) bool ResumeAutomaticBatch();
     UFUNCTION(BlueprintCallable) FString CheckAutomaticBatch();
+    FString RecordRecoveryReview(double Now);
+    FString RecoveryReviewKey() const;
+    bool RecoveryPlanReviewed() const;
     UFUNCTION(BlueprintCallable) void AbandonAutomaticBatch();
+    FString NewChargeReason() const;
+    bool LoadNewCharge(FString& Reason);
     bool ApplyRecipe(const FProcessRecipe& Recipe,FString& Reason);
     UFUNCTION(BlueprintPure,Category="Process UI|Recipe") FProcessRecipe GetAppliedRecipe() const;
     UPROPERTY(Transient) FProcessRecipe RecipeMetadata;
@@ -66,6 +79,11 @@ public:
     UPROPERTY(Config) FString PausedClosePolicy = TEXT("StopAll");
     APowderPlantTest* GetSource() const { return Source.Get(); }
 private:
+    FString ReviewedRecoveryKey;
+    enum class EScaleStage { Idle, ZeroChecked, Loaded, Removed, Complete };
+    EScaleStage ScaleStage=EScaleStage::Idle;
+    int64 ScaleEpoch=-1, ScaleConnection=-1;
+    FString ScaleLease;
     TWeakObjectPtr<APowderPlantTest> Source;
     FProcessControlTransport Transport();
 };

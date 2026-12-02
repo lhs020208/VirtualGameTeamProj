@@ -67,6 +67,19 @@ int main(int argc, char** argv) {
             std::cout << "supported_by_lid=" << stable.kg / grain_mass << " grain masses" << std::endl;
             check(stable.valid && std::abs(stable.kg / grain_mass - 1) < .05, "one grain on tagged stationary shell");
         }
+        // Both grains rest on the weighed lid. With the same density the
+        // smaller grain contributes one eighth of the larger grain's load.
+        const std::vector<powder::Grain> lid_grains{{-.25f, .1f, 1.84f, 0}, {-.23f, .1f, 1.84f, 1}};
+        config.count = unsigned(lid_grains.size());
+        config.plant_particle_radii = {config.radius, config.radius * .5f};
+        config.plant_local_step_level = 2;
+        powder::GranularGPU mixed(config, lid_grains, std::vector<powder::Grain>(config.count));
+        powder::PlantWeighingLoad mixed_load;
+        for (int i = 0; i < 6; ++i) mixed_load = sample(mixed);
+        const auto state = mixed.snapshot();
+        check(state[0].w == 0 && state[1].w == 1, "mixed radii changed species");
+        std::cout << "supported_mixed_pair=" << mixed_load.kg / grain_mass << " large grain masses" << std::endl;
+        check(mixed_load.valid && std::abs(mixed_load.kg / grain_mass - 1.125) < .06, "mixed radii load-cell mass");
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << std::endl;

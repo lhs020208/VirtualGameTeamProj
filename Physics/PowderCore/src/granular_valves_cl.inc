@@ -29,6 +29,7 @@ __kernel void valve_contacts(__global const float4* pos,__global const float4* v
 #endif
 ) {
  int i=get_global_id(0);if(i>=n)return;int count=(int)d[5].y,base=(int)d[5].z,scratch=(int)d[5].w;
+ if(pos[i].w<0.f)r=-pos[i].w;
 #if PLANT_LOCAL_STEPS
  int stride=tick?(int)schedule[i].w:1;dt*=stride;
 #endif

@@ -82,6 +82,9 @@
 | 항목 | 원본·의미 | 전달 단위 / 표시 |
 |---|---|---|
 | 밸브 요청·적용 | `BuildEquipment`의 `ValveRequestedOpen` / `ValveAppliedOpen` | bool 0/1 / 열림·닫힘, 미확인은 null |
+| 배출 밸브 구동 (공급 A~F, 칭량, 수취) | 같은 장비의 `valve_angle`, `valve_power`, `valve_torque`, `valve_energy` | deg / °, W, Nm / N·m, J |
+| 배출 밸브 위치 | 장비의 선택 필드 `valve_position`. 작업자의 끝 위치·트립·각속도에서 산출 | closed, open, opening, closing, between, tripped. open은 완전 열림 확인 |
+| MX-301 구동 | `motor_power`, `motor_torque`, `contact_torque`, `motor_energy`, `motor_trip` | W, Nm / N·m (부호 유지), J, bool 0/1 / 정상·과부하 정지 |
 | 초기 장입 입자 | `InitialSupplierCounts` | particles / 개, 초기량으로 명시 |
 | 공급 현재 재고 | 유효한 `Recovery.Materials`의 공급원별 `Source` | particles, 해당 개수 × `ModelParticleMassKg` kg |
 | 칭량·수취 현재량 | `WeighingMass`, `ReceiverMass`, `InWeighingHopper`, `InReceiver` | kg·particles / g 또는 개 |
@@ -239,3 +242,17 @@ Mock scenario `pressure` reuses the temporary recipe/batch peer, delayed acknowl
 `transfer_pressure`의 장비 ID는 공급 중 현재 `supply-a`~`supply-f` 중 하나 또는 `weigher`, 칭량→수취 이송 중에는 `weigher` 또는 `receiver`다. 요청은 기존 실행 ID·세대·제어권·요청 ID에 `batch_id`, `stage_token`, `supplier_id`, `transfer_id`를 포함한다. 공급 단계의 이송 ID는 문자열 `"0"`이며 수취 이송에는 실제 이송 ID를 쓴다. 단계 토큰은 구간에 진입할 때마다 새로 발급한다. 새 작업자 스냅샷을 읽은 뒤에도 같은 단계인지 다시 대조한다.
 
 `control.transfer_pressure.targets[equipment]`가 장비별 허용 여부와 사유, 레시피·접수·작업자 적용 압력(Pa), 현재 유로 계산 유량(m³/s)을 제공한다. 미확인 수치는 null이다. 이전 수취 전용 표시 필드도 남아 있다. 브라우저의 명령 단위는 kPa(g)이며 변환은 언리얼 브리지에서 수행한다. 조회·재접속은 압력 명령을 만들지 않는다. 현재 구간과 다음 구간의 요청은 서로 다른 토큰으로 구분한다.
+
+### 운전 표시와 작업자 스냅샷
+
+자동 계량 중 `snapshot.batch`의 선택 필드 `dose_supplier`(supply-a~supply-f), `dose_status`, `dose_detail`은 함께 전달된다. 언리얼 운전 화면과 발행기는 같은 계량 표시 함수를 사용한다. 확인된 계량값은 작업자의 확정 플래그와 대상 배치의 입자 수·질량을 사용한다. 연결부 잔류는 입자 수로 표시한다.
+
+전체 정지 진행은 같은 스냅샷의 `stop_stage`와 `stop_reason`에서 확인한다. 웹 또는 언리얼에서 상태 확인을 마치면 `control.batch_workflow.recovery.plan_confirmed`가 참이 되고, 조회 화면에도 `movement_summary`와 확인된 원료별 수량이 전달된다. 배치·세대·연결·정지 요청·최근 명령·제어 리비전·해석 시각·복구 승인 리비전이 일치하고 현재 복구 조건을 충족하는 동안 유효하다. 웹 재개 실행에는 기존 제어권과 웹 상태 확인 영수증(`checked`, `check_token`)이 필요하다. 상태가 오래되거나 연결이 끊어지면 현재 정지 상태와 재개 가능 여부를 다시 확인한다. 이 문구를 표시하는 동안 운전 명령은 발생하지 않는다.
+
+### 초기 장입과 WH-101 사전 계량 확인
+
+`particle_charge`는 대상 `plant`, 값 0, 단위 `none`인 쓰기 명령이다. `counts`는 A~F 순서의 정수 6개(각 0~100000)다. 기존 실행 ID, 초기화 세대, 명시적 제어권과 요청 ID에 더해 현재 적용 레시피의 `recipe_revision`과 `recipe_fingerprint`를 확인한다. 초기화로 세대가 바뀌면 새 상태를 조회하며 명령을 자동 재전송하지 않는다. 레시피 목록·불러오기·적용과 수량 편집은 초기화를 발행하지 않는다.
+
+운전 화면의 초기 장입 설정에서는 입력 합계와 현재 적용 합계를 확인한 뒤 ‘초기 장입 적용·초기화’를 누른다. 현재 배치나 복구할 배치가 있으면 차단한다. 초기 개수는 기존 `Saved/ProcessUI/ParticleCounts.json`의 설비 경로와 함께 저장한다. 적용 레시피의 지름은 새 장입에 사용한다. `control.batch_workflow.charge_comparison`은 같은 작업자 상태의 A~F 초기 개수·현재 상류 재고와 적용 레시피 목표를 비교하는 여섯 줄이다.
+
+선택 사항인 WH-101 확인은 `scale_zero`, `scale_load`, `scale_remove`, `scale_finish` 순서로 진행하며 `scale_cancel`로 취소한다. 모두 `plant` 대상이며 실제 원료나 장비 명령을 만들지 않는다. `control.batch_workflow.scale_next`가 다음 조작, `scale_status`가 현재 단계와 시험 표시값이다. 확인은 최신 작업자 개수와 질량이 모두 0인 경우에만 진행한다. 가상 하중 0.1 kg은 이 표시값에 한 번만 더한다. 세대·연결·제어권 또는 빈 호퍼 조건이 달라지면 진행 기록을 무효화한다.

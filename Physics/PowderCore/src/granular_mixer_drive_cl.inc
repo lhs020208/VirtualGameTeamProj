@@ -5,6 +5,7 @@ R"CLC(
 __kernel void mixer_contacts(__global const float4* pos,__global const float4* vel,
  __global const float4* d,__global float4* motor,int n,float r,float dt,float mu,__global int* error){
  int i=get_global_id(0);if(i>=n)return;
+ if(pos[i].w<0.f)r=-pos[i].w;
 #if PLANT_IMPLICIT_CONTACT
  // Rotation is about world X. A point outside the complete rotor X bounds
  // cannot contact any of its shapes, at any shaft angle.

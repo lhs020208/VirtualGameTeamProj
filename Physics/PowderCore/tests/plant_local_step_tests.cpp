@@ -62,6 +62,36 @@ void packed_neighbors(GranularConfig c){
   }
  }
 }
+// A valid contact with the closed disc accelerates a resting grain abruptly.
+void displacement_replay(GranularConfig c){
+ auto gates=plant_supplier_gates(c.plant_data);
+ auto gate=c.plant_data[gates[0]];
+ c.count=1;c.iterations=3;
+ c.plant_data[gates[1]+1].y=1;
+ std::vector<Grain> p{{gate.x,gate.y,gate.z+.0035f,0}},v(1);
+ for(unsigned level:{0u,2u}){
+  c.plant_local_step_level=level;
+  GranularGPU gpu(c,p,v);gpu.advance(1,15,false);
+  auto retries=gpu.timing().displacement_replays;
+  check(retries>0 && retries<=4,"displacement fixture did not retry");
+  const unsigned n=1u<<retries;
+  auto fine=c;fine.dt=c.dt/n;
+  GranularGPU reference(fine,p,v);reference.advance(n,15,false);
+  check(reference.timing().displacement_replays==0,"unexpected subdivision in fine reference");
+  auto a=gpu.snapshot()[0], b=reference.snapshot()[0];
+  check(a.w==b.w && std::hypot(a.x-b.x,a.y-b.y,a.z-b.z)<1.e-7f &&
+        std::abs(gpu.velocity_snapshot()[0].z-reference.velocity_snapshot()[0].z)<1.e-5f,
+        "displacement replay differs from fine reference");
+  check(std::abs(gpu.time()-reference.time())<1.e-9 &&
+        std::abs(gpu.plant_valve_states()[1].energy_j-reference.plant_valve_states()[1].energy_j)<1.e-7 &&
+        std::abs(gpu.plant_mixer_state().energy_j-reference.plant_mixer_state().energy_j)<1.e-7,
+        "rejected window advanced the clock or drives twice");
+  p[0].z=gate.z+.0031f;gpu.set_state(p,v);
+  bool rejected=false;try{gpu.advance(1,15,false);}catch(const std::runtime_error&){rejected=true;}
+  check(rejected && gpu.timing().displacement_replays==0,"penetration guard retried or bypassed");
+  p[0].z=gate.z+.0035f;
+ }
+}
 void sparse_load(GranularConfig c){
  auto a=c.plant_data[plant_supplier_gates(c.plant_data)[0]];
  // IDs 31 and 32 straddle mask words. ID 64 is the last, partially occupied word.
@@ -96,6 +126,6 @@ int main(int argc,char** argv){try{
  check(retry.timing.local_batch_replays==1,"backdriven closed disc did not retry in lockstep");
  compare(retry,reference,2.e-6f);
  check(std::abs(retry.valves[0].angle_rad-reference.valves[0].angle_rad)<1.e-6f,"replay advanced drive twice");
- packed_neighbors(c);sparse_load(c);
+ packed_neighbors(c);sparse_load(c);displacement_replay(c);
  std::cout<<"PASS local contacts, valve change, odd sweeps, rollback, IDs, clock and sparse reaction\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

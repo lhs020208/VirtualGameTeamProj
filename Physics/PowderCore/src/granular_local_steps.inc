@@ -83,7 +83,7 @@
   }
   for(size_t i=0;i<occupied.size();++i){auto& group=occupied[root(int(i))];group.eligible&=occupied[i].eligible;group.peak2=std::max(group.peak2,occupied[i].peak2);}
   for(auto& tile:occupied)if(tile.eligible){
-   float safe=c.radius*.38f/(std::sqrt(tile.peak2)+margin);
+   float safe=minimum_radius*.38f/(std::sqrt(tile.peak2)+margin);
    for(unsigned k=2;k<=stride && fine_dt*k<=safe;k*=2)tile.stride=k;
   }
   local_reference=local_pos;active_ranges.fill({c.count,0});
@@ -96,21 +96,21 @@
   if(!local_savings)return false;
   local_stride=stride;
   write_grains(30,0,local_reference);
-  copy_local_drives(false);
   return true;
  }
- // Checkpoint the solver-side sensor integral and motor on the in-order queue.
- // No host readback or sampling/reset of the load cell is needed here.
- void copy_local_drives(bool restore){
-  auto copy=[&](unsigned b,size_t at,size_t records){
+ // Only persistent state is saved. Contact scratch and sparse masks are rebuilt
+ // by the next ordered dispatch; the wall cache is invalidated on rollback.
+ void copy_window_state(bool restore){
+  size_t cursor=0;
+  auto copy=[&](unsigned b,size_t offset,size_t records){
+   const size_t at=cursor*sizeof(Grain),device_offset=offset*sizeof(Grain);
    check(api.clEnqueueCopyBuffer(queue,buffers[restore?33:b],buffers[restore?b:33],
-       (restore?at:0)*sizeof(Grain),(restore?0:at)*sizeof(Grain),
-       records*sizeof(Grain),0,nullptr,nullptr),"local drive checkpoint");
+       restore?at:device_offset,restore?device_offset:at,records*sizeof(Grain),
+       0,nullptr,nullptr),"adaptive window state copy");
+   cursor+=records;
   };
-  copy(27,0,7);if(weighing_load.supported)copy(28,7,c.count);
- }
- void restore_local(){
-  write_grains(0,0,local_pos);write_grains(2,0,local_vel);write_grains(15,valve_offset,local_valves);
-  copy_local_drives(true);clear_plant_cache();
-  local_stride=1;
+  copy(0,0,c.count);copy(2,0,c.count);
+  if(c.plant_powered_valves)copy(15,valve_offset,6*size_t(c.plant_data[5].y));
+  if(c.plant_powered_mixer)copy(27,0,7);
+  if(weighing_load.supported)copy(28,0,c.count);
  }

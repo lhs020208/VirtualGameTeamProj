@@ -21,13 +21,13 @@ bool FPlantSupplyABatch::AdmitRecovery(const std::vector<powder::Grain>& P,doubl
  }
  if(State.DoseFinalized){
   if(State.SourceCount||State.ConnectorCount||State.WeighingCount+State.PipeCount+State.ReceiverCount+State.MixerConnectorCount+State.MixerCount!=State.TotalCount||
-     FMath::Abs(State.TotalCount*Mass.ParticleMassKg-State.TotalKg)>Criteria.MassErrorKg){
+     FMath::Abs(State.ObservedCohortKg-State.TotalKg)>Criteria.MassErrorKg){
    Recovery.RejectedRevision=Revision;Recovery.Reason=TEXT("확정 입자 누락·역류·질량 불일치 · 재개 금지");return false;
   }
  }
  Recovery.AcceptedRevision=Recovery.Ticket=Revision;Recovery.AcceptedSeconds=Time;Recovery.Reason=TEXT("작업자 배치 이력·현재 위치 대조 확인 · 새 요청만 허용");
  // Reopening a partially dosed source requires fresh closure observations.
- if(!State.DoseFinalized){State.SupplyCloseRequestedRevision=State.SupplyClosedRevision=0;State.SupplyCloseRequestedSeconds=State.SupplyClosedSeconds=-1;}
+ if(!State.DoseFinalized&&!PoweredValves)ResetSupplyClosure();
  UE_LOG(LogTemp,Display,TEXT("BATCH_RECOVERY_ADMITTED revision=%lld batch=%lld sim=%.9f source=%d connector=%d wh=%d pipe=%d rh=%d mixer=%d mix_elapsed=%.9f"),
   Revision,Capture,Time,State.SourceCount,State.ConnectorCount,State.WeighingCount,State.PipeCount,State.ReceiverCount,State.MixerCount,Recovery.AutomaticMixSeconds);
  return true;

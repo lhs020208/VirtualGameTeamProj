@@ -3,15 +3,17 @@
 namespace powder {
 struct PlantCharge { std::vector<Grain> particles;std::vector<int> suppliers; };
 inline PlantCharge resize_plant_charge(const std::vector<Grain>& data,const std::vector<PlantRoute>& routes,
- const std::vector<Grain>& original,const std::vector<int>& suppliers,const std::vector<int>& counts,float radius){
+ const std::vector<Grain>& original,const std::vector<int>& suppliers,const std::vector<int>& counts,float default_radius,const std::array<float,6>* supplier_radii=nullptr){
  const auto gates=plant_supplier_gates(data);
- if(counts.size()!=gates.size()||original.size()!=suppliers.size()||!std::isfinite(radius)||radius<=0)throw std::invalid_argument("particle count settings do not match plant");
+ if(counts.size()!=gates.size()||original.size()!=suppliers.size()||!std::isfinite(default_radius)||default_radius<=0)throw std::invalid_argument("particle count settings do not match plant");
  size_t total=0;for(int n:counts){if(n<0||n>100000)throw std::invalid_argument("each supplier count must be 0..100000");total+=n;}
  PlantCharge out;out.particles.reserve(total);out.suppliers.reserve(total);
  std::vector<const PlantRoute*> feeds;for(const auto& r:routes)if(r.phase==0)feeds.push_back(&r);
  if(feeds.size()!=counts.size())throw std::invalid_argument("supplier route count mismatch");
  for(size_t j=0;j<counts.size();++j){
   if(counts[j]==0)continue;
+  const float radius=supplier_radii?supplier_radii->at(j):default_radius;
+  if(!std::isfinite(radius)||radius<=0)throw std::invalid_argument("invalid supplier radius");
   std::vector<Grain> old;for(size_t i=0;i<original.size();++i)if(suppliers[i]==int(j))old.push_back(original[i]);
   if(size_t(counts[j])<=old.size()){for(int n=0;n<counts[j];++n){out.particles.push_back(old[n]);out.suppliers.push_back(int(j));}continue;}
   // Fill the known vertical barrel, not arbitrary world-space copies or overlap.

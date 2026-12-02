@@ -1,5 +1,5 @@
 import {isBatch,readKinds,validateBatchCommand} from './recipes.mjs';
-export const commandLabels={recipe_list:'레시피 목록',recipe_load:'레시피 불러오기',recipe_save:'레시피 저장',recipe_apply:'레시피 적용',batch_start:'자동 배치 시작',batch_check:'배치 상태 확인',batch_resume:'남은 양 이어서 투입',batch_abandon:'배치 포기',mix_rpm:'이번 혼합 RPM',transfer_pressure:'현재 구간 호퍼 압력',stop_all:'전체 정지',resume:'계산만 재개',pause:'계산 일시정지',valve:'밸브',pressure:'호퍼 압력',purge_pressure:'하류 연결부 공기 압력',purge_enabled:'하류 연결부 공기',rpm:'목표 RPM',mixer_enabled:'혼합기'};
+export const commandLabels={particle_charge:'초기 장입 적용·초기화',scale_zero:'빈 호퍼 0 g 확인',scale_load:'가상 표준 추 100 g 올리기',scale_remove:'기준값 비교 · 추 제거',scale_finish:'0 g 복귀 확인',scale_cancel:'계량 확인 취소',recipe_list:'레시피 목록',recipe_load:'레시피 불러오기',recipe_save:'레시피 저장',recipe_apply:'레시피 적용',batch_start:'자동 배치 시작',batch_check:'배치 상태 확인',batch_resume:'남은 양 이어서 투입',batch_abandon:'배치 포기',mix_rpm:'이번 혼합 RPM',transfer_pressure:'현재 구간 호퍼 압력',stop_all:'전체 정지',resume:'계산만 재개',pause:'계산 일시정지',valve:'밸브',pressure:'호퍼 압력',purge_pressure:'하류 연결부 공기 압력',purge_enabled:'하류 연결부 공기',rpm:'목표 RPM',mixer_enabled:'혼합기'};
 export const statusLabels={queued:'요청 접수',accepted:'요청 접수',processing:'적용 확인 중',applied:'적용 완료',rejected:'거부',failed:'실패',unknown:'결과 확인 필요'};
 export const pending=s=>['queued','accepted','processing'].includes(s);
 const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s)&&!/^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(s);
@@ -26,7 +26,7 @@ export function validateCommand(c){
  else if(k==='purge_pressure')valid=purge(e)&&u==='kPa(g)'&&v>=0&&v<=1;
  if(!valid)throw Error('지원하지 않는 대상·명령·단위 또는 범위 밖 입력입니다. 값은 보정하지 않습니다.');return c;
 }
-export const fingerprint=c=>JSON.stringify([c.run_id,c.epoch,c.equipment,c.kind,c.value,c.unit,c.recipe_json,c.file_id,c.file_version,c.recipe_revision,c.recipe_fingerprint,c.batch_id,c.check_token,c.confirm,c.transfer_id,c.stage_token,c.supplier_id,c.mix_run]);
+export const fingerprint=c=>JSON.stringify([c.run_id,c.epoch,c.equipment,c.kind,c.value,c.unit,c.recipe_json,c.file_id,c.file_version,c.recipe_revision,c.recipe_fingerprint,c.batch_id,c.check_token,c.confirm,c.transfer_id,c.stage_token,c.supplier_id,c.mix_run,c.counts]);
 export function commandReason(packet,control,equipment,kind,value=0){
  if(!packet||packet.connection?.status!=='connected')return '언리얼 연결 없음 · 연결 설정을 확인하세요.';
  if(packet.data_stale||packet.envelope?.snapshot?.validity!=='valid')return '최신 공정 데이터 대기 · 갱신 후 다시 확인하세요.';
