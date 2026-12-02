@@ -42,7 +42,10 @@ for item in manifest['meshes']:
     if any(fnmatch.fnmatchcase(n,pat) for pat in exclusions):continue
     collision=item['dedicated_collision'] and n not in ['MX-301_Collision_Rotor','CollisionPreview_ASSUMED_VT_MovingGate']
     wall=bool(re.match(r'(P10[12][A-Z]_(OutletNeck|RigidRoute|WeighingFlexibleJoint)|V101[A-Z]_Body|P201_(Expansion_44|LowRoute)|P202_Reducer|PL_1[234]0_|FH122S_110_Smooth_liner$|DP_1[123]0_|RH201_(110_|120_|121_|130_|140_|210_|211_|215_|Filter_)|BV122_PIPE_(Receiver_side|Weighing_side)|BV(122|272)_11[01]_|(PL_C|RH201_C).*_(Seal|Gasket|Ferrule))',n))
-    if collision or wall:add_source(n)
+    # Six optional inlet butterfly valves occupy the space between the shortened
+    # ID44 pipes and the flexible couplings. Their delivered discs are edge-on.
+    inlet_valve = re.fullmatch(r'V102[A-F]_(Body|Disc)', n)
+    if collision or wall or inlet_valve:add_source(n)
 def sleeve(a,b,ra,rb,name):
     a=np.array(a);b=np.array(b);axis=b-a;axis/=np.linalg.norm(axis);u=np.cross(axis,[0,0,1] if abs(axis[2])<.9 else [0,1,0]);u/=np.linalg.norm(u);v=np.cross(axis,u)
     rings=[]
@@ -90,7 +93,16 @@ for supplier in manifest['suppliers']:
     pipe=rings(prefix+'_RigidRoute_ID44',96);end=pipe[-1]
     port=next(p['position_m'] for p in manifest['ports'] if p['id']=='PORT_WH-101.IN_'+letter)
     assert math.dist(end[:2],port[:2])<.001 and math.dist(pipe[0][:2],[x,y])<.001
-    route=join([[x,y,3.3,.35],[x,y,2.6,.35],[x,y,2.3,.022],[x,y,2.2,.022]],pipe,[[*end[:2],1.77,.022]])
+    inlet = metadata.get('V102'+letter+'_Body')
+    inlet_points = []
+    if inlet:
+        lo,hi = np.asarray(inlet['bounds_m'])
+        center = (lo + hi) / 2
+        bore = inlet['properties']['bore_start_m'] / 2
+        assert np.linalg.norm(center[:2]-end[:2]) < .001 and abs(hi[2]-end[2]) < .001
+        assert abs(bore-end[3]) < .001
+        inlet_points = [[*center,bore],[*center[:2],lo[2],bore]]
+    route=join([[x,y,3.3,.35],[x,y,2.6,.35],[x,y,2.3,.022],[x,y,2.2,.022]],pipe,inlet_points,[[*end[:2],1.77,.022]])
     entry=dict(id=name+'->WH101',phase=0,points=route)
     if letter in 'AC':
         radial=np.array(end[:2]);radial/=np.linalg.norm(radial)

@@ -29,7 +29,7 @@ for o in sorted(visible,key=lambda o:o.name):
     collections=[c.name for c in o.users_collection]
     background=o.name.startswith('ENV_') or any(c.startswith('ENV |') for c in collections)
     frame=not background and (any(c=='Frame' or c.startswith('SUPPORT |') or 'support pedestal' in c.lower() for c in collections)
-        or bool(re.match(r'(MX301_Pedestal_|P10[12]_Rack|P201_Stand_|HLCM_|MX-301_(Base_Frame|Frame_|Support_|Rod_Foot|Vessel_Saddle)|H-101[A-F]_(Brace_|Bracket_|Foot_|Leg_|PneumaticFrame|PneumaticMount)|AIR101_(RiserPost|RiserClip|RiserBase|ClipFoot))',o.name)))
+        or bool(re.match(r'(AS_(RackHanger|SideBrace|SideRail)|AS_V10[12][A-F]_(Arm|Band|ClampFoot|PilotShelfTie|RailRiser|SaddlePlate)|MX301_Pedestal_|P10[12]_Rack|P201_Stand_|HLCM_|MX-301_(Base_Frame|Frame_|Support_|Rod_Foot|Vessel_Saddle)|H-101[A-F]_(Brace_|Bracket_|Foot_|Leg_|PneumaticFrame|PneumaticMount)|AIR101_(RiserPost|RiserClip|RiserBase|ClipFoot))',o.name)))
     records.append(dict(name=o.name,type=o.type,rotating=o in rotating,background=background,frame=frame,collections=collections,
         bounds=[[min(q[k] for q in v) for k in range(3)],[max(q[k] for q in v) for k in range(3)]],
         materials=[dict(name=m.name,color=list(m.diffuse_color)) for m in getattr(o.data,'materials',[]) if m]))

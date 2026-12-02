@@ -186,6 +186,10 @@ report=dict(schema='plant-hybrid/1',static_shapes=len(static),rotor_shapes=len(r
 report['analytic_cylinders']=[{k:v for k,v in s.items() if k!='_triangles'} for s in static if s['type']==4]
 report['explicit_retained_meshes']=args.retain_mesh
 if args.analytic_necks:report['pipe_geometry']='experimental analytic supplier outlet necks; other pipe triangles unchanged'
+open_discs=sorted(name for name in manifest['selected_meshes'] if name.startswith('V102') and name.endswith('_Disc'))
+if open_discs:
+    report.update(source_sha256=manifest['source_sha256'],fixed_open_inlet_discs=open_discs,flow_cells=len(manifest['flow_cells']),
+                  pressure='source-aligned inlet cells in the full pressure network')
 (OUT/'manifest.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
 (OUT/'obb_geometry.json').write_text(json.dumps(dict(static=[{k:v for k,v in s.items() if k!='_triangles'} for s in static if s['type']!=1],rotor=[{k:v for k,v in s.items() if k!='_triangles'} for s in rotor if s['type']!=1]),indent=2),encoding='utf-8')
 # Surface probes, including seams, for comparison against the reference GPU boundary.

@@ -54,7 +54,7 @@ def export(output):
                               properties=props))
         dedicated = obj.type == 'MESH' and 'collision' in obj.name.lower()
         # Also retain physical pipe walls: these were omitted from dedicated collider collections.
-        pipe = obj.type == 'MESH' and ('flow_path_open' in props or obj.name == 'P202_Reducer_272_to_44' or
+        pipe = obj.type == 'MESH' and ('flow_path_open' in props or re.fullmatch(r'V102[A-F]_Disc', obj.name) or obj.name == 'P202_Reducer_272_to_44' or
             obj.name.startswith(('PL_120_', 'PL_130_', 'PL_140_', 'FH122S_110_',
                                  'DP_110_', 'DP_120_', 'DP_130_', 'RH201_110_',
                                  'RH201_120_', 'RH201_121_', 'RH201_130_', 'RH201_140_',

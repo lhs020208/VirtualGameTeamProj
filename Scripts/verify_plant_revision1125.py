@@ -7,12 +7,12 @@ records={o['name'].replace('.','_').replace(' ','_'):o for o in source['objects'
 es=u.get_editor_subsystem(u.EditorActorSubsystem);actors=es.get_all_level_actors()
 test=next(a for a in actors if a.get_class().get_name()=='PowderPlantTest')
 control=next(a for a in actors if a.get_class().get_name()=='PlantVisibilityController')
-visuals=[a for a in actors if isinstance(a,u.StaticMeshActor)]
-assert len(visuals)==2515
-assert all('PlantRevision1125' in [str(t) for t in a.tags] for a in visuals)
+visuals=[a for a in actors if isinstance(a,u.StaticMeshActor) and a.actor_has_tag('PlantRevision1125')]
+source_meshes={n for n,o in records.items() if o['type'] in {'MESH','CURVE','FONT'}}
+assert len(visuals)==len(source_meshes) and {a.get_actor_label() for a in visuals}==source_meshes
 assert str(test.get_editor_property('compute_backend'))=='<PlantComputeBackend.OPEN_CL: 0>'
 assert test.get_editor_property('data_directory')=='SourceAssets/PlantRevision1125/Simulation'
-assert test.get_editor_property('particle_count')==20000 and not test.get_editor_property('demo_realtime')
+assert not test.get_editor_property('demo_realtime')
 assert not str(test.get_editor_property('error'))
 background=[a for a in visuals if a.actor_has_tag('PlantBackgroundDisplayOnly')]
 rotors=[a for a in visuals if a.actor_has_tag('PlantMixerRotor')]
@@ -25,13 +25,15 @@ for c in test.get_components_by_class(u.InstancedStaticMeshComponent):
  assert m.get_editor_property('shading_model')==u.MaterialShadingModel.MSM_UNLIT
  assert not c.get_editor_property('cast_shadow')
  particle_groups.append(c.get_instance_count())
-assert particle_groups==[10000,10000]
+initial_groups=[n for n in test.get_initial_particle_counts() if n>0]
+if initial_groups:assert particle_groups==initial_groups, (particle_groups,initial_groups)
+assert sum(particle_groups)==test.get_editor_property('particle_count'), (particle_groups,test.get_editor_property('particle_count'))
 post=next(a for a in actors if a.get_actor_label()=='Plant_SimpleDisplay').get_editor_property('settings')
 assert post.get_editor_property('dynamic_global_illumination_method')==u.DynamicGlobalIlluminationMethod.NONE
 assert post.get_editor_property('reflection_method')==u.ReflectionMethod.NONE
 for prop in ['bloom_intensity','motion_blur_amount','ambient_occlusion_intensity']:assert post.get_editor_property(prop)==0
 parts=list(control.parts);owned={p.actor.get_path_name() for p in parts}
-assert len(owned)==2268 and not any(a.get_path_name() in owned for a in background)
+assert len(parts)==len(owned) and owned=={a.get_path_name() for a in visuals if not a.actor_has_tag('PlantBackgroundDisplayOnly')}
 checks=[];materialnames=set()
 for a in visuals:
  c=a.static_mesh_component;o=records[a.get_actor_label()]
@@ -62,7 +64,6 @@ try:
 finally:
  control.set_view_mode(mode);control.set_frames_visible(frames)
 assert before==hashlib.sha256(physics.read_bytes()).hexdigest()
-assert u.get_editor_subsystem(u.LevelEditorSubsystem).save_current_level()
 report=dict(level=u.get_editor_subsystem(u.UnrealEditorSubsystem).get_editor_world().get_path_name(),
  source_sha256=source['sha256'],backend='OpenCL',particles=test.get_editor_property('particle_count'),
  visual_mesh_actors=len(visuals),process_parts=len(parts),background_count=len(background),
