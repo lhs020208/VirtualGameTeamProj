@@ -34,7 +34,7 @@ for name,a in new.items():
   elif re.match(r'WH101_(Body|Cone|Inlet|Top|Separate|Inspection|Outlet)',name):ref='WH101_Body_ID700'
   elif name.startswith('RH201_') and not name.startswith('RH201_Filter_'):ref='RH201_110_Main_shell'
   elif re.match(r'MX-301_(Render_Shell|Left_EndPlate|Right_EndPlate|Lid_|Handle_|Inlet_)',name):ref='MX-301_Render_Shell'
-  elif re.match(r'(P10[12][A-F]_|P201_(Expansion|LowRoute|VT_)|P202_|PL_|FH122S_|CL122_|V101[A-F]_(Body|Union_)|BV(122|272)_(PIPE_|11[0-6]_)|ASSUMED_(Transition_|VT_(BoreBody|EndFlange|Housing)))',name):ref=name
+  elif re.match(r'(P10[12][A-F]_|P201_(Expansion|LowRoute|VT_)|P202_|PL_|FH122S_|CL122_|V10[12][A-F]_(Body|Union_)|BV(122|272)_(PIPE_|11[0-6]_)|ASSUMED_(Transition_|VT_(BoreBody|EndFlange|Housing)))',name):ref=name
  part=u.PlantVisualPart();part.actor=a;part.frame=o['frame'];part.cutaway=bool(ref)
  if ref:
   assert ref in new,ref
