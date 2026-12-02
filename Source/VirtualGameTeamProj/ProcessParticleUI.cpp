@@ -45,7 +45,7 @@ void UProcessControlUI::BuildParticleControls(UCanvasPanel* Root){
  Box->AddChildToVerticalBox(Text(TEXT(""),TEXT("ParticleModeStatus")))->SetPadding(FMargin(0,4));
  Box->AddChildToVerticalBox(Text(TEXT(""),TEXT("ParticleModeDescription")))->SetPadding(FMargin(0,4,0,12));
  Box->AddChildToVerticalBox(Text(TEXT("① 원료 준비 · 호퍼별 처음 담을 개수와 입자 지름")));
- Box->AddChildToVerticalBox(Text(TEXT("공급호퍼별 개수입니다. 아래 적용 버튼을 누르면 선택한 방식으로 입자 위치·시간·밸브·혼합기 상태를 초기화합니다. 레시피는 유지됩니다. 전체 0개이면 어느 방식을 선택해도 입자 계산 없이 설비만 1배속·60fps로 실행합니다.")))->SetPadding(FMargin(0,8,0,16));
+ Box->AddChildToVerticalBox(Text(TEXT("각 공급호퍼에 처음 담을 입자 수와 지름을 정하세요. 적용 버튼을 누르면 선택한 방식으로 입자 위치·시간·밸브·혼합기 상태를 초기화합니다. 레시피는 유지됩니다. 전체 0개이면 어느 방식을 선택해도 입자 계산 없이 설비만 1배속·60fps로 실행합니다.")))->SetPadding(FMargin(0,8,0,16));
  auto* S=Service.Get();const int32 Count=S&&S->State.Snapshot.InitialSupplierCounts.Num()==3?3:6;
  for(int32 I=0;I<Count;++I){auto* Row=Tree->ConstructWidget<UHorizontalBox>();Box->AddChildToVerticalBox(Row)->SetPadding(FMargin(0,6));Row->AddChildToHorizontalBox(Text(FString::Printf(TEXT("공급 %c  "),'A'+I)))->SetVerticalAlignment(VAlign_Center);
   FString N=FString::Printf(TEXT("ParticleCount%d"),I);auto* Input=Tree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(),FName(*N));Row->AddChildToHorizontalBox(Input)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -61,7 +61,7 @@ void UProcessControlUI::BuildParticleControls(UCanvasPanel* Root){
  Box->AddChildToVerticalBox(Text(TEXT(""),TEXT("ChargeCommonDiameter")));
  Box->AddChildToVerticalBox(Text(TEXT(""),TEXT("ChargeTotal")));
  Button(TEXT("ParticleClearDraft"),TEXT("전체 0개 입력 · 설비만 시험"))->OnClicked.AddDynamic(this,&UProcessControlUI::ClearParticleDraft);
- Button(TEXT("ParticleApply"),TEXT("시뮬레이션 방식·입자 수 적용하고 초기화"))->OnClicked.AddDynamic(this,&UProcessControlUI::ApplyParticleSettings);
+ Button(TEXT("ParticleApply"),TEXT("초기 장입 적용 · 방식·개수·지름으로 초기화"))->OnClicked.AddDynamic(this,&UProcessControlUI::ApplyParticleSettings);
  Box->AddChildToVerticalBox(Text(TEXT(""),TEXT("ParticleSettingsMessage")));
  Box->AddChildToVerticalBox(Text(TEXT("WH-101 사전 계량 확인 (선택) · 가상 기준 하중 100 g")));
  Box->AddChildToVerticalBox(Text(TEXT(""),TEXT("ScaleStatus")));
@@ -126,13 +126,6 @@ void UProcessControlUI::RefreshParticleControls(){
   if(!Good)Valid=false;
   Size->Refresh(Sizes.IsValidIndex(I)?Sizes[I]:0,Sizes.IsValidIndex(I),Good?FString():TEXT("2 mm 이상 20 mm 미만"));
   Label(FString::Printf(TEXT("ChargeComparison%d"),I),S->ChargeComparison(I,Now));
- }
- {
-  auto* A=S->GetSource();
-  auto ModeName=[](EPlantSimulationMode Mode){return Mode==EPlantSimulationMode::Formal?TEXT("정식 · OpenCL"):TEXT("간이");};
-  if(auto* T=Cast<UTextBlock>(W->GetWidgetFromName(TEXT("ParticleModeStatus"))))T->SetText(FText::FromString(FString::Printf(TEXT("선택: %s  |  현재 적용: %s%s"),ModeName(ParticleModeDraft),A?ModeName(A->SimulationMode):TEXT("연결 없음"),A&&A->ParticleCount==0?TEXT(" · 0개 / 설비만 실행"):TEXT(""))));
-  if(auto* T=Cast<UTextBlock>(W->GetWidgetFromName(TEXT("ParticleModeDescription"))))T->SetText(FText::FromString(ParticleModeDraft==EPlantSimulationMode::Formal?TEXT("현재 사용 중인 OpenCL 입자 시뮬레이션입니다."):TEXT("모든 입자를 개별 계산합니다. GPU를 다른 작업과 공유하며 계산이 끝나는 대로 시뮬레이션을 진행합니다.")));
-  for(const TCHAR* Name:{TEXT("ParticleModeFormal"),TEXT("ParticleModeSimplified")})if(auto* B=Cast<UButton>(W->GetWidgetFromName(Name))){const bool Selected=(FString(Name)==TEXT("ParticleModeFormal"))==(ParticleModeDraft==EPlantSimulationMode::Formal);auto Style=B->GetStyle();Style.Normal=FSlateRoundedBoxBrush(Selected?FLinearColor(.42f,.76f,.91f):FLinearColor(.83f,.90f,.95f),6.f);Style.Hovered=FSlateRoundedBoxBrush(FLinearColor(.65f,.82f,.93f),6.f);Style.Pressed=FSlateRoundedBoxBrush(FLinearColor(.42f,.70f,.85f),6.f);Style.NormalPadding=Style.PressedPadding=FMargin(12,12);B->SetStyle(Style);B->SetIsEnabled(A&&!S->WebOwnsControl());}
  }
  Label(TEXT("ChargeCommonDiameter"),TEXT("개수와 지름은 초기 장입에 적용됩니다. 이번에 보낼 양은 배치 레시피에서 정하세요."));
  Label(TEXT("ChargeTotal"),TEXT("편집 합계 ")+(Valid?FString::Printf(TEXT("%d개"),Sum):FString(TEXT("확인 필요")))+TEXT(" · 적용 합계 ")+(Counts.Num()==ParticleCountFields.Num()?FString::Printf(TEXT("%d개"),AppliedSum):FString(TEXT("미확인"))));
