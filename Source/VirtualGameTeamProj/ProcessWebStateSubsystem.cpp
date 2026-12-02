@@ -1,3 +1,4 @@
+#include "ProcessOperatingReadout.h"
 #include "ProcessWebStateSubsystem.h"
 #include "ProcessWebSnapshot.h"
 #include "ProcessUIStateAdapter.h"
@@ -70,7 +71,7 @@ void UProcessWebStateSubsystem::Tick(float DeltaTime)
     }
     PublishedSource=Source;PublishedConnection=Service->State.Connection;HadSource=true;
     C.PublisherId=PublisherId+TEXT(":")+RunId;C.RunId=RunId;Bound=true;BoundService=Service;C.ActualActorPath=Source->GetPathName();C.BindingReason=TEXT("지정된 해석 Actor 상태 연결");C.NextAction=ControlEnabled?TEXT("제어권을 명시적으로 가져온 뒤 수동 조작하세요. 3D 관찰은 언리얼에서 진행하세요."):TEXT("조회 전용 · 운전은 언리얼에서 진행하세요.");
-    const TCHAR* StopNames[]={TEXT("none"),TEXT("requested"),TEXT("closing"),TEXT("pausing"),TEXT("complete"),TEXT("failed")};C.StopStage=StopNames[int32(Service->State.StopStage)];C.StopReason=Service->State.StopDescription();
+    const TCHAR* StopNames[]={TEXT("none"),TEXT("requested"),TEXT("closing"),TEXT("pausing"),TEXT("complete"),TEXT("failed")};C.StopStage=StopNames[int32(Service->State.StopStage)];C.StopReason=ProcessOperatingReadout::Stop(Service->State,Now);
     if(Automatic.Epoch==Snapshot.Epoch&&(Automatic.Stage==EProcessAutoStage::Cancelled||Automatic.Stage==EProcessAutoStage::Failed))C.BlockReason=Automatic.RecoveryReason;
     if(Automatic.Stage==EProcessAutoStage::Idle)C.BlockReason=Service->AutoRun.CanStart(Service->State,Now);
    }

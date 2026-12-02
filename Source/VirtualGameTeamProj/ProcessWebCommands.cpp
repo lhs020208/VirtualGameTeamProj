@@ -10,7 +10,7 @@ FString Str(const J& Jv,const TCHAR* Key){FString V;if(Jv)Jv->TryGetStringField(
 bool Integer(const FString& V,int64& N){if(V.IsEmpty()||V.Len()>19||(V.Len()>1&&V[0]=='0'))return false;for(TCHAR C:V)if(C<'0'||C>'9')return false;return LexTryParseString(N,*V)&&N>=0&&LexToString(N)==V;}
 const TCHAR* Status(EProcessCommandStatus S){switch(S){case EProcessCommandStatus::Accepted:return TEXT("accepted");case EProcessCommandStatus::Processing:return TEXT("processing");case EProcessCommandStatus::Applied:return TEXT("applied");case EProcessCommandStatus::Rejected:return TEXT("rejected");case EProcessCommandStatus::Failed:return TEXT("failed");default:return TEXT("unknown");}}
 }
-FString ProcessWebCommands::FCommand::Fingerprint() const{return FString::Printf(TEXT("%s|%lld|%s|%s|%s|%.17g"),*Run,Epoch,*Equipment,*Kind,*Unit,InputValue)+TEXT("|")+RecipeJson+TEXT("|")+FileId+TEXT("|")+FileVersion+TEXT("|")+RecipeRevision+TEXT("|")+RecipeFingerprint+TEXT("|")+BatchId+TEXT("|")+CheckToken+LexToString(Confirm)+TEXT("|")+LexToString(TransferId)+TEXT("|")+PressureStage.ToString()+TEXT("|")+SupplierId+TEXT("|")+LexToString(MixRun);}
+FString ProcessWebCommands::FCommand::Fingerprint() const{return FString::Printf(TEXT("%s|%lld|%s|%s|%s|%.17g"),*Run,Epoch,*Equipment,*Kind,*Unit,InputValue)+TEXT("|")+RecipeJson+TEXT("|")+FileId+TEXT("|")+FileVersion+TEXT("|")+RecipeRevision+TEXT("|")+RecipeFingerprint+TEXT("|")+BatchId+TEXT("|")+CheckToken+LexToString(Confirm)+TEXT("|")+LexToString(TransferId)+TEXT("|")+PressureStage.ToString()+TEXT("|")+SupplierId+TEXT("|")+LexToString(MixRun)+TEXT("|")+FString::JoinBy(ChargeCounts,TEXT(","),[](int32 N){return LexToString(N);});}
 bool ProcessWebCommands::Decode(const J& O,FCommand& R,FString& Error)
 {
  Error=TEXT("명령 형식·ID·단위 또는 값이 잘못되었습니다.");double Version=0;
@@ -20,6 +20,17 @@ bool ProcessWebCommands::Decode(const J& O,FCommand& R,FString& Error)
  R.Value=R.InputValue;const bool Supplier=ProcessPlantBinding::SupplierIndex(R.Equipment)!=INDEX_NONE;
  if(FProcessWebBatch::Handles(R.Kind)){
   if(R.Equipment!=TEXT("plant")||R.Unit!=TEXT("none")||R.Value!=0)return false;
+  if(R.Kind==TEXT("particle_charge")){
+   const TArray<TSharedPtr<FJsonValue>>* Values=nullptr;
+   if(!O->TryGetArrayField(TEXT("counts"),Values)||Values->Num()!=6)return false;
+   R.ChargeCounts.Reset();
+   for(const auto& Item:*Values){
+    if(!Item||Item->Type!=EJson::Number)return false;
+    const double N=Item->AsNumber();
+    if(!FMath::IsFinite(N)||N<0||N>100000||N!=FMath::FloorToDouble(N))return false;
+    R.ChargeCounts.Add(int32(N));
+   }
+  }
   R.RecipeJson=Str(O,TEXT("recipe_json"));R.FileId=Str(O,TEXT("file_id"));R.FileVersion=Str(O,TEXT("file_version"));R.RecipeRevision=Str(O,TEXT("recipe_revision"));R.RecipeFingerprint=Str(O,TEXT("recipe_fingerprint"));R.BatchId=Str(O,TEXT("batch_id"));R.CheckToken=Str(O,TEXT("check_token"));O->TryGetBoolField(TEXT("confirm"),R.Confirm);
   if(R.RecipeJson.Len()>8192||R.FileId.Len()>64||R.FileVersion.Len()>64||R.BatchId.Len()>64||R.CheckToken.Len()>64||R.RecipeFingerprint.Len()>64||R.RecipeRevision.Len()>19)return false;
   if((R.Kind==TEXT("recipe_apply")||R.Kind==TEXT("recipe_save"))&&R.RecipeJson.IsEmpty())return false;
@@ -62,6 +73,7 @@ bool ProcessWebCommands::Decode(const J& O,FCommand& R,FString& Error)
 }
 void ProcessWebCommands::FBridge::Release(UProcessControlService& S,const FString& Reason)
 {
+ if(!S.WebLeaseId.IsEmpty())S.InvalidateScale();
  S.WebLeaseId.Empty();S.WebLeaseUntil=0;
  bool Pending=false;
  for(auto& P:Results)if(auto* R=S.State.History.Find(P.Value.Record.RequestId);R&&R->IsPending()&&R->Command!=EProcessCommand::StopAll)Pending=true;
@@ -124,7 +136,7 @@ TSharedPtr<FJsonObject> ProcessWebCommands::FBridge::Describe(UProcessControlSer
  Add(TEXT("plant"),TEXT("stop_all"),EProcessCommand::StopAll,0,TEXT("none"));Add(TEXT("plant"),TEXT("resume"),EProcessCommand::Resume,0,TEXT("none"));Add(TEXT("plant"),TEXT("pause"),EProcessCommand::Pause,0,TEXT("none"));
  for(int32 I=0;I<8;++I){const FString Id=I<6?FString::Printf(TEXT("supply-%c"),'a'+I):I==6?TEXT("weigher"):TEXT("receiver");for(double V:{0.,1.})Add(Id,TEXT("valve"),EProcessCommand::Valve,V,TEXT("bool"));Add(Id,TEXT("pressure"),EProcessCommand::Pressure,0,TEXT("kPa(g)"));if(I<6){Add(Id,TEXT("purge_pressure"),EProcessCommand::PurgePressure,0,TEXT("kPa(g)"));for(double V:{0.,1.})Add(Id,TEXT("purge_enabled"),EProcessCommand::PurgeEnabled,V,TEXT("bool"));}}
  Add(TEXT("mixer"),TEXT("rpm"),EProcessCommand::MixerRPM,S?S->State.Snapshot.RequestedRPM:0,TEXT("rpm"));for(double V:{0.,1.})Add(TEXT("mixer"),TEXT("mixer_enabled"),EProcessCommand::MixerEnabled,V,TEXT("bool"));
- for(const TCHAR* Kind:{TEXT("recipe_list"),TEXT("recipe_load"),TEXT("recipe_save"),TEXT("recipe_apply"),TEXT("recipe_charge"),TEXT("batch_start"),TEXT("batch_check"),TEXT("batch_resume"),TEXT("batch_abandon")}){auto A=Object();A->SetStringField(TEXT("equipment"),TEXT("plant"));A->SetStringField(TEXT("kind"),Kind);A->SetNumberField(TEXT("value"),0);A->SetStringField(TEXT("unit"),TEXT("none"));A->SetStringField(TEXT("reason"),!Enabled?TEXT("조회 전용 연결"):!S?TEXT("해석 연결 대기"):Batch.Reason(Kind,*S,Now));Actions.Add(MakeShared<FJsonValueObject>(A));}
+ for(const TCHAR* Kind:{TEXT("recipe_list"),TEXT("recipe_load"),TEXT("recipe_save"),TEXT("recipe_apply"),TEXT("recipe_charge"),TEXT("particle_charge"),TEXT("scale_zero"),TEXT("scale_load"),TEXT("scale_remove"),TEXT("scale_finish"),TEXT("scale_cancel"),TEXT("batch_start"),TEXT("batch_check"),TEXT("batch_resume"),TEXT("batch_abandon")}){auto A=Object();A->SetStringField(TEXT("equipment"),TEXT("plant"));A->SetStringField(TEXT("kind"),Kind);A->SetNumberField(TEXT("value"),0);A->SetStringField(TEXT("unit"),TEXT("none"));A->SetStringField(TEXT("reason"),!Enabled?TEXT("조회 전용 연결"):!S?TEXT("해석 연결 대기"):Batch.Reason(Kind,*S,Now));Actions.Add(MakeShared<FJsonValueObject>(A));}
  for(int I=0;I<8;++I){const FString Id=I<6?ProcessPlantBinding::SupplierId(I):I==6?TEXT("weigher"):TEXT("receiver");auto A=Object();A->SetStringField(TEXT("equipment"),Id);A->SetStringField(TEXT("kind"),TEXT("transfer_pressure"));A->SetNumberField(TEXT("value"),0);A->SetStringField(TEXT("unit"),TEXT("kPa(g)"));A->SetStringField(TEXT("reason"),!Enabled?TEXT("조회 전용 연결"):!S?TEXT("해석 연결 대기"):S->AutoRun.PressureUnavailable(S->State,Now,Id));Actions.Add(MakeShared<FJsonValueObject>(A));}
  if(S){
   const auto& A=S->AutoRun.State;const auto& P=S->State.Snapshot;

@@ -129,7 +129,7 @@ struct FPlantRuntime {
     FPlantFeedPreparation Preparation(C,Routes,Telemetry,TransferSettings.StableSimulationSeconds,GuardOpening&&C.count>0);
     FPlantSupplyABatch Batch(C,SupplierById,Telemetry,Preparation,Regulated&&GuardOpening);
     FPlantWorkerDose DoseCutoff(Regulated&&GuardOpening);
-    Batch.Observe(P,0);int64 LastBatchCaptureAttempt=0,AuthorizedMixerRevision=0,LastDoseAttempt=0,LastTransitionAttempt=0;
+    int64 LastBatchCaptureAttempt=0,AuthorizedMixerRevision=0,LastDoseAttempt=0,LastTransitionAttempt=0;
     int64 ObservationConnection=Control.ObservationConnection;Telemetry.ResetConnection(ObservationConnection);
     Telemetry.Observe(P,0,false,false);
     double AppliedPressure=Control.Pressure;auto Gates=powder::plant_supplier_gates(C.plant_data);
@@ -148,7 +148,7 @@ struct FPlantRuntime {
     if(PurgeSupported)for(int I=0;I<6;++I)PurgePaths[I]=powder::plant_supply_purge_path(C.plant_data,Routes,I);
     int64 PurgeAppliedRevision=0,CancelledPurgeRevision=0;
     double SupplyResidualKg[6]{};int32 SupplyResidual[6]={-1,-1,-1,-1,-1,-1};
-    auto ObserveResidual=[&](const std::vector<powder::Grain>& Current){if(C.count==0){for(int32& N:SupplyResidual)N=0;}else if(PurgeSupported)Preparation.CountSupplyConnectors(Current,SupplyResidual,SupplyResidualKg);};ObserveResidual(P);
+    auto ObserveResidual=[&](const std::vector<powder::Grain>& Current){if(C.count==0){for(int32& N:SupplyResidual)N=0;}else if(PurgeSupported)Preparation.CountSupplyConnectors(Current,SupplyResidual,SupplyResidualKg);};
     if(Regulated)PressureState=powder::plant_set_regulated_pressures(C.plant_data,Routes,
         Reservoirs(Control),0,0,false,false,false);
     else {powder::plant_set_manual_valves(C.plant_data,Routes,AppliedPressure,0,0,false,false);powder::plant_set_receiver_valve(C.plant_data,false);}
@@ -159,8 +159,16 @@ struct FPlantRuntime {
     auto PhysicalAngle=[&](){return C.plant_powered_mixer?MixerState.angle_rad:double(GPU.angle());};
     auto MixerTargetReady=[&](double Target){return C.plant_powered_mixer?(!MixerState.tripped&&std::abs(MixerState.target_rad_s/0.10471975511965977-Target)<.001&&MixerState.rpm()>0):true;};
     auto ValveStates=GPU.plant_valve_states();std::vector<double> ValveApertures(ValveStates.size(),0),LastValveAngles(ValveStates.size(),0);
+    Preparation.TrackPoweredGates(P,SupplierById,ValveStates,0);
+    Batch.Observe(P,0);
+    ObserveResidual(P);
+    auto ReadParticles=[&](){
+     auto Current=GPU.snapshot();
+     Preparation.TrackPoweredGates(Current,SupplierById,ValveStates,GPU.time());
+     return Current;
+    };
     auto PhysicalSupplyMask=[&](){uint32 Mask=0;for(size_t I=0;I<Gates.size()&&I<ValveStates.size();++I)if(!ValveStates[I].closed())Mask|=1u<<I;return Mask;};
-    auto ValvesClosed=[&](){return std::all_of(ValveStates.begin(),ValveStates.end(),[](const auto& V){return V.closed();});};
+    auto ValvesClosed=[&](){return std::all_of(ValveStates.begin(),ValveStates.end(),[](const auto& V){return V.closed()&&!V.tripped;});};
     auto PhysicalHopperOpen=[&](){return C.plant_powered_valves?!ValveStates[Gates.size()].closed():OpenHopper;};
     auto PhysicalReceiverOpen=[&](){return C.plant_powered_valves?!ValveStates[Gates.size()+1].closed():(Control.ReceiverOpen||OpenReceiver);};
     FPlantFeedBrakeSnapshot Brakes[6];powder::PlantFeedBrake BrakeControls[6];int64 BrakePendingRevisions[6]{};
@@ -248,7 +256,7 @@ struct FPlantRuntime {
      UseConfirmedSpeed();
      if(Control.RecoveryRevision==0)Batch.RecoveryRevoked();
      if(Control.RecoveryRevision>0&&Control.RecoveryRevision>FMath::Max(Batch.Recovery.AcceptedRevision,Batch.Recovery.RejectedRevision)){
-      auto Current=GPU.snapshot();std::lock_guard<std::mutex>L(Mutex);
+      auto Current=ReadParticles();std::lock_guard<std::mutex>L(Mutex);
       if(Quit||Mailbox.Revision!=Control.Revision||Mailbox.RecoveryRevision!=Control.RecoveryRevision||Mailbox.RecoveryRequestId!=Control.RecoveryRequestId||Mailbox.ObservationConnection!=Control.ObservationConnection)continue;
       const bool Safe=ValvesClosed()&&!Control.Running&&Open==0&&!OpenHopper&&!OpenReceiver&&Control.Suppliers==0&&!Control.WeighingOpen&&!Control.ReceiverOpen&&
        !Control.MixerEnabled&&HasAppliedRPM&&LastAppliedRPM==0&&SuppliesAtAtmosphere()&&AppliedTargets==FVector::ZeroVector&&Control.GaugePressurePa==FVector::ZeroVector&&
@@ -269,29 +277,38 @@ struct FPlantRuntime {
      powder::PlantSupplyAPurge DesiredPurge;
      if(PurgeSupported&&Control.Running&&PurgeLease)DesiredPurge={Control.SupplyAPurgeEnabled,Control.SupplyAPurgeGaugePa,unsigned(Control.SupplyPurgeSupplier)};
      if(Control.BatchCaptureRevision>0&&Control.BatchCaptureRevision!=LastBatchCaptureAttempt){
-      auto Current=GPU.snapshot();std::lock_guard<std::mutex>L(Mutex);
+      auto Current=ReadParticles();std::lock_guard<std::mutex>L(Mutex);
       if(Quit||Mailbox.Revision!=Control.Revision||Mailbox.BatchCaptureRevision!=Control.BatchCaptureRevision||Mailbox.ObservationConnection!=Control.ObservationConnection)continue;
       LastBatchCaptureAttempt=Control.BatchCaptureRevision;
       if(Open==0&&!OpenHopper&&!OpenReceiver&&!Control.Suppliers&&!Control.WeighingOpen&&!Control.ReceiverOpen)
           Batch.Capture(Current,GPU.time(),Control.BatchCaptureRevision,Control.BatchSupplier);
      }
      if(Control.DoseFinalizeRevision>0&&Control.DoseFinalizeRevision!=LastDoseAttempt){
-      auto Current=GPU.snapshot();std::lock_guard<std::mutex>L(Mutex);
+      auto Current=ReadParticles();std::lock_guard<std::mutex>L(Mutex);
       if(Quit||Mailbox.Revision!=Control.Revision||Mailbox.DoseFinalizeRevision!=Control.DoseFinalizeRevision||Mailbox.ObservationConnection!=Control.ObservationConnection)continue;
-      LastDoseAttempt=Control.DoseFinalizeRevision;
+      const int32 Supplier=Batch.ActiveSupplier();
       const bool Ready=ValvesClosed()&&Control.Running&&FPlatformTime::Seconds()<=Control.DoseDeadline&&Open==0&&!OpenHopper&&!OpenReceiver&&
           !Control.Suppliers&&!Control.WeighingOpen&&!Control.ReceiverOpen&&
           ((!Control.MixerEnabled&&LastAppliedRPM==0)||(Batch.AdditiveScheduled()&&Control.MixerEnabled&&(C.plant_powered_mixer?MixerTargetReady(Control.RPM):LastAppliedRPM==double(float(Control.RPM)))))&&
           !PressureState.purge.enabled&&PressureState.purge.gauge_pa==0&&PressureState.purge_m3s==0&&
           !Control.SupplyAPurgeEnabled&&Control.SupplyAPurgeGaugePa==0;
-      if(Ready)Batch.FinalizeDose(Current,GPU.time(),Control.DoseCaptureRevision,Control.DoseFinalizeRevision,Control.DoseTargetKg,Control.DoseToleranceKg);
-      else Batch.RejectDose(Control.DoseFinalizeRevision,TEXT("최종 계량 취소/만료 또는 실제 공급·출구 닫힘/공기 차단 미확인"));
-      const auto& Dose=Batch.Snapshot();
-      PlantDoseTrace::Write(TEXT("dose_finalized"),Batch.ActiveSupplier(),GPU.time(),Published.Sequence,Control.Revision,Dose.CaptureRevision,Dose.DoseFinalKg,Brakes[Batch.ActiveSupplier()].PredictedSpillKg);
-      UE_LOG(LogTemp,Display,TEXT("A_DOSE_FINAL revision=%lld time=%.9f target_kg=%.12g tolerance_kg=%.12g measured_kg=%.12g selected=%d source=%d accepted=%d reason=%s"),LastDoseAttempt,GPU.time(),Control.DoseTargetKg,Control.DoseToleranceKg,Dose.DoseFinalKg,Dose.TotalCount,Dose.InventorySourceCount,Dose.DoseFinalized,*Dose.DoseReason);
+      ObserveResidual(Current);
+      Batch.Observe(Current,GPU.time());
+      const bool Settling=Ready&&Batch.Snapshot().Valid&&!Batch.Snapshot().ForeignCount&&Batch.Recovery.ForeignIds.IsEmpty()&&
+        !Batch.Snapshot().UnknownCount&&SupplyResidual[Supplier]>=0&&
+        (SupplyResidual[Supplier]>0||Batch.Snapshot().WeighingStableSeconds<TransferSettings.StableSimulationSeconds);
+      // Keep stepping while a late arrival settles. Stop/reset revokes the token in the mailbox.
+      if(!Settling){
+       LastDoseAttempt=Control.DoseFinalizeRevision;
+       if(Ready&&SupplyResidual[Supplier]==0)Batch.FinalizeDose(Current,GPU.time(),Control.DoseCaptureRevision,Control.DoseFinalizeRevision,Control.DoseTargetKg,Control.DoseToleranceKg);
+       else Batch.RejectDose(Control.DoseFinalizeRevision,TEXT("최종 계량 취소/만료 또는 실제 공급·출구 닫힘/공기 차단 미확인"));
+       const auto& Dose=Batch.Snapshot();
+       PlantDoseTrace::Write(TEXT("dose_finalized"),Batch.ActiveSupplier(),GPU.time(),Published.Sequence,Control.Revision,Dose.CaptureRevision,Dose.DoseFinalKg,Brakes[Batch.ActiveSupplier()].PredictedSpillKg);
+       UE_LOG(LogTemp,Display,TEXT("A_DOSE_FINAL supplier=%d capture=%lld revision=%lld time=%.9f target_kg=%.12g tolerance_kg=%.12g measured_kg=%.12g selected=%d source=%d accepted=%d reason=%s"),Supplier,Dose.CaptureRevision,LastDoseAttempt,GPU.time(),Control.DoseTargetKg,Control.DoseToleranceKg,Dose.DoseFinalKg,Dose.WeighingCount,Dose.InventorySourceCount,Dose.DoseFinalized,*Dose.DoseReason);
+      }
      }
      if(Control.BatchTransitionRevision>0&&Control.BatchTransitionRevision!=LastTransitionAttempt){
-      auto Current=GPU.snapshot();std::lock_guard<std::mutex>L(Mutex);
+      auto Current=ReadParticles();std::lock_guard<std::mutex>L(Mutex);
       if(Quit||Mailbox.Revision!=Control.Revision||Mailbox.BatchTransitionRevision!=Control.BatchTransitionRevision||Mailbox.ObservationConnection!=Control.ObservationConnection)continue;
       LastTransitionAttempt=Control.BatchTransitionRevision;
       const bool Ready=ValvesClosed()&&Control.Running&&FPlatformTime::Seconds()<=Control.BatchTransitionDeadline&&Open==0&&!OpenHopper&&!OpenReceiver&&
@@ -315,7 +332,7 @@ struct FPlantRuntime {
       if(!Brake.Supported)continue;const uint32 Bit=1u<<Supplier;
       const bool Wanted=(Control.Suppliers&Bit)?false:((Open&Bit)||Brake.Required);
       if(Wanted!=BrakeControl.enabled){
-       auto Current=GPU.snapshot(),Velocity=GPU.velocity_snapshot();std::lock_guard<std::mutex>L(Mutex);
+       auto Current=ReadParticles(),Velocity=GPU.velocity_snapshot();std::lock_guard<std::mutex>L(Mutex);
        if(Quit||Mailbox.Revision!=Control.Revision||Mailbox.ObservationConnection!=Control.ObservationConnection)continue;
        ObserveBrake(Current,Velocity,GPU.time());BrakeControl.enabled=Wanted;Brake.Required=Wanted;
        BrakePendingRevision=Control.Revision;
@@ -336,13 +353,13 @@ struct FPlantRuntime {
           PressureState.applied,Open,PreviousRequest,OpenHopper,PreviousHopper,OpenReceiver,{},C.plant_powered_valves?&ValveApertures:nullptr);
       if(C.plant_powered_valves)GPU.update_plant_controls(C.plant_data);else GPU.update_plant_field(C.plant_data);PressureState=Cleared;ValvePressureRevision=-1;PurgeAppliedRevision=Control.Revision;
      }
-     if(Control.ObservationConnection!=ObservationConnection){ObservationConnection=Control.ObservationConnection;Batch.InvalidateCapture();LastBatchCaptureAttempt=LastDoseAttempt=LastTransitionAttempt=0;AuthorizedMixerRevision=0;Telemetry.ResetConnection(ObservationConnection);Telemetry.Observe(GPU.snapshot(),GPU.time(),PhysicalHopperOpen(),PhysicalReceiverOpen());}
+     if(Control.ObservationConnection!=ObservationConnection){ObservationConnection=Control.ObservationConnection;Batch.InvalidateCapture();LastBatchCaptureAttempt=LastDoseAttempt=LastTransitionAttempt=0;AuthorizedMixerRevision=0;Telemetry.ResetConnection(ObservationConnection);Telemetry.Observe(ReadParticles(),GPU.time(),PhysicalHopperOpen(),PhysicalReceiverOpen());}
      if(PhysicalReceiverOpen())Telemetry.ReceiverDischarging();
      if(!Control.Running){
       auto Now=std::chrono::steady_clock::now();
       if(!WasPaused||std::chrono::duration<double>(Now-LastPublish).count()>.1){
        // Capture the final completed batch once on pause; heartbeats do not step the solver.
-       if(!WasPaused){BendDiagnostics.Flush();auto Final=GPU.snapshot();Batch.Observe(Final,GPU.time());ObserveBrake(Final,GPU.velocity_snapshot(),GPU.time());ObserveResidual(Final);Telemetry.Observe(Final,GPU.time(),PhysicalHopperOpen(),PhysicalReceiverOpen());if(C.count>0)Diagnostics.Capture("pause",GPU,Final,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver,true);std::lock_guard<std::mutex>L(Mutex);Points=std::move(Final);Time=GPU.time();Angle=PhysicalAngle();Wall=Active;Count(Points,WH,RH,MX,CountMin,CountMax);OpenSuppliers=Open;HopperOpen=OpenHopper;ReceiverOpen=OpenReceiver;++Generation;}
+       if(!WasPaused){BendDiagnostics.Flush();auto Final=ReadParticles();Batch.Observe(Final,GPU.time());ObserveBrake(Final,GPU.velocity_snapshot(),GPU.time());ObserveResidual(Final);Telemetry.Observe(Final,GPU.time(),PhysicalHopperOpen(),PhysicalReceiverOpen());if(C.count>0)Diagnostics.Capture("pause",GPU,Final,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver,true);std::lock_guard<std::mutex>L(Mutex);Points=std::move(Final);Time=GPU.time();Angle=PhysicalAngle();Wall=Active;Count(Points,WH,RH,MX,CountMin,CountMax);OpenSuppliers=Open;HopperOpen=OpenHopper;ReceiverOpen=OpenReceiver;++Generation;}
        {std::lock_guard<std::mutex>L(Mutex);Publish(EPlantExecutionState::Paused);}LastPublish=Now;
       }
       EmptyDeadline=std::chrono::steady_clock::now();WasPaused=true;std::this_thread::sleep_for(std::chrono::milliseconds(5));continue;
@@ -373,7 +390,7 @@ struct FPlantRuntime {
      const bool PressureChanged=Regulated?(Control.GaugePressurePa!=AppliedTargets||Control.SupplierPa!=AppliedSources||NewPressureRequest):D!=AppliedPressure;
      uint32 Request=Control.Suppliers&All;
      if((Open&(1u<<Batch.ActiveSupplier()))&&!(Request&(1u<<Batch.ActiveSupplier()))&&Batch.Snapshot().CaptureRevision>0&&Batch.Snapshot().SupplyCloseRequestedRevision==0){
-      Batch.SupplyCloseRequested(GPU.snapshot(),GPU.time(),Control.Revision);const auto& B=Batch.Snapshot();
+      Batch.SupplyCloseRequested(ReadParticles(),GPU.time(),Control.Revision);const auto& B=Batch.Snapshot();
       UE_LOG(LogTemp,Display,TEXT("A_CLOSE_REQUEST_WORKER revision=%lld time=%.9f weighing_kg=%.12g connector_kg=%.12g passed_kg=%.12g"),Control.Revision,GPU.time(),B.CloseRequestedWeighingKg,B.CloseRequestedConnectorKg,B.CloseRequestedPassedKg);
      }
      if(PurgeChanged||PressureChanged||Request!=PreviousRequest||(!Preparing&&WantHopper!=PreviousHopper)||(Preparing&&Control.WeighingOpenRevision!=LastPreparationRevision)||WantReceiver!=PreviousReceiver||((Preparing||Open!=Request||OpenHopper!=WantHopper||OpenReceiver!=WantReceiver)&&std::chrono::duration<double>(Begin-LastControl).count()>.1)){
@@ -386,7 +403,7 @@ struct FPlantRuntime {
        if(FPlatformTime::Seconds()>Control.TransferPressureDeadline){RejectedTransferPressure=FMath::Max(RejectedTransferPressure,Control.TransferPressureRevision);continue;}
       }
       if(Preparing){
-       BeforePreparedOpen=GPU.snapshot();
+       BeforePreparedOpen=ReadParticles();
        FPlantSimulationSnapshot CurrentTransfer;Telemetry.Publish(CurrentTransfer);
        const bool Continuing=CurrentTransfer.Transfer.Id>0&&CurrentTransfer.Transfer.BaselineKg>0&&
           CurrentTransfer.Transfer.State!=EPlantTransferState::Complete&&
@@ -400,12 +417,12 @@ struct FPlantRuntime {
            Mailbox.WeighingOpenRevision!=Control.WeighingOpenRevision||!Mailbox.WeighingOpen||!Mailbox.Running)continue;
         Control=Mailbox;UseConfirmedSpeed(); // latest service lease; same command revision/connection
         WantHopper=Preparation.Evaluate(BeforePreparedOpen,GPU.time(),FPlatformTime::Seconds(),Control,C.plant_powered_valves?PhysicalSupplyMask():Open,Continuing,PressureState.purge.enabled,PressureState.purge_m3s,PressureState.purge.gauge_pa);
-        if(WantHopper&&Control.RequiredABatchRevision>0&&!Batch.VerifyOpening(BeforePreparedOpen,GPU.time(),Control.RequiredABatchRevision))
+        if(WantHopper&&Control.RequiredABatchRevision>0&&(!ValvesClosed()||!Batch.VerifyOpening(BeforePreparedOpen,GPU.time(),Control.RequiredABatchRevision)))
             WantHopper=Preparation.RejectOpening(TEXT("A 배치 ID·총량과 개방 직전 칭량 원료가 일치하지 않습니다."));
        }
       }
       if(WantReceiver&&!OpenReceiver&&Control.AutomaticAction==1){
-       auto Before=GPU.snapshot();if(!OpeningCommit.owns_lock())OpeningCommit.lock();
+       auto Before=ReadParticles();if(!OpeningCommit.owns_lock())OpeningCommit.lock();
        if(Quit||Mailbox.Revision!=Control.Revision||Mailbox.ObservationConnection!=Control.ObservationConnection||
           Mailbox.AutomaticActionRevision!=Control.AutomaticActionRevision)continue;
        const bool Ready=ValvesClosed()&&Control.Running&&FPlatformTime::Seconds()<=Control.AutomaticDeadline&&Control.AutomaticActionRevision>0&&
@@ -417,7 +434,7 @@ struct FPlantRuntime {
        }else WantReceiver=Batch.BeginMixerFeed(Before,GPU.time(),Control.AutomaticBatchRevision,Control.AutomaticActionRevision);
       }
       uint32 NextOpen=Open|Request,Closing=Open&~Request;bool NextHopper=OpenHopper||WantHopper,NextReceiver=OpenReceiver||WantReceiver;
-      if(!C.plant_powered_valves&&(Closing||(OpenHopper&&!WantHopper)||(OpenReceiver&&!WantReceiver))){auto Current=GPU.snapshot();if(OpenReceiver&&!WantReceiver&&powder::plant_supplier_closure_clear(C.plant_data[ReceiverGate],Current,C.radius))NextReceiver=false;if(OpenHopper&&!WantHopper&&powder::plant_supplier_closure_clear(C.plant_data[HopperGate],Current,C.radius))NextHopper=false;for(size_t i=0;i<Gates.size();++i)if(Closing&(uint32(1)<<i)){
+      if(!C.plant_powered_valves&&(Closing||(OpenHopper&&!WantHopper)||(OpenReceiver&&!WantReceiver))){auto Current=ReadParticles();if(OpenReceiver&&!WantReceiver&&powder::plant_supplier_closure_clear(C.plant_data[ReceiverGate],Current,C.radius))NextReceiver=false;if(OpenHopper&&!WantHopper&&powder::plant_supplier_closure_clear(C.plant_data[HopperGate],Current,C.radius))NextHopper=false;for(size_t i=0;i<Gates.size();++i)if(Closing&(uint32(1)<<i)){
        const bool Clear=powder::plant_supplier_closure_clear(C.plant_data[Gates[i]],Current,C.radius);
        if(i<6&&Brakes[i].Supported){auto& Brake=Brakes[i];
         Brake.GateOccupancyCount=powder::plant_closure_occupancy(C.plant_data[Gates[i]],Current,C.radius);
@@ -446,9 +463,11 @@ struct FPlantRuntime {
            Mailbox.DoseCutoffRevision!=Control.DoseCutoffRevision||Mailbox.DoseCutoffRequestId!=Control.DoseCutoffRequestId||
            !Mailbox.Running||FPlatformTime::Seconds()>Mailbox.DoseCutoffDeadline||DoseCutoff.Requests(Mailbox)!=Request)continue;
        }
+       if(C.plant_powered_valves&&Batch.RecoveryValid()&&((NextOpen&~Open)&(1u<<Batch.ActiveSupplier())))
+        Batch.ResetSupplyClosure();
        const bool OpeningEdge=!OpenHopper&&NextHopper;
        double CapturedBaselineTime=GPU.time();
-       if(OpeningEdge){auto BeforeOpen=Preparing?MoveTemp(BeforePreparedOpen):GPU.snapshot();Telemetry.Begin(BeforeOpen,GPU.time(),Preparing?Control.WeighingOpenRevision:Control.Revision,PhysicalReceiverOpen());FPlantSimulationSnapshot Captured;Telemetry.Publish(Captured);CapturedBaselineTime=Captured.Transfer.StartedSimulationSeconds;if(C.count>0)Diagnostics.Capture("before_open",GPU,BeforeOpen,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver,true);}
+       if(OpeningEdge){auto BeforeOpen=Preparing?MoveTemp(BeforePreparedOpen):ReadParticles();Telemetry.Begin(BeforeOpen,GPU.time(),Preparing?Control.WeighingOpenRevision:Control.Revision,PhysicalReceiverOpen());FPlantSimulationSnapshot Captured;Telemetry.Publish(Captured);CapturedBaselineTime=Captured.Transfer.StartedSimulationSeconds;if(C.count>0)Diagnostics.Capture("before_open",GPU,BeforeOpen,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver,true);}
        int NextPhase=NextHopper?1:0;if(NextPhase!=PhaseNow){PhaseNow=NextPhase;StageStart=GPU.time();C.plant_data[4].x=float(PhaseNow);}
        auto NextPressure=PressureState;
        const bool LiveUpload=Control.TransferPressureRevision>PressureRevision&&Control.TransferPressureRevision>RejectedTransferPressure;
@@ -465,13 +484,15 @@ struct FPlantRuntime {
        }
        else {powder::plant_set_manual_valves(C.plant_data,Routes,D,NextOpen,Request,NextHopper,WantHopper);powder::plant_set_receiver_valve(C.plant_data,NextReceiver);}
        if(C.plant_powered_valves)GPU.update_plant_controls(C.plant_data);else GPU.update_plant_field(C.plant_data);
+       if(C.plant_powered_valves&&DoseCutoff.State.Triggered&&Open!=NextOpen&&(Open&~NextOpen))
+        UE_LOG(LogTemp,Display,TEXT("MOTOR_DOSE_CLOSE_UPLOAD supplier=%d sim_s=%.9f mask=%u"),DoseCutoff.State.Supplier,GPU.time(),NextOpen);
        for(int Supplier=0;Supplier<6;++Supplier)if(!C.plant_powered_valves&&!(Open&(1u<<Supplier))&&(NextOpen&(1u<<Supplier)))DoseCutoff.Opened(Supplier,GPU.time());
        for(int Supplier=0;Supplier<6;++Supplier)if(!C.plant_powered_valves&&(Open&(1u<<Supplier))&&!(NextOpen&(1u<<Supplier))){
         if(Brakes[Supplier].Supported)Brakes[Supplier].GateClosedSimulationSeconds=GPU.time();
         DoseCutoff.Closed(Supplier,GPU.time());
         if(Supplier==1)PlantDoseTrace::Write(TEXT("gate_actual_closed"),Supplier,GPU.time(),Published.Sequence,Control.Revision,Batch.Snapshot().CaptureRevision,(Batch.Snapshot().InitialCount-Batch.Snapshot().InventorySourceCount)*Telemetry.ForSource(Batch.ActiveSupplier()),Brakes[Supplier].PredictedSpillKg);
         if(Batch.ActiveSupplier()!=Supplier)continue;
-        Batch.SupplyClosed(GPU.snapshot(),GPU.time(),Control.Revision);const auto& B=Batch.Snapshot();
+        Batch.SupplyClosed(ReadParticles(),GPU.time(),Control.Revision);const auto& B=Batch.Snapshot();
         UE_LOG(LogTemp,Display,TEXT("FEED_CLOSED_WORKER supplier=%d revision=%lld time=%.9f weighing_kg=%.12g connector_kg=%.12g passed_kg=%.12g additional_kg=%.12g source_count=%d"),Supplier,Control.Revision,GPU.time(),B.ClosedWeighingKg,B.ClosedConnectorKg,B.ClosedPassedKg,B.ClosingExtraKg,B.InventorySourceCount);
        }
        if(!OpenReceiver&&NextReceiver&&Control.AutomaticAction==1)
@@ -487,12 +508,12 @@ struct FPlantRuntime {
        PurgeAppliedRevision=Control.Revision;
        if(PurgeChanged)UE_LOG(LogTemp,Display,TEXT("SUPPLY_PURGE supplier=%d applied revision=%lld time=%.9f enabled=%d pressure_pa=%.9g flow_m3s=%.12g"),Control.SupplyPurgeSupplier,PurgeAppliedRevision,GPU.time(),PressureState.purge.enabled,PressureState.purge.gauge_pa,PressureState.purge_m3s);
        OpenReceiver=NextReceiver;PreviousReceiver=WantReceiver;Open=NextOpen;OpenHopper=NextHopper;PreviousHopper=WantHopper;PreviousRequest=Request;AppliedPressure=D;
-       if(Diagnostics.Enabled){auto Applied=GPU.snapshot();if(C.count>0)Diagnostics.Capture("control_applied",GPU,Applied,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver,true);}
+       if(Diagnostics.Enabled){auto Applied=ReadParticles();if(C.count>0)Diagnostics.Capture("control_applied",GPU,Applied,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver,true);}
       }LastControl=Begin;LastPreparationRevision=Control.WeighingOpenRevision;
      }
      std::unique_lock<std::mutex> MixerCommit(Mutex,std::defer_lock);
      if(Control.MixerEnabled&&Control.AutomaticAction==2&&AuthorizedMixerRevision!=Control.AutomaticActionRevision){
-      auto Before=GPU.snapshot();MixerCommit.lock();
+      auto Before=ReadParticles();MixerCommit.lock();
       if(Quit||Mailbox.Revision!=Control.Revision||Mailbox.ObservationConnection!=Control.ObservationConnection||
          Mailbox.AutomaticActionRevision!=Control.AutomaticActionRevision)continue;
       const bool Ready=ValvesClosed()&&Control.Running&&FPlatformTime::Seconds()<=Control.AutomaticDeadline&&Control.AutomaticActionRevision>0&&
@@ -521,8 +542,8 @@ struct FPlantRuntime {
      if(C.plant_powered_valves){
       auto PreviousValves=ValveStates;ValveStates=GPU.plant_valve_states();bool Refresh=false;
       for(size_t I=0;I<Gates.size();++I){
-       if(!PreviousValves[I].open()&&ValveStates[I].open())DoseCutoff.Opened(int(I),GPU.time());
-       if(!PreviousValves[I].closed()&&ValveStates[I].closed()){DoseCutoff.Closed(int(I),GPU.time());if(Batch.ActiveSupplier()==int(I))Batch.SupplyClosed(GPU.snapshot(),GPU.time(),Control.Revision);}
+       if(!ValveStates[I].tripped&&!ValveStates[I].closed()&&(Open&(1u<<I)))DoseCutoff.Opened(int(I),GPU.time());
+       if(!PreviousValves[I].closed()&&ValveStates[I].closed()&&!ValveStates[I].tripped){DoseCutoff.Closed(int(I),GPU.time());if(Batch.ActiveSupplier()==int(I))Batch.SupplyClosed(ReadParticles(),GPU.time(),Control.Revision);}
       }
       if(!PreviousValves.back().closed()&&ValveStates.back().closed())Batch.ReceiverClosed(GPU.time(),Control.Revision);
       for(size_t I=0;I<ValveStates.size();++I){const auto& V=ValveStates[I];if(std::abs(V.angle_rad-LastValveAngles[I])>.002||(V.closed()&&LastValveAngles[I]!=0)||(V.open()&&LastValveAngles[I]!=V.angle_rad)){Refresh=true;}}
@@ -535,7 +556,7 @@ struct FPlantRuntime {
      for(int Supplier=0;Supplier<6;++Supplier){auto& Brake=Brakes[Supplier];auto& BrakeControl=BrakeControls[Supplier];auto& BrakePendingRevision=BrakePendingRevisions[Supplier];
       if(!Brake.Supported||BrakePendingRevision<=0)continue;
       Brake.Applied=BrakeControl.enabled;Brake.AppliedRevision=BrakePendingRevision;Brake.AppliedSimulationSeconds=GPU.time();BrakePendingRevision=0;
-      auto Current=GPU.snapshot();Batch.Observe(Current,GPU.time());Brake.BrakeAppliedPassedKg=(Batch.Snapshot().InitialCount-Batch.Snapshot().InventorySourceCount)*Telemetry.ForSource(Batch.ActiveSupplier());
+      auto Current=ReadParticles();Batch.Observe(Current,GPU.time());Brake.BrakeAppliedPassedKg=(Batch.Snapshot().InitialCount-Batch.Snapshot().InventorySourceCount)*Telemetry.ForSource(Batch.ActiveSupplier());
       PlantDoseTrace::Write(TEXT("brake_applied"),Supplier,GPU.time(),Published.Sequence,Control.Revision,Batch.Snapshot().CaptureRevision,Brake.BrakeAppliedPassedKg,Brake.PredictedSpillKg);
       UE_LOG(LogTemp,Display,TEXT("FEED_BRAKE_APPLIED supplier=%d revision=%lld time=%.9f enabled=%d lower_z=%.9g tau=%.9g passed_kg=%.12g"),Supplier,Brake.AppliedRevision,GPU.time(),Brake.Applied,Brake.LowerFaceMetres,Brake.ResponseTimeSeconds,Brake.BrakeAppliedPassedKg);
      }
@@ -555,14 +576,41 @@ struct FPlantRuntime {
      std::vector<powder::Grain> DosePoints,DoseVelocity;
      if(DoseCutoff.State.Armed&&!DoseCutoff.State.Triggered&&!DoseCutoff.State.Cancelled&&
         DoseCutoff.State.Supplier>=0&&(Open&(1u<<DoseCutoff.State.Supplier))){
-      DosePoints=GPU.snapshot();DoseVelocity=GPU.velocity_snapshot();DoseObserved=true;
-      Batch.Observe(DosePoints,GPU.time());ObserveBrake(DosePoints,DoseVelocity,GPU.time(),DoseCutoff.State.Supplier);
+      DosePoints=ReadParticles();DoseObserved=true;
+      Batch.Observe(DosePoints,GPU.time());
+      DoseVelocity=GPU.velocity_snapshot();
+      FPlantFeedPreparation::FClosingForecast Forecast;
+      if(C.plant_powered_valves){
+       const int32 Supplier=DoseCutoff.State.Supplier;
+       const auto& Drive=C.plant_data[Gates[Supplier]].w>.06f?C.large_valve:C.small_valve;
+       Forecast=Preparation.ForecastClosing(Supplier,DoseVelocity,ValveStates[Supplier],Drive,C.dt);
+      }else ObserveBrake(DosePoints,DoseVelocity,GPU.time(),DoseCutoff.State.Supplier);
       // Linearize the one-shot decision against stop/reset/detach mailbox updates. No actor/UI calls here.
       std::lock_guard<std::mutex> Commit(Mutex);
       if(!Quit&&Mailbox.Revision==Control.Revision&&Mailbox.ObservationConnection==Control.ObservationConnection&&
          Mailbox.DoseCutoffRevision==Control.DoseCutoffRevision&&Mailbox.Running){
        const auto& B=Batch.Snapshot();const auto& Brake=Brakes[DoseCutoff.State.Supplier];
-       if(Brake.Valid)DoseTriggered=DoseCutoff.Observe((B.WeighingCount+B.ConnectorCount)*Telemetry.ForSource(Batch.ActiveSupplier()),
+       if(C.plant_powered_valves){
+        const int32 I=Batch.ActiveSupplier();
+        const auto& Valve=ValveStates[I];
+        const double Kg=Telemetry.ForSource(I);
+        if(Valve.tripped)DoseCutoff.Fault(TEXT("공급 전동 밸브 과부하 · 닫힘 미확인"));
+        else if(!Forecast.Valid)DoseCutoff.Fault(TEXT("공급 밸브 닫기 예측의 위치·속도·구동 상태 미확인"));
+        else if(!B.Valid||B.UnknownCount||B.ForeignCount||!Batch.Recovery.ForeignIds.IsEmpty()||
+                !ValveStates[Gates.size()].closed()||ValveStates[Gates.size()].tripped)
+         DoseCutoff.Fault(TEXT("공급원·통과 입자 또는 칭량 출구 닫힘 미확인"));
+        else {
+         const int32 Passed=Batch.Recovery.Materials[I].PassedIds.Num();
+         DoseTriggered=DoseCutoff.ObserveMotor(Passed*Kg,Forecast.Kg,B.InventorySourceCount,GPU.time(),FPlatformTime::Seconds(),Published.Sequence+1);
+         if(DoseTriggered&&Forecast.FirstId>=0){
+          const auto& Position=DosePoints[Forecast.FirstId];const auto& Velocity=DoseVelocity[Forecast.FirstId];
+          UE_LOG(LogTemp,Display,TEXT("MOTOR_DOSE_APPROACH id=%d sim_s=%.9f xyz=(%.9f,%.9f,%.9f) velocity_m_s=(%.9f,%.9f,%.9f) dt_s=%.9g"),Forecast.FirstId,GPU.time(),Position.x,Position.y,Position.z,Velocity.x,Velocity.y,Velocity.z,C.dt);
+         }
+         if(DoseTriggered)UE_LOG(LogTemp,Display,TEXT("MOTOR_DOSE_CLOSE supplier=%d capture=%lld sim_s=%.9f angle_rad=%.9f omega=%.9f confirmed=%d predicted=%d candidate=%d eta_s=%.9g window_s=%.9g"),
+          I,B.CaptureRevision,GPU.time(),Valve.angle_rad,Valve.omega_rad_s,Passed,Forecast.Count,Forecast.FirstId,Forecast.ArrivalSeconds,Forecast.WindowSeconds);
+        }
+       }
+       else if(Brake.Valid)DoseTriggered=DoseCutoff.Observe((B.WeighingCount+B.ConnectorCount)*Telemetry.ForSource(Batch.ActiveSupplier()),
           Brake.PredictedSpillKg,B.InventorySourceCount,GPU.time(),FPlatformTime::Seconds(),Published.Sequence+1);
        else DoseCutoff.ObservationUnavailable();
        if(DoseTriggered)PlantDoseTrace::Write(TEXT("worker_cutoff"),DoseCutoff.State.Supplier,GPU.time(),Published.Sequence+1,
@@ -575,7 +623,7 @@ struct FPlantRuntime {
      if(PhaseNow==0||(PhaseNow==1&&!WantHopper))StageStart=GPU.time(); // An intentional closed supply is not a timeout.
      // Empty equipment publishes every 16 ms batch so 60 fps rendering gets fresh shaft angles.
      if(C.count==0||DoseTriggered||std::chrono::duration<double>(std::chrono::steady_clock::now()-LastPublish).count()>.1){
-      auto Next=DoseObserved?std::move(DosePoints):GPU.snapshot();auto Velocities=DoseObserved?std::move(DoseVelocity):GPU.velocity_snapshot();Batch.Observe(Next,GPU.time());ObserveBrake(Next,Velocities,GPU.time());ObserveResidual(Next);
+      auto Next=DoseObserved?std::move(DosePoints):ReadParticles();auto Velocities=DoseObserved?std::move(DoseVelocity):GPU.velocity_snapshot();Batch.Observe(Next,GPU.time());ObserveBrake(Next,Velocities,GPU.time());ObserveResidual(Next);
       if(PurgeSupported&&C.count>0)BendDiagnostics.Capture(GPU,Next,Velocities,Preparation,C,Routes,PressureState,Control.Revision,SupplyResidual[1]);Telemetry.Observe(Next,GPU.time(),PhysicalHopperOpen(),PhysicalReceiverOpen());int W,H,M;Count(Next,W,H,M,CountMin,CountMax);
       if(C.count>0)Diagnostics.Capture("sample",GPU,Next,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver);
       {std::lock_guard<std::mutex>L(Mutex);Points=std::move(Next);Time=GPU.time();Angle=PhysicalAngle();Wall=Active;WH=W;RH=H;MX=M;Phase=PhaseNow;OpenSuppliers=Open;HopperOpen=OpenHopper;ReceiverOpen=OpenReceiver;++Generation;Publish(EPlantExecutionState::Running);}
@@ -848,7 +896,7 @@ bool APowderPlantTest::SetSupplierValve(int32 Index,bool Open,int64 Epoch,int64&
  const bool Dose=Open&&BatchRevision>0;
  if(Dose){
   const auto S=GetSimulationSnapshot();
-  Reason=PlantDose::Validate(TargetKg,ToleranceKg,S.ModelParticleMassKg,S.SupplyABatch.InitialKg);
+  Reason=PlantDose::Validate(TargetKg,ToleranceKg,S.SourceKg(Index),S.SupplyABatch.InitialKg);
   if(!Reason.IsEmpty())return false;
   if(!S.DoseCutoff.Supported||Index>=6||!RequestId.IsValid()||!FMath::IsFinite(Deadline)||Deadline<=FPlatformTime::Seconds()||
      S.SupplyABatch.CaptureRevision!=BatchRevision||S.SequentialBatch.ActiveSupplier!=Index||S.SupplyABatch.DoseFinalized||

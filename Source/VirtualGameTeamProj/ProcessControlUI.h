@@ -19,6 +19,7 @@ class UProcessControlUI : public UObject
 {
     GENERATED_BODY()
     friend class FProcessOperatorEditing;
+    friend class FOperatingReadoutParity;
 public:
     bool Attach(UUserWidget* Widget, UProcessControlService* Service);
     void Detach();
@@ -26,6 +27,8 @@ public:
     UFUNCTION() void ToggleParticleSettings();
     UFUNCTION() void ApplyParticleSettings();
     UFUNCTION() void ClearParticleDraft();
+    UFUNCTION() void AdvanceScaleCheck();
+    UFUNCTION() void CancelScaleCheck();
     UFUNCTION() void ToggleOperatorDetails();
     UFUNCTION() void ToggleIndividualSettings();
     UFUNCTION() void ToggleRecipes();

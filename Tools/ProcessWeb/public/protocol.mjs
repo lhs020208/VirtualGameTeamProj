@@ -2,7 +2,8 @@ export const VERSION = 1;
 export const LEVEL = '/Game/ProcessPlant_20261111_LowPoly/L_ProcessPlant_LowPoly_1111';
 export const ACTOR = `${LEVEL}.L_ProcessPlant_LowPoly_1111:PersistentLevel.PowderPlantTest_0`;
 export const VALIDITIES = ['valid','unknown','initializing','stale','source_missing','unsupported','error','not_computed'];
-const units = new Set(['kg','particles','Pa(g)','Pa','m3/s','rpm','s','bool']);
+const units = new Set(['kg','particles','Pa(g)','Pa','m3/s','rpm','s','bool','deg','W','Nm','J']);
+const valvePositions = new Set(['closed','open','opening','closing','between','tripped']);
 const decimal = s => typeof s === 'string' && /^(0|[1-9]\d{0,18})$/.test(s);
 const string = (s,n=2048) => typeof s === 'string' && s.length <= n;
 const finite = n => typeof n === 'number' && Number.isFinite(n);
@@ -15,6 +16,11 @@ export function validateEnvelope(e) {
   if (e.binding.status !== 'connected') { if (e.snapshot !== null) throw Error('연결 대기 상태에는 이전 스냅샷을 전달할 수 없음'); return e; }
   const s=e.snapshot;
   if (!s || !decimal(s.epoch) || !decimal(s.sequence) || !(s.simulation_seconds===null&&s.validity!=='valid'||finite(s.simulation_seconds)&&s.simulation_seconds>=0) || !finite(s.age_ms) || s.age_ms<0 || !VALIDITIES.includes(s.validity) || !['unavailable','initializing','running','paused','pauserequested','resumerequested','fault'].includes(s.execution) || !string(s.error) || !Array.isArray(s.equipment) || s.equipment.length>64 || !Array.isArray(s.regions) || !s.batch || !string(s.batch.stage) || !string(s.batch.reason) || !Array.isArray(s.batch.materials)) throw Error('확정 스냅샷 형식 오류');
+  const {dose_status,dose_detail,dose_supplier}=s.batch;
+  if ([dose_status,dose_detail,dose_supplier].some(v=>v!==undefined) &&
+      (!string(dose_status)||!string(dose_detail)||!/^supply-[a-f]$/.test(dose_supplier))) {
+    throw Error('공급 계량 표시 정보의 대상 또는 문구가 잘못되었습니다.');
+  }
   const mix=e.control.mix_rpm;
   if(mix!==undefined){
     if(!mix||mix.epoch!==s.epoch||mix.sequence!==s.sequence||!decimal(mix.mix_run)||!string(mix.batch_id,36))
@@ -50,7 +56,7 @@ export function validateEnvelope(e) {
     }
   }
   const ids=new Set();
-  for(const q of s.equipment) {if(!string(q.id,64)||ids.has(q.id)||!string(q.label,128)||!['supplier','weigher','receiver','mixer'].includes(q.kind)) throw Error('장비 ID·종류 오류');ids.add(q.id);metrics(q.metrics);}
+  for(const q of s.equipment) {if(!string(q.id,64)||ids.has(q.id)||!string(q.label,128)||!['supplier','weigher','receiver','mixer'].includes(q.kind)) throw Error('장비 ID·종류 오류');if(q.valve_position!==undefined && (q.kind==='mixer' || !valvePositions.has(q.valve_position)))throw Error('밸브 위치 상태 오류');ids.add(q.id);metrics(q.metrics);}
   for(const q of [...s.regions,...s.batch.materials]) {if(!string(q.id,64)||!string(q.label,128))throw Error('구역·원료 ID 오류');metrics(q.metrics);}
   return e;
 }
@@ -88,9 +94,10 @@ export function operatorNumber(n,digits=2){
  if(n!==0&&Math.abs(n)<limit)return n<0?`>-${limit}`:`<${limit}`;
  return new Intl.NumberFormat('ko-KR',{maximumFractionDigits:digits,useGrouping:false}).format(n||0);
 }
-export function displayMetric(m,{mass=false}={}) {
-  const kg=mass&&m?.value>=1;const unit=mass?(kg?'kg':'g'):m?.unit==='Pa(g)'?'kPa(g)':m?.unit==='Pa'?'kPa':m?.unit==='m3/s'?'m³/s':m?.unit==='particles'?'개':m?.unit==='rpm'?'RPM':m?.unit==='s'?'초':m?.unit??'';
+export function displayMetric(m,{mass=false,key=''}={}) {
+  const kg=mass&&m?.value>=1;const unit=mass?(kg?'kg':'g'):m?.unit==='Pa(g)'?'kPa(g)':m?.unit==='Pa'?'kPa':m?.unit==='m3/s'?'m³/s':m?.unit==='particles'?'개':m?.unit==='rpm'?'RPM':m?.unit==='deg'?'°':m?.unit==='Nm'?'N·m':m?.unit==='s'?'초':m?.unit??'';
   if(!m || m.validity!=='valid' || m.value===null)return {text:({unknown:'미확인',initializing:'준비 중',stale:'오래된 값',source_missing:'미연결',unsupported:'미지원',error:'오류',not_computed:'미산출'})[m?.validity]??'미확인',unit};
+  if(m.unit==='bool' && key==='motor_trip')return {text:m.value?'과부하 정지':'정상',unit:''};
   if(m.unit==='bool')return {text:m.value?'열림':'닫힘',unit:''};
   const n=m.value*(mass?(kg?1:1000):(m.unit==='Pa(g)'||m.unit==='Pa')?.001:1);const digits=m.unit==='m3/s'?4:2;
   return {text:operatorNumber(n,digits),unit};

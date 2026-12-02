@@ -22,3 +22,13 @@
 @media(min-width:1000px){.detail{overflow-y:auto;max-height:min(72vh,740px);scroll-padding:12px}}
 
 @media(min-width:1100px) and (max-width:1350px){.workspace{grid-template-columns:minmax(0,1fr) minmax(365px,32%)}}
+
+#drive-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;padding:12px 20px;margin:0;background:#f3f7f8}
+.drive-reading dt{font-size:13px;color:var(--muted)}
+.drive-reading dd{margin:2px 0 0;font-size:17px;font-weight:650;font-variant-numeric:tabular-nums}
+
+#charge-panel button{border:1px solid #aac3d0;border-radius:7px;background:#f4f9fc;color:#173e51;padding:10px 16px;font:inherit;cursor:pointer}
+#charge-panel button:disabled{opacity:.55;cursor:default}
+#charge-panel #charge-apply,#charge-panel #scale-advance{background:#205c70;color:white}
+#charge-panel h2{margin:16px 0 8px}#charge-panel p{margin:8px 0}
+#charge-panel{margin-block:14px;padding:16px}#charge-panel summary{cursor:pointer;font-weight:700;padding:6px}#charge-rows label{display:grid;grid-template-columns:8em 6em 2em 1fr;align-items:center;gap:10px;padding:5px 0}#charge-rows input{min-width:0;padding:8px;font:inherit}#charge-total,#scale-status{font-weight:700}

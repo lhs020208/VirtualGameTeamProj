@@ -1,4 +1,5 @@
-﻿#include "ProcessWebSnapshot.h"
+﻿#include "ProcessOperatingReadout.h"
+#include "ProcessWebSnapshot.h"
 #include "ProcessUIStateAdapter.h"
 #include "ProcessAutoRun.h"
 #include "ProcessPlantBinding.h"
@@ -56,7 +57,24 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
    const FString Label=Material?BaseLabel+TEXT(" · ")+Material->DisplayName:BaseLabel;
    const auto E=UProcessUIStateAdapter::BuildEquipment(Id,S,Now);auto M=Obj();
    Child(M,TEXT("valve_requested"),Metric(E.ValveRequestedOpen,TEXT("bool")));Child(M,TEXT("valve_applied"),Metric(E.ValveAppliedOpen,TEXT("bool")));
-   if(E.HasValveActuator){const auto& Drive=E.ValveActuator;Child(M,TEXT("valve_angle"),Metric(Drive.AngleDegrees,TEXT("deg"),Status,PlantValveStatus(Drive)));Child(M,TEXT("valve_power"),Metric(Drive.ElectricalWatts,TEXT("W"),Status));Child(M,TEXT("valve_torque"),Metric(Drive.MotorTorqueNm,TEXT("Nm"),Status));}
+   FString ValvePosition;
+   if(E.HasValveActuator)
+   {
+    const auto& Drive=E.ValveActuator;
+    Child(M,TEXT("valve_angle"),Metric(Drive.AngleDegrees,TEXT("deg"),Status,PlantValveStatus(Drive)));
+    Child(M,TEXT("valve_power"),Metric(Drive.ElectricalWatts,TEXT("W"),Status));
+    Child(M,TEXT("valve_torque"),Metric(Drive.MotorTorqueNm,TEXT("Nm"),Status));
+    Child(M,TEXT("valve_energy"),Metric(Drive.EnergyJoules,TEXT("J"),Status));
+    if(V==EPlantValueValidity::Valid)
+    {
+     if(Drive.Tripped)ValvePosition=TEXT("tripped");
+     else if(Drive.Closed)ValvePosition=TEXT("closed");
+     else if(Drive.Open)ValvePosition=TEXT("open");
+     else if(Drive.AngularSpeedDegrees>0)ValvePosition=TEXT("opening");
+     else if(Drive.AngularSpeedDegrees<0)ValvePosition=TEXT("closing");
+     else ValvePosition=TEXT("between");
+    }
+   }
    if(E.MixerDrive.Supported){const auto& Drive=E.MixerDrive;Child(M,TEXT("motor_power"),Metric(Drive.ElectricalWatts,TEXT("W"),Status));Child(M,TEXT("motor_torque"),Metric(Drive.MotorTorqueNm,TEXT("Nm"),Status));Child(M,TEXT("contact_torque"),Metric(Drive.ContactTorqueNm,TEXT("Nm"),Status));Child(M,TEXT("motor_energy"),Metric(Drive.EnergyJoules,TEXT("J"),Status));Child(M,TEXT("motor_trip"),Metric(Drive.Tripped?1:0,TEXT("bool"),Status));}
    Child(M,TEXT("particles"),Metric(E.RegionParticleCount,TEXT("particles")));Child(M,TEXT("mass"),Metric(E.CurrentMass.Kg,TEXT("kg"),Validity(E.CurrentMass.Validity)));
    Child(M,TEXT("pressure_requested"),Metric(E.RequestedPressurePa.Value,TEXT("Pa(g)"),Validity(E.RequestedPressurePa.Validity),E.PressureScope,TEXT("호퍼 목표 압력")));
@@ -92,7 +110,9 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
     Child(M,TEXT("mass"),Metric(S->MixerMassKg,TEXT("kg"),S->ModelParticleMassKg>0?Status:TEXT("unknown"),FString(),TEXT("현재 모델 입자 질량 합계")));
    }
    else Child(M,TEXT("flow"),Metric(S->Transfer.CalculatedCarrierFlowM3s,TEXT("m3/s"),S->Transfer.CarrierFlowValid?Status:TEXT("not_computed"),S->Transfer.Reason,TEXT("계산 이송 유량")));
-   auto Q=Entry(Id,Label,M);if(Material)Text(Q,TEXT("role"),Material->Additive?TEXT("첨가제"):TEXT("일반 원료"));Text(Q,TEXT("kind"),Supply?TEXT("supplier"):Id);Equipment.Add(Val(Q));
+   auto Q=Entry(Id,Label,M);
+   if(!ValvePosition.IsEmpty())Text(Q,TEXT("valve_position"),ValvePosition);
+   if(Material)Text(Q,TEXT("role"),Material->Additive?TEXT("첨가제"):TEXT("일반 원료"));Text(Q,TEXT("kind"),Supply?TEXT("supplier"):Id);Equipment.Add(Val(Q));
   }
   Snap->SetArrayField(TEXT("equipment"),Equipment);TArray<TSharedPtr<FJsonValue>> Regions;
   auto Pipe=Obj();Child(Pipe,TEXT("mass"),Metric(S->PipeMass.Kg,TEXT("kg"),V==EPlantValueValidity::Valid?Validity(S->PipeMass.Validity):Status));
@@ -100,6 +120,13 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
   auto Connector=Obj();Child(Connector,TEXT("mass"),Metric(S->MixerFeed.ConnectorKg,TEXT("kg"),S->MixerFeed.Valid?Status:TEXT("unknown"),FString(),TEXT("이번 확정 배치 연결부 잔량")));Regions.Add(Val(Entry(TEXT("mixer-connector"),TEXT("수취–혼합 연결부 · 이번 배치"),Connector)));Snap->SetArrayField(TEXT("regions"),Regions);
   auto Batch=Obj();const bool AutoValid=A&&(A->Epoch==S->Epoch||(!A->Active&&!A->RunId.IsValid()&&A->Stage==EProcessAutoStage::Idle));Text(Batch,TEXT("stage"),AutoValid?StaticEnum<EProcessAutoStage>()->GetNameStringByValue(int64(A->Stage)).ToLower():TEXT("unknown"));
   Text(Batch,TEXT("label"),AutoValid?(A->Active&&!A->Entries.IsEmpty()?FString::Printf(TEXT("%c · %s"),'A'+A->ActiveSupplier,*FProcessAutoRun::StageText(A->Stage)):FProcessAutoRun::StageText(A->Stage)):TEXT("배치 상태 확인 대기"));Batch->SetBoolField(TEXT("active"),AutoValid&&A->Active);
+  if(AutoValid&&V==EPlantValueValidity::Valid){
+   const auto Dose=ProcessOperatingReadout::Dose(*S,*A);
+   if(!Dose.Status.IsEmpty()){
+    Text(Batch,TEXT("dose_status"),Dose.Status);Text(Batch,TEXT("dose_detail"),Dose.Detail);
+    Text(Batch,TEXT("dose_supplier"),FString::Printf(TEXT("supply-%c"),'a'+A->ActiveSupplier));
+   }
+  }
   Text(Batch,TEXT("reason"),AutoValid?A->Reason:TEXT("현재 초기화 세대의 자동 배치 정보 없음"));Text(Batch,TEXT("block_reason"),C.BlockReason);Text(Batch,TEXT("stop_stage"),C.StopStage);Text(Batch,TEXT("stop_reason"),C.StopReason);
   Text(Batch,TEXT("validity"),AutoValid?Status:TEXT("unknown"));Text(Batch,TEXT("run_id"),AutoValid?A->RunId.ToString():FString());
   TArray<TSharedPtr<FJsonValue>> Materials;

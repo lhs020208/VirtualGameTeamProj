@@ -32,6 +32,7 @@ public:
     bool FinalizeDose(const std::vector<powder::Grain>& P,double Time,int64 CaptureRevision,int64 Revision,double TargetKg,double ToleranceKg);
     void RejectDose(int64 Revision,const FString& Reason);
     void SupplyCloseRequested(const std::vector<powder::Grain>& P,double Time,int64 Revision);
+    void ResetSupplyClosure();
     void SupplyClosed(const std::vector<powder::Grain>& P,double Time,int64 Revision);
     const FPlantABatchSnapshot& Snapshot() const { return State; }
     const FPlantMixerFeedSnapshot& MixerSnapshot() const { return Feed; }
@@ -44,6 +45,9 @@ private:
     FPlantABatchSnapshot State;
     FPlantSequentialBatchSnapshot Sequential;
     TArray<int32> Labels;
+    bool PoweredValves=false;
+    // Both sets are sampled in particle ID order, within the current supply capture.
+    TArray<int32> CloseRequestedIds,ClosedPassedIds;
     bool LayoutValid=false;
     TArray<uint8> Cohorts[6];
     void SelectSource(int32 Supplier);

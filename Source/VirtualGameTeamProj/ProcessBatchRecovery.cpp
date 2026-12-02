@@ -4,6 +4,7 @@ namespace {
 bool Stopped(const FPlantSimulationSnapshot& S){
  if(S.Execution!=EPlantExecutionState::Paused||S.RequestedRunning||S.AppliedSupplierMask||S.AppliedHopperOpen||S.AppliedReceiverOpen||S.RequestedHopperOpen||S.RequestedReceiverOpen||
     !S.AppliedRPMValid||S.AppliedRPM!=0||S.RequestedMixerEnabled||S.WorkerMixerEnabled||!S.AppliedPressureValid||!S.SuppliersVented()||S.AppliedGaugePressurePa!=FVector::ZeroVector||S.RequestedGaugePressurePa!=FVector::ZeroVector)return false;
+ for(const auto& V:S.ValveActuators)if(!V.Closed||V.Tripped)return false;
  for(bool Open:S.RequestedSuppliers)if(Open)return false;
  for(int32 I=0;I<6;++I){const auto& P=PlantPurgeFor(S,I);if(P.Supported&&(!P.Valid||P.RequestedEnabled||P.AppliedEnabled||P.RequestedGaugePa||P.AppliedGaugePa||P.FlowM3s))return false;}
  return true;

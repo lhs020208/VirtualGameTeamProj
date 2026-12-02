@@ -1,9 +1,13 @@
 #include "PlantFeedPreparation.h"
+#include <limits>
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 FPlantFeedPreparation::FPlantFeedPreparation(const powder::GranularConfig& C,const std::vector<powder::PlantRoute>& Routes,
     const FPlantTransferTelemetry& Telemetry,double Required,bool Enabled)
-    : Mass(Telemetry), Count(C.count), Radius(C.radius), RequiredStable(Required)
+    : Powered(C.plant_powered_valves), ParticleRadii(C.plant_particle_radii), Mass(Telemetry), Count(C.count), Radius(C.radius), RequiredStable(Required)
 {
+    TracePassage=FParse::Param(FCommandLine::Get(),TEXT("TraceSupplyPassage"));
     State.Enabled=Enabled;State.RequiredStableSeconds=Required;
     if(!Enabled)return;
     FPlantSimulationSnapshot Initial;Mass.Publish(Initial);
@@ -60,13 +64,189 @@ bool FPlantFeedPreparation::InSupplier(int32 Supplier,const powder::Grain& P) co
     return false;
 }
 
-int32 FPlantFeedPreparation::SupplyPath(const powder::Grain& P) const
+namespace
+{
+// Intersect the downstream ray with the particle-expanded cylinder in disc coordinates.
+// The square corner of the expansion is conservative at the rounded rim.
+bool MayMeetDisc(const FVector3d& P,const FVector3d& D,double Radius,double Half)
+{
+    double Enter=0, Exit=std::numeric_limits<double>::max();
+    if (FMath::Abs(D.Z)<1.e-12) {
+        if (FMath::Abs(P.Z)>Half) return false;
+    } else {
+        const double A=(-Half-P.Z)/D.Z, B=(Half-P.Z)/D.Z;
+        Enter=FMath::Max(Enter,FMath::Min(A,B));
+        Exit=FMath::Min(Exit,FMath::Max(A,B));
+    }
+    const double A=D.X*D.X+D.Y*D.Y, B=P.X*D.X+P.Y*D.Y;
+    const double C=P.X*P.X+P.Y*P.Y-Radius*Radius;
+    if (A<1.e-24) return C<=0 && Enter<=Exit;
+    const double Discriminant=B*B-A*C;
+    if (Discriminant<0) return false;
+    const double Root=FMath::Sqrt(Discriminant);
+    return FMath::Max(Enter,(-B-Root)/A)<=FMath::Min(Exit,(-B+Root)/A);
+}
+}
+
+FPlantFeedPreparation::FClosingForecast FPlantFeedPreparation::ForecastClosing(int32 Supplier,
+    const std::vector<powder::Grain>& Velocities,const powder::PlantActuatorState& Valve,
+    const powder::PlantActuatorSettings& Drive,double StepSeconds) const
+{
+    FClosingForecast Result;
+    if (!Supplies.IsValidIndex(Supplier) || Velocities.size()!=Count || size_t(Tracks.Num())!=Count ||
+        !FMath::IsFinite(Valve.angle_rad) || !FMath::IsFinite(Valve.omega_rad_s) ||
+        !FMath::IsFinite(Valve.power_fraction) || !FMath::IsFinite(Drive.travel_seconds) ||
+        Drive.travel_seconds<=0 || !(Drive.inertia_kg_m2>0) || !(Drive.torque_nm>0) ||
+        !(StepSeconds>0) || Valve.tripped) return Result;
+    Result.Valid=true;
+    if (Valve.closed() || Valve.power_fraction<=0) return Result;
+    const auto& Supply=Supplies[Supplier];
+    const double Half=powder::plant_valve_disc_half_thickness_m;
+    const double Speed=UE_DOUBLE_HALF_PI/Drive.travel_seconds;
+    const double Accel=Drive.torque_nm*Valve.power_fraction/Drive.inertia_kg_m2;
+    const double OpeningSpeed=FMath::Max(0.,double(Valve.omega_rad_s));
+    // The next in-order control upload precedes the next integration step.
+    const double ReverseSeconds=OpeningSpeed/Accel;
+    const double Peak=FMath::Min(UE_DOUBLE_HALF_PI,Valve.angle_rad+OpeningSpeed*(StepSeconds+.5*ReverseSeconds));
+    const FVector3d Centre(Supply.Gate.x,Supply.Gate.y,Supply.Gate.z);
+    const FVector3d Down=(Supply.Cells[0].B-Supply.Cells[0].A).GetSafeNormal();
+    for (int32 Id=0;Id<Tracks.Num();++Id) {
+        const auto& Track=Tracks[Id];
+        if (Track.Source!=Supplier || !Track.InThroat || Track.Passed ||
+            Track.State==EPassage::Unverified || Track.State==EPassage::Returned) continue;
+        const auto& V=Velocities[Id];
+        const FVector3d Velocity(V.x,V.y,V.z), Offset=Track.Previous-Centre;
+        if (Velocity.ContainsNaN()) return FClosingForecast();
+        const double DownSpeed=Velocity.Dot(Down);
+        if (!(DownSpeed>0)) continue;
+        const double R=ParticleRadii.empty()?Radius:ParticleRadii[Id];
+        const double Bore=Supply.Cells[0].RA-R;
+        const double X2=Offset.X*Offset.X;
+        if (Bore<=0 || Bore*Bore<=X2 || Supply.Gate.w*Supply.Gate.w<=X2) continue;
+        // Sections normal to the actual world-X shaft. The outer corner has
+        // lateral projection chord*cos(theta)+half*sin(theta), before grain clearance.
+        const double Chord=FMath::Sqrt(Supply.Gate.w*Supply.Gate.w-X2);
+        const double Envelope=FMath::Sqrt(Chord*Chord+Half*Half);
+        const double Wall=FMath::Sqrt(Bore*Bore-X2);
+        const double Side=Offset.Y>=0?1.:-1.;
+        auto Window=[&](double Lateral) {
+            if (Lateral-R<Half) return -1.;
+            const double Critical=FMath::Atan2(Half,Chord)+FMath::Acos(FMath::Clamp((Lateral-R)/Envelope,-1.,1.));
+            const double Stroke=Peak-Critical;
+            if (Stroke<0) return -1.;
+            const double Ramp=Speed/Accel;
+            const double Closing=Stroke<.5*Speed*Ramp?FMath::Sqrt(2.*Stroke/Accel):Stroke/Speed+.5*Ramp;
+            return StepSeconds+ReverseSeconds+Closing;
+        };
+        const double BoreWindow=Window(Wall);
+        if (BoreWindow<=0) continue;
+        const double Outward=Side*Velocity.Y;
+        const double Lateral=FMath::Clamp(Side*Offset.Y+Outward*BoreWindow,0.,Wall);
+        const double PathWindow=Window(Lateral);
+        if (PathWindow<=0) continue;
+        const double EdgeY=Chord*FMath::Cos(Peak)+Half*FMath::Sin(Peak)+R;
+        const double SideGap=EdgeY-Side*Offset.Y;
+        if (SideGap>0 && Outward<=0) continue;
+        const double SideTime=SideGap>0?SideGap/Outward:0.;
+        const FVector3d Lip(Offset.X,Side*EdgeY,Side*(Chord*FMath::Sin(Peak)-Half*FMath::Cos(Peak)));
+        const double DownTime=FMath::Max(0.,(Lip-Offset).Dot(Down)/DownSpeed);
+        const double Arrival=FMath::Max(SideTime,DownTime);
+        if (Arrival>PathWindow) continue;
+        if (Result.Count==0) {
+            Result.FirstId=Id;Result.WindowSeconds=PathWindow;Result.ArrivalSeconds=Arrival;
+        }
+        ++Result.Count;Result.Kg+=Mass.ForId(Id);
+    }
+    return Result;
+}
+
+void FPlantFeedPreparation::TrackPoweredGates(const std::vector<powder::Grain>& Positions,
+    const TArray<int32>& Sources, const std::vector<powder::PlantActuatorState>& Valves, double Time)
+{
+    if (!Powered || !State.Enabled || Supplies.Num()!=6 || !GeometryError.IsEmpty() || Time<=TrackTime) return;
+    if (Positions.size()!=Count || Sources.Num()!=int32(Count) || Valves.size()<6 ||
+        (!ParticleRadii.empty() && ParticleRadii.size()!=Count)) return;
+    const bool First = TrackTime < 0;
+    TrackTime = Time;
+    Tracks.SetNum(Sources.Num());
+    for (int32 Id=0; Id<Sources.Num(); ++Id) {
+        FTrack& Track=Tracks[Id];
+        Track.Source=Sources[Id];
+        if (!Supplies.IsValidIndex(Track.Source)) continue;
+        const auto& S=Supplies[Track.Source];
+        const auto& P=Positions[Id];
+        const FVector3d Position(P.x,P.y,P.z), Centre(S.Gate.x,S.Gate.y,S.Gate.z);
+        const FVector3d Offset=Position-Centre, Previous=Track.Previous-Centre;
+        Track.Previous=Position;
+        const FVector3d Direction=(S.Cells[0].B-S.Cells[0].A).GetSafeNormal();
+        const double Depth=Offset.Dot(Direction), Before=Previous.Dot(Direction);
+        const double R=ParticleRadii.empty()?Radius:ParticleRadii[Id];
+        const double Half=powder::plant_valve_disc_half_thickness_m;
+        // Fixed downstream witness past every orientation of this finite disc. A rotating
+        // plate alone cannot carry a stationary centre through this section of the bore.
+        const double Witness=FMath::Sqrt(S.Gate.w*S.Gate.w+Half*Half)+R;
+        const double Bore=FMath::Max(S.Cells[0].RA,S.Cells[0].RB)+R;
+        Track.InThroat=FMath::Abs(Depth)<=Witness && (Offset-Depth*Direction).SquaredLength()<=Bore*Bore;
+        if (First) {
+            Track.State=InSupplier(Track.Source,P)?EPassage::Upstream:EPassage::Unverified;
+            continue;
+        }
+        if (Track.State==EPassage::Unverified || Track.State==EPassage::Returned) continue;
+        auto Confirm=[&]() {
+            Track.Passed=true;
+            Track.State=EPassage::Passed;
+            if (TracePassage)
+                UE_LOG(LogTemp,Display,TEXT("GATE_PASS supplier=%d id=%d sim_s=%.9f angle_deg=%.6f xyz=(%.9f,%.9f,%.9f) depth=%.9f"),
+                    Track.Source,Id,Time,FMath::RadiansToDegrees(Valves[Track.Source].angle_rad),P.x,P.y,P.z,Depth);
+        };
+        if (Track.Passed) {
+            // Above the entire sweep, or back on the upstream side of a seated plate.
+            const bool Upstream=Depth < -Witness || (Valves[Track.Source].closed() && Offset.Z>=Half);
+            if (Upstream && InSupplier(Track.Source,P)) Track.State=EPassage::Returned;
+            continue;
+        }
+        if (Before<=Witness && Depth>Witness) {
+            const FVector3d Crossing=Previous+(Offset-Previous)*((Witness-Before)/(Depth-Before));
+            if ((Crossing-Witness*Direction).SquaredLength()<=Bore*Bore &&
+                SupplyPath(P)==Track.Source) {
+                Confirm();
+            } else Track.State=EPassage::Unverified;
+            continue;
+        }
+        if (!Track.InThroat) { Track.ClearDepth.Reset(); Track.State=EPassage::Upstream; continue; }
+        // Same inverse world-X rotation and finite cylinder distance as valve_contacts.
+        const double Angle=Valves[Track.Source].angle_rad;
+        const double Sin=FMath::Sin(Angle), Cos=FMath::Cos(Angle);
+        const double Y=Cos*Offset.Y+Sin*Offset.Z, Z=-Sin*Offset.Y+Cos*Offset.Z;
+        const double Dr=FMath::Sqrt(Offset.X*Offset.X+Y*Y)-S.Gate.w;
+        const double Dz=FMath::Abs(Z)-Half;
+        const double Distance=FMath::Sqrt(FMath::Square(FMath::Max(0.,Dr))+FMath::Square(FMath::Max(0.,Dz)))
+            +FMath::Min(0.,FMath::Max(Dr,Dz));
+        // GPU coordinates are floats in metres. Keep a resting contact at float precision.
+        const double Epsilon=2.*std::numeric_limits<float>::epsilon()*FMath::Max(1.,Centre.GetAbsMax());
+        const FVector3d LocalDirection(Direction.X,Cos*Direction.Y+Sin*Direction.Z,-Sin*Direction.Y+Cos*Direction.Z);
+        const bool Free=Depth>R && Distance>R+Epsilon &&
+            !MayMeetDisc(FVector3d(Offset.X,Y,Z),LocalDirection,S.Gate.w+R+Epsilon,Half+R+Epsilon);
+        if (Free) {
+            // Even beside the rotating rim, require net downstream travel in clear bore.
+            if (!Track.ClearDepth.IsSet()) Track.ClearDepth=Depth;
+            if (Depth>Before && Depth-Track.ClearDepth.GetValue()>=R && SupplyPath(P)==Track.Source) {
+                Confirm();
+                continue;
+            }
+        } else Track.ClearDepth.Reset();
+        Track.State=(Depth<0 || (Z>=0 && Distance<=R+Epsilon))?EPassage::Upstream:EPassage::Observing;
+    }
+}
+
+int32 FPlantFeedPreparation::SupplyPath(const powder::Grain& P,int32 Id) const
 {
     // The existing WH centre-of-particle boundary owns particles that have already entered the vessel.
     if(Mass.Classify(P)==EPlantMassRegion::Weighing)return INDEX_NONE;
     const FVector3d Point(P.x,P.y,P.z);
     for(int32 I=0;I<Supplies.Num();++I)
     {
+        if (Tracks.IsValidIndex(Id) && Tracks[Id].Source==I && !Tracks[Id].Passed) continue;
         const auto& S=Supplies[I];if(!S.Bounds.IsInsideOrOn(Point))continue;
         if(P.z>=S.Gate.z&&FMath::Square(double(P.x)-S.Gate.x)+FMath::Square(double(P.y)-S.Gate.y)<=FMath::Square(S.Gate.w+Radius))continue;
         for(const auto& C:S.Cells)
@@ -136,7 +316,17 @@ bool FPlantFeedPreparation::Evaluate(const std::vector<powder::Grain>& P,double 
     {
         const auto Region=Mass.Classify(P[I]);if(Region==EPlantMassRegion::Invalid)return Fail(TEXT("입자 좌표가 유효하지 않습니다."));
         if(Region==EPlantMassRegion::Weighing){Ids.Add(I);State.WeighingKg+=Mass.ForId(I);}
-        else if(const int32 Path=SupplyPath(P[I]);Path!=INDEX_NONE){State.SupplyResidualKg+=Mass.ForId(I);++State.SupplyResidualCount;++State.SupplyResidualByPath[Path];}
+        else if(const int32 Path=SupplyPath(P[I],I);Path!=INDEX_NONE){State.SupplyResidualKg+=Mass.ForId(I);++State.SupplyResidualCount;++State.SupplyResidualByPath[Path];}
+    }
+    for (const auto& Track:Tracks) {
+        if (Track.State==EPassage::Returned || Track.State==EPassage::Unverified)
+            return Fail(TEXT("공급 밸브 통과 이력과 현재 위치 불일치"));
+        if (Track.State==EPassage::Observing) {
+            ResetStability();
+            State.State=EPlantFeedPreparationState::WaitingSupplyResidual;
+            State.Reason=TEXT("공급 밸브 하류 진입 관찰 중 · 칭량 출구 열림 대기");
+            return false;
+        }
     }
     State.WeighingCount=Ids.Num();
     if(C.Suppliers||Applied)
@@ -171,7 +361,7 @@ void FPlantFeedPreparation::CountSupplyConnectors(const std::vector<powder::Grai
     for(size_t Id=0;Id<Positions.size();++Id){
         const auto& P=Positions[Id];
         if(Mass.Classify(P)==EPlantMassRegion::Invalid)return;
-        const int32 Source=SupplyPath(P);
+        const int32 Source=SupplyPath(P,int32(Id));
         if(Source>=0&&Source<6){++CountsAtSource[Source];Weights[Source]+=Mass.ForId(Id);}
     }
     for(int I=0;I<6;++I){Counts[I]=CountsAtSource[I];if(MassKg)MassKg[I]=Weights[I];}
@@ -180,6 +370,6 @@ int32 FPlantFeedPreparation::SupplyAInventory(const std::vector<powder::Grain>& 
 {
     if(!State.Enabled||!GeometryError.IsEmpty()||Positions.size()!=Count)return -1;
     int32 N=0;
-    for(const auto& P:Positions){if(Mass.Classify(P)==EPlantMassRegion::Invalid)return -1;if(SupplyPath(P)==Supplier)++N;}
+    for(int32 Id=0;Id<int32(Positions.size());++Id){const auto& P=Positions[Id];if(Mass.Classify(P)==EPlantMassRegion::Invalid)return -1;if(SupplyPath(P,Id)==Supplier)++N;}
     return N;
 }

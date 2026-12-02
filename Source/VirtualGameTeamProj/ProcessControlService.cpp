@@ -14,7 +14,7 @@ FString ParticleSettingsFile(){return FPaths::ProjectSavedDir()/TEXT("ProcessUI/
 bool SaveParticleCounts(const FString& Directory,const TArray<int32>& Counts){
  auto Json=MakeShared<FJsonObject>();Json->SetNumberField(TEXT("version"),1);Json->SetStringField(TEXT("data_directory"),Directory);TArray<TSharedPtr<FJsonValue>> Values;for(int32 N:Counts)Values.Add(MakeShared<FJsonValueNumber>(N));Json->SetArrayField(TEXT("counts"),Values);FString Text;FJsonSerializer::Serialize(Json,TJsonWriterFactory<>::Create(&Text));
  const FString Path=ParticleSettingsFile(),Temp=Path+TEXT(".tmp");IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path),true);
- return FFileHelper::SaveStringToFile(Text,*Temp,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)&&IFileManager::Get().Move(*Path,*Temp,true,true)==COPY_OK;
+ return FFileHelper::SaveStringToFile(Text,*Temp,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)&&IFileManager::Get().Move(*Path,*Temp,true,true);
 }
 }
 bool UProcessControlService::LoadParticleCounts(const FString& Directory,TArray<int32>& Counts){
@@ -39,7 +39,7 @@ bool UProcessControlService::Attach(APowderPlantTest* Actor)
 
 void UProcessControlService::Detach()
 {
-    WebLeaseId.Empty();WebLeaseUntil=0;
+    InvalidateScale();WebLeaseId.Empty();WebLeaseUntil=0;
     CancelAutomatic(TEXT("연결 해제로 자동 실행을 취소했습니다. 정지 적용 응답은 미확인입니다."));
     State.Disconnect(TEXT("연결이 해제되었습니다. 이전 명령 결과는 미확인입니다."));
     if(auto* Actor=Source.Get())Actor->ReleaseControl(this);
@@ -110,6 +110,7 @@ void UProcessControlService::Tick()
         }
     }
     else if(State.Connected){CancelAutomatic(TEXT("해석 Actor 연결 해제로 자동 실행을 취소했습니다."));State.Disconnect(TEXT("장비 연결이 끊겼습니다. 적용 결과를 확인할 수 없습니다."));}
+    if(ScaleStage!=EScaleStage::Idle&&!ScaleBlock(FPlatformTime::Seconds()).IsEmpty())InvalidateScale();
     const bool WasActive=AutoRun.State.Active;
     AutoRun.Tick(State,FPlatformTime::Seconds(),[this](EProcessCommand C,const FString& Id,double V){
         TGuardValue<bool> Dispatch(State.AutomationDispatch,true);
@@ -198,8 +199,13 @@ bool UProcessControlService::SetAutomaticBatchMode(EProcessBatchMode Mode,FStrin
  if(WebOwnsControl()&&!WebDispatch){Reason=LocalOperatorReason();return false;}
  if(AutoRun.State.Active||State.IsStopping()){Reason=TEXT("자동 실행·전체 정지 중 배치 설정 변경 불가");return false;}
  if(Mode!=EProcessBatchMode::Full&&Mode!=EProcessBatchMode::TargetMass&&Mode!=EProcessBatchMode::SequentialAB){Reason=TEXT("지원하지 않는 계량 모드");return false;}
- if(!AutoSettings.Entries.IsEmpty()){
+ const bool LeavingHopperSequence=!AutoSettings.Entries.IsEmpty();
+ if(LeavingHopperSequence){
   AutoSettings.Entries.Reset();AutoSettings.AdditiveEnabled=false;AutoSettings.AdditiveSupplier=2;AutoSettings.AdditiveScheduled=false;AutoSettings.AdditiveDelaySeconds=0;
+ }
+ if(LeavingHopperSequence||AutoSettings.BatchMode!=Mode||Mode==EProcessBatchMode::Full){
+  AutoSettings.RequiredTargetCounts.Init(0,RecipeMetadata.TargetCounts.Num());
+  RecipeMetadata.TargetCounts=AutoSettings.RequiredTargetCounts;
  }
  AutoSettings.BatchMode=Mode;AutoRun.Settings=AutoSettings;Reason.Empty();return true;
 }
@@ -212,6 +218,7 @@ bool UProcessControlService::SetAutomaticTargetMass(double TargetKg,double Toler
  if(!State.Connected||!S.SupplyABatch.Valid||S.Validity!=EPlantValueValidity::Valid){Reason=TEXT("실제 A 공급 가능량을 확인할 수 없습니다.");return false;}
  Reason=PlantDose::Validate(TargetKg,ToleranceKg,S.SourceKg(0),S.SupplyABatch.InventorySourceCount*S.SourceKg(0));
  if(!Reason.IsEmpty())return false;
+ if(AutoSettings.RequiredTargetCounts.IsValidIndex(0)){AutoSettings.RequiredTargetCounts[0]=0;RecipeMetadata.TargetCounts=AutoSettings.RequiredTargetCounts;}
  AutoSettings.TargetMassKg=TargetKg;AutoSettings.WeighingToleranceKg=ToleranceKg;AutoRun.Settings=AutoSettings;return true;
 }
 
@@ -224,6 +231,7 @@ bool UProcessControlService::SetAutomaticBTargetMass(double TargetKg,double Tole
  if(!State.Connected||!S.SupplyABatch.Valid||S.Validity!=EPlantValueValidity::Valid){Reason=TEXT("실제 B 공급 가능량 미확인");return false;}
  Reason=PlantDose::Validate(TargetKg,ToleranceKg,S.SourceKg(1),S.SequentialBatch.B.SourceCount*S.SourceKg(1));
  if(!Reason.IsEmpty())return false;
+ if(AutoSettings.RequiredTargetCounts.IsValidIndex(1)){AutoSettings.RequiredTargetCounts[1]=0;RecipeMetadata.TargetCounts=AutoSettings.RequiredTargetCounts;}
  AutoSettings.TargetMassBKg=TargetKg;AutoSettings.WeighingToleranceBKg=ToleranceKg;AutoRun.Settings=AutoSettings;return true;
 }
 
@@ -232,12 +240,12 @@ bool UProcessControlService::SetAutomaticAdditive(bool Enabled,int32 Supplier,bo
  if(WebOwnsControl()&&!WebDispatch){Reason=LocalOperatorReason();return false;}
  if(!AutoSettings.Entries.IsEmpty()){Reason=TEXT("호퍼 선택 순차 배치는 레시피의 원료 목록에서 변경하세요.");return false;}
  if(AutoRun.State.Active||State.IsStopping()){Reason=TEXT("진행 중인 배치의 첨가제 설정은 변경할 수 없습니다.");return false;}
- if(!Enabled){AutoSettings.AdditiveEnabled=false;AutoRun.Settings=AutoSettings;Reason.Empty();return true;}
+ if(!Enabled){if(AutoSettings.RequiredTargetCounts.IsValidIndex(2)){AutoSettings.RequiredTargetCounts[2]=0;RecipeMetadata.TargetCounts=AutoSettings.RequiredTargetCounts;}AutoSettings.AdditiveEnabled=false;AutoRun.Settings=AutoSettings;Reason.Empty();return true;}
  if(Supplier<2||Supplier>=6){Reason=TEXT("A·B와 중복되지 않는 첨가제 호퍼를 선택하세요.");return false;}
  if(!FMath::IsFinite(Delay)||Delay<0){Reason=TEXT("예약 시각 N은 유한한 0 이상 해석초여야 합니다.");return false;}
  if(Scheduled&&AutoSettings.MixingDurationSeconds>0&&Delay>=AutoSettings.MixingDurationSeconds){Reason=TEXT("예약 시각은 설정 혼합 종료보다 앞서야 합니다.");return false;}
  const auto& S=State.Snapshot;
- if(!State.Connected||S.Validity!=EPlantValueValidity::Valid||!S.SupplyABatch.Valid||!PlantPurgeFor(S,Supplier).Valid||!PlantBrakeFor(S,Supplier).Valid){Reason=TEXT("첨가제 재고·제동·공기 작업자 확인값이 없습니다.");return false;}
+ if(!State.Connected||S.Validity!=EPlantValueValidity::Valid||!S.SupplyABatch.Valid||!PlantPurgeFor(S,Supplier).Valid||!PlantDoseValveReady(S,Supplier)){Reason=TEXT("첨가제 재고·공급 밸브·공기 작업자 확인값이 없습니다.");return false;}
  Reason=PlantDose::Validate(TargetKg,ToleranceKg,S.SourceKg(Supplier),S.SequentialBatch.Materials.IsValidIndex(Supplier)?S.SequentialBatch.Materials[Supplier].SourceCount*S.SourceKg(Supplier):0);
  if(!Reason.IsEmpty()){Reason=TEXT("첨가제 C: ")+Reason;return false;}
  if(Supplier!=2){
@@ -250,13 +258,35 @@ bool UProcessControlService::SetAutomaticAdditive(bool Enabled,int32 Supplier,bo
   }
   R.AdditiveEnabled=true;R.Scheduled=Scheduled;R.DelaySeconds=Scheduled?Delay:0;return ApplyRecipe(R,Reason);
  }
+ if(AutoSettings.RequiredTargetCounts.IsValidIndex(2)){AutoSettings.RequiredTargetCounts[2]=0;RecipeMetadata.TargetCounts=AutoSettings.RequiredTargetCounts;}
  AutoSettings.AdditiveEnabled=true;AutoSettings.AdditiveSupplier=Supplier;AutoSettings.AdditiveScheduled=Scheduled;
  AutoSettings.AdditiveTargetKg=TargetKg;AutoSettings.AdditiveToleranceKg=ToleranceKg;AutoSettings.AdditiveDelaySeconds=Scheduled?Delay:0;
  AutoRun.Settings=AutoSettings;return true;
 }
 
 bool UProcessControlService::ResumeAutomaticBatch(){if(WebOwnsControl()&&!WebDispatch)return false;Tick();if(WebDispatch&&!WebOwnsControl())return false;return AutoRun.Recover(State,FPlatformTime::Seconds());}
-FString UProcessControlService::CheckAutomaticBatch(){Tick();auto Why=AutoRun.CanRecover(State,FPlatformTime::Seconds());AutoRun.State.RecoveryReason=Why.IsEmpty()?TEXT("배치 이력 확인 · 명시적인 배치 재개를 기다립니다."):Why;return AutoRun.State.RecoveryReason;}
+FString UProcessControlService::RecoveryReviewKey() const
+{
+ const auto& A=AutoRun.State;const auto& M=State;const auto& P=M.Snapshot;
+ return FString::Printf(TEXT("%s|%s|%s|%lld|%lld|%lld|%.17g|%lld"),*A.RunId.ToString(),*M.StopRequest.ToString(),*M.LastRequest.ToString(),M.Connection,P.Epoch,P.RequestedControlRevision,P.PhysicalSeconds,P.Recovery.AcceptedRevision);
+}
+FString UProcessControlService::RecordRecoveryReview(double Now)
+{
+    const FString Why=AutoRun.CanRecover(State,Now);
+    ReviewedRecoveryKey=Why.IsEmpty()?RecoveryReviewKey():FString();
+    return Why;
+}
+bool UProcessControlService::RecoveryPlanReviewed() const
+{
+    return !ReviewedRecoveryKey.IsEmpty() && ReviewedRecoveryKey==RecoveryReviewKey();
+}
+FString UProcessControlService::CheckAutomaticBatch()
+{
+    Tick();
+    const FString Why=RecordRecoveryReview(FPlatformTime::Seconds());
+    AutoRun.State.RecoveryReason=Why.IsEmpty()?TEXT("배치 이력 확인 · 명시적인 배치 재개를 기다립니다."):Why;
+    return AutoRun.State.RecoveryReason;
+}
 void UProcessControlService::AbandonAutomaticBatch(){if(WebOwnsControl()&&!WebDispatch)return;const auto Stop=RequestForEpoch(FGuid::NewGuid(),State.Snapshot.Epoch,TEXT("plant"),EProcessCommand::StopAll,0);if(Stop.Status==EProcessCommandStatus::Rejected)return;AutoRun.State.RecoveryAbandoned=true;AutoRun.State.RecoveryPending=false;AutoRun.State.RecoveryReason=TEXT("배치 중단 · 이력 보존 · 새 배치는 초기화 필요");}
 
 FProcessCommandRecord UProcessControlService::RequestTransferReceiverPressure(FGuid Id,int64 Epoch,int64 TransferId,double Pa,FGuid ExpectedBatch,FString ExpectedLease)
@@ -359,7 +389,11 @@ FProcessCommandRecord UProcessControlService::RequestStagePressure(FGuid Id,int6
 bool UProcessControlService::ApplyParticleCounts(const TArray<int32>& Counts,FString& Reason){
  check(IsInGameThread());auto* Actor=Source.Get();
  if(!Actor){Reason=TEXT("연결된 설비가 없습니다.");return false;}
- if(WebOwnsControl()){Reason=LocalOperatorReason();return false;}
+ if(WebOwnsControl()&&!WebDispatch){Reason=LocalOperatorReason();return false;}
+ Reason=ParticleChargeReason();if(!Reason.IsEmpty())return false;
+ if(Counts.Num()!=Actor->GetInitialParticleCounts().Num()||Counts.ContainsByPredicate([](int32 N){return N<0||N>100000;})){
+  Reason=TEXT("호퍼별 0~100,000개 정수가 필요합니다.");return false;
+ }
  if(!Actor->SetInitialParticleCounts(Counts,Reason))return false;
  // The actor reset changes the epoch and cancels old pending/automatic operations.
  AutoRun.Cancel(TEXT("입자 수 변경으로 초기화했습니다."));State.AutomationActive=false;

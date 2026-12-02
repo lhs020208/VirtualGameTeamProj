@@ -27,7 +27,7 @@ bool UProcessControlService::ApplyRecipe(const FProcessRecipe& R,FString& Reason
  }
  Reason=ProcessRecipe::Validate(R);if(!Reason.IsEmpty())return false;
  // Validate everything before assigning. Never Tick, Request, access the worker or issue RPM here.
- auto Next=AutoSettings;Next.RequiredDiametersMm=R.DiameterMm;Next.BatchMode=R.Mode;Next.TargetMassKg=R.TargetAKg;Next.WeighingToleranceKg=R.ToleranceAKg;
+ auto Next=AutoSettings;Next.RequiredTargetCounts=R.TargetCounts;Next.RequiredDiametersMm=R.DiameterMm;Next.BatchMode=R.Mode;Next.TargetMassKg=R.TargetAKg;Next.WeighingToleranceKg=R.ToleranceAKg;
  Next.TargetMassBKg=R.TargetBKg;Next.WeighingToleranceBKg=R.ToleranceBKg;Next.AdditiveEnabled=R.AdditiveEnabled;
  Next.AdditiveSupplier=2;Next.AdditiveTargetKg=R.TargetCKg;Next.AdditiveToleranceKg=R.ToleranceCKg;
  Next.AdditiveScheduled=R.Scheduled;Next.AdditiveDelaySeconds=R.DelaySeconds;Next.TargetMixerRPM=R.TargetRPM;Next.MixingDurationSeconds=R.MixingSeconds;
@@ -45,11 +45,19 @@ bool UProcessControlService::ApplyRecipe(const FProcessRecipe& R,FString& Reason
  return true;
 }
 
-FString UProcessControlService::NewChargeReason() const
+FString UProcessControlService::ParticleChargeReason() const
 {
  if(!Source.IsValid()||!State.Connected)return TEXT("해석 Actor 연결 대기");
- if(AutoRun.State.Active||AutoRun.State.RecoveryPending||State.AutomationActive||State.IsStopping())return TEXT("실행 또는 복구할 배치가 있습니다.");
+ if(AutoRun.State.Active||AutoRun.State.RecoveryPending||State.AutomationActive||State.IsStopping())return TEXT("실행 또는 복구할 배치가 있습니다. 완료하거나 전체 정지 후 배치 포기를 확인하세요.");
  if(State.Snapshot.Execution!=EPlantExecutionState::Paused||State.StopStage!=EProcessStopStage::Complete)return TEXT("전체 정지가 확인된 뒤 새 장입이 가능합니다.");
+ const auto& P=State.Snapshot;
+ const double Age=FPlatformTime::Seconds()-P.PublishedWallSeconds;
+ if(P.Validity!=EPlantValueValidity::Valid||Age<0||Age>2||!P.Error.IsEmpty())return TEXT("최신 설비 상태를 확인하세요.");
+ return FString();
+}
+FString UProcessControlService::NewChargeReason() const
+{
+ const FString Block=ParticleChargeReason();if(!Block.IsEmpty())return Block;
  if(RecipeRevision<=0)return TEXT("먼저 입자 설정을 포함한 레시피를 적용하세요.");
  return FString();
 }

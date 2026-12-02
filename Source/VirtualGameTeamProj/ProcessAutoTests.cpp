@@ -133,6 +133,44 @@ bool FAutoCancel::RunTest(const FString&){
  return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMotorDoseCancelClosing,"ProcessUI.MotorDose.CancelWhileClosing",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FMotorDoseCancelClosing::RunTest(const FString&)
+{
+ FAutoFixture F;
+ F.Start();if(!TestTrue(TEXT("fixture entered supply"),F.Until(EProcessAutoStage::Feeding)))return false;
+ auto& S=F.M.Snapshot;
+ F.A.State.Stage=EProcessAutoStage::CloseA;
+ S.ValveActuators.SetNum(8);
+ auto& Valve=S.ValveActuators[0];Valve.Closed=false;Valve.Open=false;Valve.AngleDegrees=2;
+ F.Tick();
+ TestTrue(TEXT("2 degrees holds closure"),F.A.State.Stage==EProcessAutoStage::CloseA);
+ TestFalse(TEXT("WH remains closed"),F.M.Snapshot.RequestedHopperOpen);
+ F.A.Cancel(TEXT("operator stop during closure"));F.M.AutomationActive=false;
+ auto Stop=F.M.Submit(FGuid::NewGuid(),1,TEXT("plant"),EProcessCommand::StopAll,0,F.Now,F.Transport);
+ F.Tick();TestTrue(TEXT("stop waiting for physical closure"),F.M.History[Stop.RequestId].IsPending());
+ F.M.Snapshot.ValveActuators[0]=FPlantValveActuatorSnapshot();
+ for(int I=0;I<10;++I)F.Tick();
+ TestTrue(TEXT("stop confirms pause after endpoint"),F.M.History[Stop.RequestId].Status==EProcessCommandStatus::Applied);
+ F.M.Submit(FGuid::NewGuid(),1,TEXT("plant"),EProcessCommand::Resume,1,F.Now,F.Transport);F.Tick();
+ const int Sent=F.Sent.Num();for(int I=0;I<10;++I)F.Tick();
+ TestEqual(TEXT("calculation alone does not reopen valves"),F.Sent.Num(),Sent);
+ TestFalse(TEXT("WH outlet still closed"),F.M.Snapshot.RequestedHopperOpen);
+ for(bool Trip:{false,true}){
+  FAutoFixture Fault;Fault.Start();Fault.Until(EProcessAutoStage::Feeding);
+  Fault.A.State.Stage=EProcessAutoStage::CloseA;
+  Fault.M.Snapshot.ValveActuators.SetNum(8);
+  Fault.M.Snapshot.ValveActuators[0].Closed=false;
+  Fault.M.Snapshot.ValveActuators[0].Tripped=Trip;
+  if(!Trip)Fault.M.Snapshot.PublishedWallSeconds=Fault.Now-100;
+  Fault.A.Tick(Fault.M,Fault.Now,Fault.Send);
+  TestTrue(TEXT("stale data or overloaded drive routes to stop"),Fault.A.State.Stage==EProcessAutoStage::Stopping);
+  TestTrue(TEXT("specific reason retained"),Fault.A.State.Reason.Contains(Trip?TEXT("과부하"):TEXT("최신")));
+  for(const auto& Call:Fault.Sent)
+   TestFalse(TEXT("no WH opening on fault"),Call.C==EProcessCommand::Valve&&Call.Id==TEXT("weigher")&&Call.V!=0);
+ }
+ return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAutoMixerSafety,"ProcessUI.AutoA.MixerClosureAndCancellation",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FAutoMixerSafety::RunTest(const FString&){
  for(int Mode=0;Mode<3;++Mode){FAutoFixture F;F.Start();auto& S=F.M.Snapshot;

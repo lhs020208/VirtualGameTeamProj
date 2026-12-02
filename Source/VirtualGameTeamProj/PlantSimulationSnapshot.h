@@ -526,6 +526,16 @@ inline const FPlantSupplyAPurgeSnapshot& PlantPurgeFor(const FPlantSimulationSna
 inline FPlantSupplyAPurgeSnapshot& PlantPurgeFor(FPlantSimulationSnapshot& S,int32 I){check(I>=0&&I<6); switch(I){case 0:return S.SupplyAPurge;case 1:return S.SupplyBPurge;case 2:return S.SupplyCPurge;case 3:return S.SupplyDPurge;case 4:return S.SupplyEPurge;default:return S.SupplyFPurge;}}
 inline const FPlantFeedBrakeSnapshot& PlantBrakeFor(const FPlantSimulationSnapshot& S,int32 I){check(I>=0&&I<6); switch(I){case 0:return S.SupplyABrake;case 1:return S.SupplyBBrake;case 2:return S.SupplyCBrake;case 3:return S.SupplyDBrake;case 4:return S.SupplyEBrake;default:return S.SupplyFBrake;}}
 
+// The closed end switch is independent of the command bitmap.
+inline bool PlantDoseValveReady(const FPlantSimulationSnapshot& S,int32 I)
+{
+ if(I<0||I>=6)return false;
+ if(S.ValveActuators.IsEmpty())return PlantBrakeFor(S,I).Supported&&PlantBrakeFor(S,I).Valid;
+ if(!S.DoseCutoff.Supported||S.ValveActuators.Num()!=8)return false;
+ const auto& V=S.ValveActuators[I];
+ return V.Closed&&!V.Open&&!V.Tripped&&FMath::IsFinite(V.AngleDegrees)&&FMath::IsFinite(V.AngularSpeedDegrees);
+}
+
 template<typename Predicate>
 inline bool AnyPlantPurge(const FPlantSimulationSnapshot& S,Predicate Matches)
 {

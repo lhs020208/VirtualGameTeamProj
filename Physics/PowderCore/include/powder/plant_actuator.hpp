@@ -4,6 +4,7 @@
 #include <initializer_list>
 #include <stdexcept>
 namespace powder {
+constexpr float plant_valve_disc_half_thickness_m = .003f;
 // Representative electric quarter-turn gearbox, not the installed pneumatic unit.
 // Valpes ER PLUS: ER10.X0B.G00 10 Nm/15 W/11 s; ER100.90B.G00 100 Nm/45 W/24 s.
 // Inertia, servo droop, contact stiffness and protection delay are explicit trial assumptions.

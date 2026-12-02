@@ -1,5 +1,5 @@
 // Recipe configuration only. The native service revalidates the complete JSON authoritatively.
-export const batchKinds=['recipe_list','recipe_load','recipe_save','recipe_apply','recipe_charge','batch_start','batch_check','batch_resume','batch_abandon'];
+export const batchKinds=['recipe_list','recipe_load','recipe_save','recipe_apply','recipe_charge','particle_charge','scale_zero','scale_load','scale_remove','scale_finish','scale_cancel','batch_start','batch_check','batch_resume','batch_abandon'];
 export const readKinds=['recipe_list','recipe_load'];
 export const isBatch=k=>batchKinds.includes(k);
 export const emptyRecipe=()=>({schema:'virtual-game-team.batch-recipe',version:2,name:'',mode:'a_full',units:{mass:'kg',time:'simulation_s',speed:'rpm',pressure:'Pa_g'},feed_order:['supply-a'],materials:[{hopper_id:'supply-a',display_name:'원료 A',target_kg:0,tolerance_kg:0}],mixing:{target_rpm:0,duration_s:0},additive:{enabled:false,hopper_id:'supply-c',scheduled:false,delay_s:0},hopper_pressure_targets:{supply_to_weighing:{'supply-common':500,weigher:-500,receiver:0},weighing_to_receiver:{'supply-common':0,weigher:500,receiver:-1000}}});
@@ -74,7 +74,8 @@ export function validateBatchCommand(c){
  if(['recipe_save','recipe_apply'].includes(c.kind))decodeRecipe(c.recipe_json);
  if(c.kind==='recipe_load'&&!c.file_id)throw Error('목록에서 불러올 레시피 선택 필요');
  if(c.kind==='recipe_save'&&c.file_id&&(!c.confirm||!c.file_version))throw Error('덮어쓰기 대상·버전·명시적 확인 필요');
- if(['recipe_apply','recipe_charge','batch_start'].includes(c.kind)&&(!/^(0|[1-9]\d{0,18})$/.test(c.recipe_revision??'')||!c.recipe_fingerprint))throw Error('현재 적용 설정 버전 확인 필요');
+ if(c.kind==='particle_charge'&&(!Array.isArray(c.counts)||c.counts.length!==6||!c.counts.every(n=>Number.isInteger(n)&&n>=0&&n<=100000)))throw Error('A~F별 0~100,000개 정수를 입력하세요.');
+ if(['recipe_apply','recipe_charge','particle_charge','batch_start'].includes(c.kind)&&(!/^(0|[1-9]\d{0,18})$/.test(c.recipe_revision??'')||!c.recipe_fingerprint))throw Error('현재 적용 설정 버전 확인 필요');
  if(['batch_check','batch_resume','batch_abandon'].includes(c.kind)&&!c.batch_id)throw Error('대상 배치 확인 필요');
  if(c.kind==='batch_resume'&&!c.check_token)throw Error('명시적 배치 상태 확인 필요');
  if(c.kind==='batch_abandon'&&!c.confirm)throw Error('대상 배치 포기 확인 필요');return true;

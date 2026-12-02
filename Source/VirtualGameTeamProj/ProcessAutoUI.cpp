@@ -11,7 +11,7 @@ void UProcessControlUI::StartAutomaticA()
  if(Is3D())return;if(auto* S=Service.Get()){S->StartAutomaticA();Refresh();}
 }
 void UProcessControlUI::CheckBatchRecovery(){if(!Is3D())if(auto* S=Service.Get()){S->CheckAutomaticBatch();RememberRecoveryCheck();Refresh();}}
-void UProcessControlUI::ResumeBatchRecovery(){if(!Is3D())if(auto* S=Service.Get()){S->ResumeAutomaticBatch();Refresh();}}
+void UProcessControlUI::ResumeBatchRecovery(){if(!Is3D()&&RecoveryCheckCurrent())if(auto* S=Service.Get()){S->ResumeAutomaticBatch();Refresh();}}
 void UProcessControlUI::AbandonBatchRecovery(){if(!Is3D())if(auto* S=Service.Get()){S->AbandonAutomaticBatch();Refresh();}}
 void UProcessControlUI::RefreshAutomatic()
 {
@@ -131,14 +131,15 @@ void UProcessControlUI::RefreshAutomatic()
   if(A.MixerStoppedSimulationSeconds>=0)Body+=FString::Printf(TEXT("정지 적용 %.9f초 · 시간 도달 이후 정지까지 %.6f초\n"),A.MixerStoppedSimulationSeconds,A.MixingStopOverrunSeconds);
   if(A.BatchMode!=EProcessBatchMode::Full){
    Body+=FString::Printf(TEXT("목표 %.6f g ± %.6f g (계량 허용 오차)\n차단 추정 %.6f g · 최근 증가분 %.6f g 포함\n"),A.TargetMassKg*1000,A.WeighingToleranceKg*1000,A.CutoffEstimatedKg*1000,A.CutoffLeadKg*1000);
-   Body+=FString::Printf(TEXT("제동 후 배출 예상 %.6f g (현재 입자 위치·속도 기반)\n"),A.CutoffDrainableKg*1000.);
+   if(Same&&!Snapshot.ValveActuators.IsEmpty())Body+=FString::Printf(TEXT("전동 밸브 닫힘 중 예상 통과 %.6f g (통과율·남은 개도 기반)\n"),A.CutoffDrainableKg*1000.);
+   else Body+=FString::Printf(TEXT("제동 후 배출 예상 %.6f g (현재 입자 위치·속도 기반)\n"),A.CutoffDrainableKg*1000.);
    if(Same&&Snapshot.SupplyABrake.Supported){const auto& Brake=PlantBrakeFor(Snapshot,A.ActiveSupplier);
     Body+=FString::Printf(TEXT("해석용 제동 피더: %s · 게이트 점유 %d개 · 보호 보류 %d회\n"),!Brake.Valid?TEXT("미확인"):(Brake.Applied?TEXT("제동 적용"):TEXT("해제")),Brake.GateOccupancyCount,Brake.GuardDeferrals);
    }
    if(A.FinalDoseSimulationSeconds>=0)Body+=FString::Printf(TEXT("작업자 최종 계량 %.6f g · 차이 %+.6f g · %s\n"),A.FinalDoseKg*1000,(A.FinalDoseKg-A.TargetMassKg)*1000,A.DoseFinalized?TEXT("허용 범위 내 확정"):TEXT("계량 범위 벗어남 · 출구 개방 금지"));
    else Body+=TEXT("최종 계량 미확정 · 차단 추정은 확정 계량값이 아닙니다.\n");
    if(Same&&B.SupplyCloseRequestedSeconds>=0&&B.SupplyClosedSeconds<0)Body+=FString::Printf(TEXT("공급 실제 닫힘 미확인 · 작업자 요청 %.6f초 이후 추가 통과 %+.6f g (관찰 중)\n"),B.SupplyCloseRequestedSeconds,B.ClosingExtraKg*1000);
-   if(Same&&B.SupplyClosedSeconds>=0)Body+=FString::Printf(TEXT("공급 닫기 작업자 접수 %.6f초 → 실제 닫힘 %.6f초\n그 사이 추가 통과 %+.6f g · 상류 남은 양 %.6f g\n"),B.SupplyCloseRequestedSeconds,B.SupplyClosedSeconds,B.ClosingExtraKg*1000,B.InventorySourceCount*Snapshot.ModelParticleMassKg*1000);
+   if(Same&&B.SupplyClosedSeconds>=0)Body+=FString::Printf(TEXT("공급 닫기 작업자 접수 %.6f초 → 실제 닫힘 %.6f초\n그 사이 추가 통과 %+.6f g · 상류 남은 양 %.6f g\n"),B.SupplyCloseRequestedSeconds,B.SupplyClosedSeconds,B.ClosingExtraKg*1000,B.InventorySourceCount*Snapshot.SourceKg(A.ActiveSupplier)*1000);
   }
   if(Same&&B.Valid)Body+=FString::Printf(TEXT("현재 공급호퍼 %d개 · 연결부 %d개 · 칭량 %d개\n"),B.InventorySourceCount,B.ConnectorCount,B.WeighingCount);
   else Body+=TEXT("초기화·연결 변경 · 이전 배치 결과 무효\n");

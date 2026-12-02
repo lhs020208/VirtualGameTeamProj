@@ -96,7 +96,12 @@ bool FProcessOperatorEditing::RunTest(const FString&)
  S.Recovery.Materials[0].Source=5;S.Recovery.Materials[0].SupplyConnector=3;S.Recovery.Materials[0].Weighing=2;
  UI->Refresh();TestTrue(TEXT("unreviewed quantities marked checking"),Text(TEXT("OperatorSummary")).Contains(TEXT("확인 중")));
  TestTrue(TEXT("fixture passes real recovery validator"),Service->AutoRun.CanRecover(M,FPlatformTime::Seconds()).IsEmpty());
- UI->RememberRecoveryCheck();UI->Refresh();TestTrue(TEXT("successful check removes contradictory needs-check title"),Text(TEXT("OperatorStage")).Contains(TEXT("상태 확인 완료")));
+ auto* Resume=CastChecked<UButton>(W->GetWidgetFromName(TEXT("ResumeBatch")));
+ TestFalse(TEXT("unreviewed resume disabled"),Resume->GetIsEnabled());
+ UI->RememberRecoveryCheck();UI->Refresh();
+ TestTrue(TEXT("explicit check enables actual resume control"),Resume->GetIsEnabled());
+ TestTrue(TEXT("movement names connector and count"),Text(TEXT("OperatorActionHint")).Contains(TEXT("A 연결부 → WH-101 · 남은 3개")));
+ TestTrue(TEXT("successful check removes contradictory needs-check title"),Text(TEXT("OperatorStage")).Contains(TEXT("상태 확인 완료")));
  TestFalse(TEXT("checked title no longer asks for check"),Text(TEXT("OperatorStage")).Contains(TEXT("상태 확인 필요")));
  TestTrue(TEXT("remaining supply includes connector material"),Text(TEXT("OperatorSummary")).Contains(TEXT("남은 공급 1 g")));
  ++S.Sequence;S.PublishedWallSeconds=FPlatformTime::Seconds();UI->Refresh();TestTrue(TEXT("new publication of same paused state keeps review"),Text(TEXT("OperatorStage")).Contains(TEXT("확인 완료")));

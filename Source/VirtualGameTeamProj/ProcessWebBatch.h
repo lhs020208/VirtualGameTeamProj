@@ -15,7 +15,6 @@ public:
  static bool ReadOnly(const FString& Kind);
  static FString RecipeFingerprint(const UProcessControlService& S);
  FString Reason(const FString& Kind,UProcessControlService& S,double Now) const;
- FString RecoveryKey(const UProcessControlService& S) const;
  bool Checked(const UProcessControlService& S) const;
  void Execute(const ProcessWebCommands::FCommand& C,UProcessControlService& S,ProcessWebCommands::FResult& R);
  TSharedPtr<FJsonObject> Describe(UProcessControlService& S,double Now);

@@ -182,7 +182,11 @@ bool FProcessControlMachine::Matches(const FProcessCommandRecord& R) const
     {
         const bool Want=R.Value!=0;
         const int32 VI=IsSupplier(R.EquipmentId)?R.EquipmentId[7]-TCHAR('a'):R.EquipmentId==TEXT("weigher")?Snapshot.RequestedSuppliers.Num():Snapshot.RequestedSuppliers.Num()+1;
-        if(Snapshot.ValveActuators.IsValidIndex(VI)){const auto& V=Snapshot.ValveActuators[VI];if(V.Tripped||!(Want?V.Open:V.Closed))return false;}
+        if(Snapshot.ValveActuators.IsValidIndex(VI)){const auto& V=Snapshot.ValveActuators[VI];if(V.Tripped)return false;
+            const auto& D=Snapshot.DoseCutoff;
+            const bool MeteredPass=Want&&IsSupplier(R.EquipmentId)&&D.Valid&&D.Triggered&&!D.Cancelled&&D.OpenedSeconds>=0&&D.Supplier==VI&&
+                D.Epoch==R.Epoch&&D.RequestId==R.RequestId&&D.ArmRevision==R.Revision;
+            if(!(Want?V.Open:V.Closed)&&!MeteredPass)return false;}
         if (IsSupplier(R.EquipmentId))
         {
             const int32 I=R.EquipmentId[7]-TCHAR('a');
@@ -408,7 +412,9 @@ void FProcessControlMachine::Observe(const FPlantSimulationSnapshot& State, doub
             if(State.ValveActuators.IsValidIndex(VI)){const auto& V=State.ValveActuators[VI];
                 if(V.Tripped){R.Status=EProcessCommandStatus::Failed;R.Message=TEXT("밸브 과부하 정지 · 하중 제거 후 반대 방향 요청 또는 초기화 필요");continue;}
                 if(State.Execution==EPlantExecutionState::Running&&State.PhysicalSeconds-R.MotionStartSeconds<60&&(!R.PreparedOpening||State.FeedPreparation.State==EPlantFeedPreparationState::Opened))R.Deadline=Now+CommandTimeoutSeconds;
-                R.Message=FString::Printf(TEXT("실제 축 회전 대기 · %.1f° / 90° · %.2f Nm"),V.AngleDegrees,V.MotorTorqueNm);
+                R.Message=IsSupplier(R.EquipmentId)&&!R.Value?
+                    FString::Printf(TEXT("공급 %c 닫는 중 %.1f° · 닫힘 끝 위치 확인 중"),TCHAR('A'+VI),V.AngleDegrees):
+                    FString::Printf(TEXT("실제 축 회전 대기 · %.1f° / 90° · %.2f Nm"),V.AngleDegrees,V.MotorTorqueNm);
             }
         }
         if(State.Sequence>R.BaselineSequence && (R.SpeedRun>0||State.ProcessedControlRevision>=R.Revision) && Matches(R))

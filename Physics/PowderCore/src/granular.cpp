@@ -165,7 +165,7 @@ struct GranularGPU::Impl {
   for(int j=0;j<valveCount;++j){auto g=upload[int(upload[5].x)+2*j];const auto& v=g.w>.06f?c.large_valve:c.small_valve;
    upload.push_back({v.torque_nm,v.electrical_w,1.57079632679f/v.travel_seconds,v.inertia_kg_m2});
    upload.push_back({0,0,0,v.supply_fraction});upload.push_back({0,0,0,0});upload.push_back({0,0,v.trip_seconds,0});
-   upload.push_back({v.voltage,v.stiffness_n_m,v.damping_ratio,v.holding_nm});upload.push_back({v.external_torque_nm,.003f,0,0});
+   upload.push_back({v.voltage,v.stiffness_n_m,v.damping_ratio,v.holding_nm});upload.push_back({v.external_torque_nm,plant_valve_disc_half_thickness_m,0,0});
   }
   valve_scratch=upload.size();upload[5].w=float(valve_scratch);valve_header=upload[5];upload.resize(upload.size()+size_t(c.count)*(valveCount+1));
   kernels[17]=api.clCreateKernel(program,"valve_contacts",&err);check(err,"valve contacts kernel");

@@ -70,7 +70,7 @@ void UProcessControlUI::BuildRecipeControls(UCanvasPanel* Root)
  for(int32 I=0;I<6;++I){
   Input(*FString::Printf(TEXT("GrainDiameter%d"),I),*FString::Printf(TEXT("공급 %c · 새 장입 입자 지름 (mm)"),'A'+I));
  }
- auto* NewCharge=Button(TEXT("NewParticleCharge"),TEXT("적용한 지름으로 새 장입 · 전체 정지 후"));
+ auto* NewCharge=Button(TEXT("NewParticleCharge"),TEXT("초기 장입 설정 열기"));
  P->AddChildToVerticalBox(NewCharge);NewCharge->OnClicked.AddDynamic(this,&UProcessControlUI::NewParticleCharge);
  Input(TEXT("RecipeName"),TEXT("편집 레시피 이름"));
  auto* Mode=W->WidgetTree->ConstructWidget<UComboBoxString>(UComboBoxString::StaticClass(),TEXT("RecipeMode"));for(const TCHAR* V:Modes)Mode->AddOption(V);Mode->OnSelectionChanged.AddDynamic(this,&UProcessControlUI::RecipeModeChanged);P->AddChildToVerticalBox(Mode)->SetPadding(FMargin(0,4));
@@ -128,7 +128,7 @@ void UProcessControlUI::CloseRecipes(){RecipeOpen=false;Refresh();}
 void UProcessControlUI::RecipeModeChanged(FString,ESelectInfo::Type){if(!RecipeFilling){SyncGrainTargets();RecipeDirty=true;RefreshRecipeControls();}}
 void UProcessControlUI::RecipeSelectionChanged(FString,ESelectInfo::Type){if(RecipeFilling)return;if(auto* W=Widget.Get())if(auto* C=Cast<UCheckBox>(W->GetWidgetFromName(TEXT("RecipeOverwriteConfirm"))))C->SetIsChecked(false);}
 void UProcessControlUI::NewParticleCharge(){
- if(auto* S=Service.Get()){if(S->LoadNewCharge(RecipeMessage))RecipeMessage=TEXT("적용 지름으로 새 장입을 시작했습니다.");Refresh();}
+ if(!Is3D()&&!ParticleSettingsOpen)ToggleParticleSettings();
 }
 void UProcessControlUI::SyncGrainTargets(const FProcessRecipe* Loading)
 {
@@ -312,7 +312,7 @@ void UProcessControlUI::RefreshRecipeControls()
  const bool Edit=!S->WebOwnsControl()&&!S->AutoRun.State.Active&&!S->State.AutomationActive&&!S->State.IsStopping();auto* M=Cast<UComboBoxString>(W->GetWidgetFromName(TEXT("RecipeMode")));
  for(int I=0;I<6;++I)if(auto* V=W->GetWidgetFromName(FName(*FString::Printf(TEXT("GrainDiameter%d"),I))))V->SetIsEnabled(Edit);
  if(auto* V=W->GetWidgetFromName(TEXT("NewParticleCharge"))){
-  const FString Why=S->NewChargeReason();V->SetIsEnabled(Edit&&!RecipeDirty&&Why.IsEmpty());V->SetToolTipText(FText::FromString(RecipeDirty?TEXT("레시피를 먼저 적용하세요."):Why));
+  V->SetIsEnabled(true);V->SetToolTipText(FText::FromString(TEXT("편집한 지름은 레시피 적용 후 새 장입에 반영됩니다.")));
  }
  const int Mode=M?M->GetSelectedIndex():-1;const bool AB=Mode==2,C=AB&&Checked(W,TEXT("RecipeAdditiveEnabled")),Scheduled=(C||Mode==3)&&Checked(W,TEXT("RecipeScheduled"));
  for(int I=0;I<6;++I)if(auto* Field=W->GetWidgetFromName(FName(*FString::Printf(TEXT("RecipeSourcePressure%d"),I))))Field->SetIsEnabled(Edit);
