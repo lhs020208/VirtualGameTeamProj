@@ -38,7 +38,7 @@ s=replace(s,'FFileHelper::SaveStringToFile(Result,',r'''Result.RemoveFromEnd(TEX
 p.write_text(s,encoding='utf-8')
 # Reuse the tested launcher/timer policy, but redirect all outputs and input overrides.
 launcher=(root/'Scripts/demo_unreal.py').read_text(encoding='utf-8')
-launcher=replace(launcher,"out=root/'Docs/Demo20261119'","out=root/'Docs/DemoScale200k'")
+launcher=replace(launcher,"out=root/'LocalArtifacts/Docs/Demo20261119'","out=root/'LocalArtifacts/Docs/DemoScale200k'")
 launcher=replace(launcher,"if len(sys.argv)>4:args+=['-ExecCmds='+sys.argv[4]]","if len(sys.argv)>4:args+=['-ExecCmds='+sys.argv[4]]\n        if label.startswith('scaled_'):args+=['-ScaleChargePath='+str(root/'Intermediate/DemoScale200k/charge_200k.csv')]\n        if label.startswith('visual_'):args+=['-ScaleCopies=10']")
 launcher=replace(launcher,"subprocess.run([sys.executable,str(root/'Scripts/demo_stage.py')],check=True)","# Already staged and instrumented; do not replace benchmark sources.")
 # Launcher lives in Scripts for stable root lookup; it never installs its module.

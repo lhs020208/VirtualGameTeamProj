@@ -47,11 +47,11 @@ export function validateEnvelope(e) {
   }
   function metrics(ms) {
     if(!ms || typeof ms!=='object' || Array.isArray(ms) || Object.keys(ms).length>32) throw Error('상태 항목 형식 오류');
-    for(const m of Object.values(ms)) {
+    for(const [key,m] of Object.entries(ms)) {
       if(!m || !units.has(m.unit) || !VALIDITIES.includes(m.validity) || !string(m.reason) || !string(m.source,128) || !(m.value===null || finite(m.value))) throw Error('상태 수치·단위·유효성 오류');
       if(m.validity!=='valid' && m.value!==null) throw Error('미확인 값은 null이어야 함');
       if(m.validity==='valid' && m.value===null) throw Error('유효값 누락');
-      if(m.unit==='kg'&&m.value!==null&&m.value<0)throw Error('음수 질량 오류');
+      if(m.unit==='kg'&&key!=='load_cell'&&m.value!==null&&m.value<0)throw Error('음수 질량 오류');
       if(m.value!==null && ['particles','bool'].includes(m.unit) && (!Number.isSafeInteger(m.value) || m.value<0 || (m.unit==='bool'&&m.value>1))) throw Error('입자 수·밸브 형식 오류');
     }
   }
@@ -95,7 +95,7 @@ export function operatorNumber(n,digits=2){
  return new Intl.NumberFormat('ko-KR',{maximumFractionDigits:digits,useGrouping:false}).format(n||0);
 }
 export function displayMetric(m,{mass=false,key=''}={}) {
-  const kg=mass&&m?.value>=1;const unit=mass?(kg?'kg':'g'):m?.unit==='Pa(g)'?'kPa(g)':m?.unit==='Pa'?'kPa':m?.unit==='m3/s'?'m³/s':m?.unit==='particles'?'개':m?.unit==='rpm'?'RPM':m?.unit==='deg'?'°':m?.unit==='Nm'?'N·m':m?.unit==='s'?'초':m?.unit??'';
+  const kg=mass&&Math.abs(m?.value)>=1;const unit=mass?(kg?'kg':'g'):m?.unit==='Pa(g)'?'kPa(g)':m?.unit==='Pa'?'kPa':m?.unit==='m3/s'?'m³/s':m?.unit==='particles'?'개':m?.unit==='rpm'?'RPM':m?.unit==='deg'?'°':m?.unit==='Nm'?'N·m':m?.unit==='s'?'초':m?.unit??'';
   if(!m || m.validity!=='valid' || m.value===null)return {text:({unknown:'미확인',initializing:'준비 중',stale:'오래된 값',source_missing:'미연결',unsupported:'미지원',error:'오류',not_computed:'미산출'})[m?.validity]??'미확인',unit};
   if(m.unit==='bool' && key==='motor_trip')return {text:m.value?'과부하 정지':'정상',unit:''};
   if(m.unit==='bool')return {text:m.value?'열림':'닫힘',unit:''};

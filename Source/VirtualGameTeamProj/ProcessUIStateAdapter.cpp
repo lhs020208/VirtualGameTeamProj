@@ -125,11 +125,27 @@ void PrepareReadOnlyPanel(UUserWidget* W)
     HideUnavailableControls(W);
 }
 
+FString ValveCaption(const FProcessEquipmentSnapshot& S)
+{
+    if (!S.HasValveActuator)
+        return S.ValveAppliedOpen.Validity!=EPlantValueValidity::Valid?TEXT("미확인"):S.ValveAppliedOpen.Value!=0?TEXT("열림"):TEXT("닫힘");
+    const auto& V=S.ValveActuator;
+    if (V.Tripped || V.Open || V.Closed) return PlantValveStatus(V);
+    const TCHAR* Motion=V.AngularSpeedDegrees<0?(S.MeteredClosing?TEXT("계량을 위해 닫는 중"):TEXT("닫는 중")):
+        V.AngularSpeedDegrees>0?TEXT("여는 중"):TEXT("중간 위치");
+    return FString::Printf(TEXT("%s %.1f°"),Motion,V.AngleDegrees);
+}
+
 FString TileText(const FProcessEquipmentSnapshot& S)
 {
-    if(S.EquipmentId==TEXT("weigher"))
-        return TEXT("현재 담긴 양\n")+UProcessUIStateAdapter::FormatMass(S.CurrentMass)+
-            (S.ValveAppliedOpen.Validity==EPlantValueValidity::Valid?(S.ValveAppliedOpen.Value!=0?TEXT("\n밸브 열림"):TEXT("\n밸브 닫힘")):TEXT(""));
+    if(S.EquipmentId==TEXT("weigher") && S.Validity==EPlantValueValidity::Valid)
+    {
+        const FString Count=S.RegionParticleCount.Validity==EPlantValueValidity::Valid
+            ? FString::Printf(TEXT("%d개"),int32(S.RegionParticleCount.Value)):FString(TEXT("개수 미확인"));
+        return TEXT("로드셀 ")+ProcessDisplay::LoadCell(S.WeighingLoadCell.Kg,S.WeighingLoadCell.Validity==EPlantValueValidity::Valid)
+            +TEXT("\n")+Count+TEXT(" · ")+UProcessUIStateAdapter::FormatMass(S.CurrentMass)
+            +TEXT("\n밸브 ")+ValveCaption(S);
+    }
 
     switch (S.Validity)
     {
@@ -143,9 +159,9 @@ FString TileText(const FProcessEquipmentSnapshot& S)
     }
     if (S.EquipmentId == TEXT("mixer"))
         return S.AppliedRPM.Validity == EPlantValueValidity::Valid ? TEXT("계산 적용\n")+ProcessDisplay::Number(S.AppliedRPM.Value)+TEXT(" RPM") : TEXT("회전수\n확인 대기");
-    const TCHAR* Valve = S.ValveAppliedOpen.Value != 0 ? TEXT("열림") : TEXT("닫힘");
+    const FString Valve=ValveCaption(S);
     return S.InitialParticleCount.Validity == EPlantValueValidity::Valid && S.InitialParticleCount.Value == 0 ?
-        FString::Printf(TEXT("밸브 %s\n초기 0개"), Valve) : FString::Printf(TEXT("밸브\n%s"), Valve);
+        FString::Printf(TEXT("밸브 %s\n초기 0개"), *Valve) : FString::Printf(TEXT("밸브\n%s"), *Valve);
 }
 
 FProcessStateValue Value(double Number, const TCHAR* Unit, EPlantValueValidity Validity)
@@ -197,6 +213,7 @@ FProcessEquipmentSnapshot UProcessUIStateAdapter::BuildEquipment(const FString& 
     if(Id==TEXT("supply-f")){R.SupplyFPurge=S->SupplyFPurge;if(Validity!=EPlantValueValidity::Valid)R.SupplyFPurge.Valid=false;}
     if(Id==TEXT("weigher")||Id==TEXT("receiver"))
     {
+        if(Id==TEXT("weigher")){R.WeighingLoadCell=S->WeighingLoadCell;if(Validity!=EPlantValueValidity::Valid)R.WeighingLoadCell.Validity=Validity;}
         R.CurrentMass=Id==TEXT("weigher")?S->WeighingMass:S->ReceiverMass;R.Transfer=S->Transfer;
         if(Validity==EPlantValueValidity::Valid)R.FeedPreparation=S->FeedPreparation;
         if(Validity!=EPlantValueValidity::Valid){R.CurrentMass.Validity=Validity;R.Transfer.Validity=Validity;}
@@ -214,7 +231,9 @@ FProcessEquipmentSnapshot UProcessUIStateAdapter::BuildEquipment(const FString& 
     R.SimulationTime = Value(S->PhysicalSeconds, TEXT("s"), Validity);
     int32 ValveIndex=ProcessPlantBinding::SupplierIndex(Id);if(Id==TEXT("weigher"))ValveIndex=S->RequestedSuppliers.Num();if(Id==TEXT("receiver"))ValveIndex=S->RequestedSuppliers.Num()+1;
     if(Id==TEXT("mixer"))R.MixerDrive=S->MixerDrive;
-    if(S->ValveActuators.IsValidIndex(ValveIndex)){R.HasValveActuator=true;R.ValveActuator=S->ValveActuators[ValveIndex];}
+    if(S->ValveActuators.IsValidIndex(ValveIndex)){R.HasValveActuator=true;R.ValveActuator=S->ValveActuators[ValveIndex];
+        R.MeteredClosing=PlantMeteredClosing(*S,ValveIndex);
+    }
     if (Id.StartsWith(TEXT("supply-")))
     {
         const int32 Index = Id[7] - TCHAR('a');
@@ -311,7 +330,9 @@ void UProcessUIStateAdapter::Format(const FProcessEquipmentSnapshot& S, FText& S
     }
     Status = FText::FromString(FString::Printf(TEXT("%s\n시뮬레이션 시간 %.4f초"), ExecutionText(S.Execution), S.SimulationTime.Value));
     if(S.EquipmentId==TEXT("weigher")||S.EquipmentId==TEXT("receiver"))
-        Quantity=FText::FromString(FormatMass(S.CurrentMass)+TEXT("\n모델 기준 · 배치 환산 없음"));
+        Quantity=FText::FromString(S.EquipmentId==TEXT("weigher")
+            ? TEXT("입자 집계  ")+FormatMass(S.CurrentMass)+(S.RegionParticleCount.Validity==EPlantValueValidity::Valid?FString::Printf(TEXT(" · %d개"),int32(S.RegionParticleCount.Value)):FString())+TEXT("\n가상 로드셀  ")+ProcessDisplay::LoadCell(S.WeighingLoadCell.Kg,S.WeighingLoadCell.Validity==EPlantValueValidity::Valid)
+            : FormatMass(S.CurrentMass)+TEXT("\n모델 기준 · 배치 환산 없음"));
     else if(ProcessPlantBinding::SupplierIndex(S.EquipmentId)>=0)
         Quantity=FText::FromString(FormatMass(S.CurrentMass)+(S.InitialParticleCount.Validity==EPlantValueValidity::Valid&&S.InitialParticleCount.Value==0?TEXT("\n장입 원료 없음"):TEXT("\n현재 상류 모델 질량")));
     else if (S.RegionParticleCount.Validity == EPlantValueValidity::Valid)

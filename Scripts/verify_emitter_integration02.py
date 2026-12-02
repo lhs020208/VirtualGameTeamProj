@@ -57,4 +57,4 @@ except Exception:
  report['error']=traceback.format_exc();u.log_error(report['error'])
 finally:
  for a in actors:u.get_editor_subsystem(u.EditorActorSubsystem).destroy_actor(a)
- Path('D:/GitHub/VirtualGameTeamProj/Docs/DEM/emitter_integration02/verification.json').write_text(json.dumps(report,indent=2))
+ Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/DEM/emitter_integration02/verification.json').write_text(json.dumps(report,indent=2))

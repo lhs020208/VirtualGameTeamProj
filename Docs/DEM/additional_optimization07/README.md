@@ -41,12 +41,12 @@ RTX 4060 Ti, 5만 입자, 각 경로 2회 중앙값:
 
 첫 실행의 인수 설정 API 호출은 기존 28,888,200회, 최적화 2,627,287회였다. 최적화에서는 26,267,213회를 캐시로 생략했다(약 90.9%). GPU dispatch 횟수 감소를 의미하지 않는다. 제출/guard 대기 시간이 함께 감소했지만 각 변경의 개별 기여는 이 비교만으로 구분하지 않는다.
 
-네 실행 모두 초기 불변량과 최종 기록의 기하 검사를 통과했다. 기본값은 작업 08의 조합 검증 전까지 OFF이며 `-GrainKernelOptimize`로 선택할 수 있다. [원본 측정](comparison/measurement.json).
+네 실행 모두 초기 불변량과 최종 기록의 기하 검사를 통과했다. 기본값은 작업 08의 조합 검증 전까지 OFF이며 `-GrainKernelOptimize`로 선택할 수 있다. [원본 측정](../../../LocalArtifacts/Docs/DEM/additional_optimization07/comparison/measurement.json).
 
 ## 30초 연장 및 회귀 검사
 
 최적화 경로 1회에서 시뮬레이션 30.00187526s, 평균 **0.312361배속**을 기록했다. 마지막 저장 위치는 29.80987526s이며, 최대 겹침/반지름 0.06277595, 벽 침투 4.467e-08m, 날개 침투 2.995e-08m로 기준(0.1, 0.0001m, 0.0001m)을 통과했다.
 
-관련 코어 시험 **6/6** 통과. [연장 실행](extended30/measurement.json), [코어 기록](core_tests.log), [보존 자산 확인](frozen_check.json). 이 결과는 현재 5만 대표 입자 테스트 혼합기에서의 결과이며 실제 미세입자 전체·최종 공정 성능 인증은 아니다.
+관련 코어 시험 **6/6** 통과. [연장 실행](../../../LocalArtifacts/Docs/DEM/additional_optimization07/extended30/measurement.json), [코어 기록](../../../LocalArtifacts/Docs/DEM/additional_optimization07/core_tests.log), [보존 자산 확인](../../../LocalArtifacts/Docs/DEM/additional_optimization07/frozen_check.json). 이 결과는 현재 5만 대표 입자 테스트 혼합기에서의 결과이며 실제 미세입자 전체·최종 공정 성능 인증은 아니다.
 
-언리얼 Development 빌드 성공(기존 색상 float 변환 경고 유지). `-GrainKernelOptimize` 활성화 자동화 **19/19** 통과. [언리얼 기록](tests/index.json), [검증 해시](validation.json).
+언리얼 Development 빌드 성공(기존 색상 float 변환 경고 유지). `-GrainKernelOptimize` 활성화 자동화 **19/19** 통과. [언리얼 기록](../../../LocalArtifacts/Docs/DEM/additional_optimization07/tests/index.json), [검증 해시](../../../LocalArtifacts/Docs/DEM/additional_optimization07/validation.json).

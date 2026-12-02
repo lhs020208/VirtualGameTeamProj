@@ -33,6 +33,12 @@ function render(){
   if(changed||(!edited&&document.activeElement!==input))input.value=applied[i]??'';
   comparisons[i].textContent=w?.charge_comparison?.[i]??'현재 장입·재고·목표 확인 대기';
  });
+ const mode=el('charge-mode');
+ if(changed||!edited)mode.value=w?.simulation_mode??'';
+ const whyMode=reason('plant','particle_charge',0);
+ mode.disabled=!!whyMode;
+ el('charge-model').textContent=(w?.common_diameter_mm?'모델 공통 지름 '+Number(w.common_diameter_mm.toFixed(4))+' mm':'모델 공통 지름 확인 대기')
+  +' · 목표 개수와 g는 배치 레시피에서 설정하세요.';
  const counts=draft(),sum=a=>a.reduce((n,v)=>n+v,0)+'개';
  el('charge-total').textContent='편집 합계 '+(counts?sum(counts):'확인 필요')+' · 적용 합계 '+(applied.includes(null)?'미확인':sum(applied));
  const record=ctx.records.find(r=>r.request_id===receipt);
@@ -53,9 +59,10 @@ async function issue(kind,extra={}){
  finally{sending=false;render();}
 }
 el('open-charge').onclick=()=>{el('charge-panel').open=true;el('charge-panel').scrollIntoView({block:'start'});};
+el('charge-mode').onchange=()=>{edited=true;render();};
 el('charge-clear').onclick=()=>{edited=true;for(const input of inputs)input.value='0';render();};
 el('charge-apply').onclick=()=>{
- const {w}=state(),counts=draft();if(w&&counts&&!el('charge-apply').disabled)issue('particle_charge',{counts,recipe_revision:w.recipe_revision,recipe_fingerprint:w.recipe_fingerprint});
+ const {w}=state(),counts=draft();if(w&&counts&&!el('charge-apply').disabled)issue('particle_charge',{counts,...(el('charge-mode').value?{simulation_mode:el('charge-mode').value}:{}),recipe_revision:w.recipe_revision,recipe_fingerprint:w.recipe_fingerprint});
 };
 el('scale-advance').onclick=()=>{const {w}=state();if(steps.has(w?.scale_next)&&!el('scale-advance').disabled)issue(w.scale_next);};
 el('scale-cancel').onclick=()=>issue('scale_cancel');

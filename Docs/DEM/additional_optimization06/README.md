@@ -46,12 +46,12 @@ RTX 4060 Ti, 초기 5만 입자, 두 경로 각 2회:
 
 읽기 CPU 비용은 약 28% 감소했지만 전체 처리속도 차이는 약 0.08%로 유의한 성능 이득으로 판단하지 않는다. 새 읽기 시간은 비차단 요청/완료 확인 CPU 비용이며 전체 전송 지연과는 다르다. 이 장면의 주 병목이 전송·표시라고 볼 근거는 없다. 기본 OFF를 유지하고 작업 08에서 조합/기본값을 결정한다.
 
-네 실행 모두 고정 초기 SHA, 수량·그룹·질량·유한값 및 최종 기록의 겹침/벽·날개 침투 검사를 통과했다. [원본 비교 결과](comparison/measurement.json).
+네 실행 모두 고정 초기 SHA, 수량·그룹·질량·유한값 및 최종 기록의 겹침/벽·날개 침투 검사를 통과했다. [원본 비교 결과](../../../LocalArtifacts/Docs/DEM/additional_optimization06/comparison/measurement.json).
 
 ## 30초 연장 실행 및 회귀 검사
 
 비동기 경로 1회: 시뮬레이션 30.01462526s, 평균 **0.251664배속**. 초기 불변량과 최종 기록의 기하 검사 통과. 마지막 위치 기록은 30.01462526s이며, 최대 겹침/반지름 0.04671072, 벽 침투 5.224e-08m, 날개 침투 2.747e-08m였다. 기준은 각각 0.1, 0.0001m, 0.0001m이다.
 
-관련 코어 회귀 검사 **5/5** 통과. [연장 측정](extended30/measurement.json), [코어 기록](core_tests.log), [보존 자산 검사](frozen_check.json).
+관련 코어 회귀 검사 **5/5** 통과. [연장 측정](../../../LocalArtifacts/Docs/DEM/additional_optimization06/extended30/measurement.json), [코어 기록](../../../LocalArtifacts/Docs/DEM/additional_optimization06/core_tests.log), [보존 자산 검사](../../../LocalArtifacts/Docs/DEM/additional_optimization06/frozen_check.json).
 
-언리얼 Development 빌드 성공(기존 색상 float 변환 경고 유지). `-GrainStream`을 켠 언리얼 자동화 **19/19** 통과. [자동화 기록](tests/index.json), [검증 해시](validation.json).
+언리얼 Development 빌드 성공(기존 색상 float 변환 경고 유지). `-GrainStream`을 켠 언리얼 자동화 **19/19** 통과. [자동화 기록](../../../LocalArtifacts/Docs/DEM/additional_optimization06/tests/index.json), [검증 해시](../../../LocalArtifacts/Docs/DEM/additional_optimization06/validation.json).

@@ -1,7 +1,7 @@
 from pathlib import Path
 import csv,json,hashlib
 import sys
-root=Path(__file__).resolve().parents[1];out=Path(sys.argv[1]) if len(sys.argv)>1 else root/'Docs/DEM/optimization12/final'
+root=Path(__file__).resolve().parents[1];out=Path(sys.argv[1]) if len(sys.argv)>1 else root/'LocalArtifacts/Docs/DEM/optimization12/final'
 a=json.loads((out/'acceptance.json').read_text())
 for name,digest in a['source_sha256'].items():assert hashlib.sha256((root/name).read_bytes()).hexdigest()==digest
 extra={}

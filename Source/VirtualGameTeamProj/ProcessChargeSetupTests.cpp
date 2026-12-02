@@ -44,7 +44,7 @@ bool FChargeSetupTest::RunTest(const FString&)
  S.RequestedSuppliers.Init(false,6);S.InitialSupplierCounts.Init(0,6);S.InitialSupplierCounts[3]=100;S.TotalParticleCount=100;S.EquipmentOnly=false;S.AppliedRPMValid=true;
  S.SupplyABatch.Valid=S.SupplyABatch.Supported=true;S.SequentialBatch.Materials.SetNum(6);
  auto& D=S.SequentialBatch.Materials[3];D.InitialCount=D.SourceCount=100;
- S.SupplierParticleMassKg.Init(ProcessRecipe::GrainKg(4),6);S.ModelParticleMassKg=S.SourceKg(3);
+ S.SupplierParticleMassKg.Init(ProcessRecipe::GrainKg(4),6);S.ModelParticleMassKg=S.SourceKg(3);S.ModelDiameterMm=4;
  S.WeighingMass.Validity=S.PipeMass.Validity=S.ReceiverMass.Validity=EPlantValueValidity::Valid;
  S.SupplyAPurge.Valid=S.SupplyAPurge.Supported=S.SupplyDPurge.Valid=S.SupplyDPurge.Supported=true;
  S.DoseCutoff.Supported=S.FeedPreparation.Enabled=S.MixerFeed.Supported=S.MixerFeed.Valid=true;
@@ -76,9 +76,9 @@ bool FChargeSetupTest::RunTest(const FString&)
  TestTrue(TEXT("stock not target"),Text(TEXT("ChargeComparison3")).Contains(TEXT("처음 담을 양 100개 · 현재 재고 100개 · 이번 배치에서 보낼 양 60개")));
  UI->ClearParticleDraft();TestTrue(TEXT("clear changes only draft"),S.InitialSupplierCounts[3]==100&&Service->GetAppliedRecipe().TargetCounts[3]==60);
  auto NewGrain=Recipe;NewGrain.DiameterMm[3]=2;NewGrain.Entries[0].TargetKg=60*ProcessRecipe::GrainKg(2);
- TestTrue(TEXT("new diameter config only"),Service->ApplyRecipe(NewGrain,Why));
- TestTrue(TEXT("pending diameter keeps inventory mass"),Service->ChargeComparison(3,FPlatformTime::Seconds()).Contains(TEXT("장입 지름 4 mm · 2 mm 새 장입 시 적용"))&&S.SourceKg(3)==ProcessRecipe::GrainKg(4));
- Service->ApplyRecipe(Recipe,Why);
+ TestFalse(TEXT("different stored diameter requires an explicit conversion"),Service->ApplyRecipe(NewGrain,Why));
+ TestTrue(TEXT("rejection preserves current mass, inventory and applied goal"),S.SourceKg(3)==ProcessRecipe::GrainKg(4)&&S.InitialSupplierCounts[3]==100&&Service->GetAppliedRecipe().DiameterMm[3]==4&&Service->GetAppliedRecipe().TargetCounts[3]==60);
+ TestTrue(TEXT("converted common diameter recipe accepted"),Service->ApplyRecipe(Recipe,Why));
  D.SourceCount=40;Frame(TEXT("short"));
  TestTrue(TEXT("admission uses present stock"),Service->AutoRun.CanStart(M,FPlatformTime::Seconds()).Contains(TEXT("목표 60개 / 현재 40개")));
  TestTrue(TEXT("start reason in native widget"),Text(TEXT("OperatorActionHint")).Contains(TEXT("목표 60개 / 현재 40개")));

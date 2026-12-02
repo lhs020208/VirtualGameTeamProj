@@ -46,5 +46,5 @@ record=dict(compiler='NVIDIA OpenCL compiler CL-38566155; frozen PTX 9.3, sm_89'
             transformations=['OpenCL global offset is zero','graph angle supplied from a device array; unchanged host accumulation'],
             source='Intermediate/CUDA/generated/plant_preprocess.cpp',
             regeneration=['python -B Scripts/cuda_generate_kernels.py','python -B Scripts/cuda_opencl_inspect.py','python -B Scripts/cuda_prepare_ptx.py'])
-(root/'Docs/CUDA20261118/ptx_provenance.json').write_text(json.dumps(record,indent=2))
+(root/'LocalArtifacts/Docs/CUDA20261118/ptx_provenance.json').write_text(json.dumps(record,indent=2))
 print(target,len(ptx))

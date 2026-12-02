@@ -26,7 +26,7 @@ export function validateCommand(c){
  else if(k==='purge_pressure')valid=purge(e)&&u==='kPa(g)'&&v>=0&&v<=1;
  if(!valid)throw Error('지원하지 않는 대상·명령·단위 또는 범위 밖 입력입니다. 값은 보정하지 않습니다.');return c;
 }
-export const fingerprint=c=>JSON.stringify([c.run_id,c.epoch,c.equipment,c.kind,c.value,c.unit,c.recipe_json,c.file_id,c.file_version,c.recipe_revision,c.recipe_fingerprint,c.batch_id,c.check_token,c.confirm,c.transfer_id,c.stage_token,c.supplier_id,c.mix_run,c.counts]);
+export const fingerprint=c=>JSON.stringify([c.run_id,c.epoch,c.equipment,c.kind,c.value,c.unit,c.recipe_json,c.file_id,c.file_version,c.recipe_revision,c.recipe_fingerprint,c.batch_id,c.check_token,c.confirm,c.transfer_id,c.stage_token,c.supplier_id,c.mix_run,c.counts,c.simulation_mode]);
 export function commandReason(packet,control,equipment,kind,value=0){
  if(!packet||packet.connection?.status!=='connected')return '언리얼 연결 없음 · 연결 설정을 확인하세요.';
  if(packet.data_stale||packet.envelope?.snapshot?.validity!=='valid')return '최신 공정 데이터 대기 · 갱신 후 다시 확인하세요.';

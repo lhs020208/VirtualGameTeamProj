@@ -41,7 +41,7 @@ FString UProcessControlService::ChargeComparison(int32 I,double Now) const
  FString Row=FString::Printf(TEXT("%c · 처음 담을 양 %s · 현재 재고 %s · 이번 배치에서 보낼 양 %s"),'A'+I,*Count(Initial),*Count(Stock),*Goal);
  if(LoadedKg>0)Row+=TEXT(" · 장입 지름 ")+ProcessDisplay::Number(2000.*std::cbrt(LoadedKg/(1200.*4.*UE_DOUBLE_PI/3.)))+TEXT(" mm");
  if(RecipeMm>0&&(LoadedKg<=0||FMath::Abs(LoadedKg-Grain)>1e-13))
-  Row+=TEXT(" · ")+ProcessDisplay::Number(RecipeMm)+TEXT(" mm 새 장입 시 적용");
+  Row+=TEXT(" · ")+ProcessDisplay::Number(RecipeMm)+TEXT(" mm 레시피 · 모델 공통 지름으로 목표 환산 필요");
  return Row;
 }
 

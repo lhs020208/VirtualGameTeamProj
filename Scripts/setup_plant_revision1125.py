@@ -7,7 +7,7 @@ part nor a physics input. The original .blend is never saved or edited.
 import unreal as u,json,re
 from pathlib import Path
 project=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))
-doc=project/'Docs/PlantRevision1125';tmp=project/'Intermediate/Plant1125'
+doc=project/'LocalArtifacts/Docs/PlantRevision1125';tmp=project/'Intermediate/Plant1125'
 root='/Game/ProcessPlant_20261111_LowPoly';dest=root+'/Revision1125'
 es=u.get_editor_subsystem(u.EditorActorSubsystem);ls=u.get_editor_subsystem(u.LevelEditorSubsystem)
 world=u.get_editor_subsystem(u.UnrealEditorSubsystem).get_editor_world()

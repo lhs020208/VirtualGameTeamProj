@@ -2,7 +2,7 @@
 import numpy as np,struct,json,time
 from collections import defaultdict
 from pathlib import Path
-root=Path(__file__).resolve().parents[1];src=root/'SourceAssets/ProcessPlantPhysics';dst=root/'Docs/ProcessPlantPhysics/optimization3000/spatial';dst.mkdir(exist_ok=True)
+root=Path(__file__).resolve().parents[1];src=root/'SourceAssets/ProcessPlantPhysics';dst=root/'LocalArtifacts/Docs/ProcessPlantPhysics/optimization3000/spatial';dst.mkdir(exist_ok=True)
 f=(src/'runtime.plant').read_bytes();d=np.frombuffer(f,dtype='<f4',offset=4).reshape(-1,4);h=.1;r=.00125;origin=d[2,:3].astype(float);dims=np.ceil((d[3,:3]-origin)/h).astype(int);bins=defaultdict(list);stack=[int(d[0,0])];leaves=[]
 while stack:
  at=stack.pop();lo,hi=d[at:at+2]

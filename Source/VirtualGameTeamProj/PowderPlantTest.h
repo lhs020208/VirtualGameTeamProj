@@ -3,6 +3,7 @@
 #include "GameFramework/Actor.h"
 #include "PlantSimulationSnapshot.h"
 #include "ProcessControlTypes.h"
+#include "PlantSimulationMode.h"
 #include "PowderPlantTest.generated.h"
 class UInstancedStaticMeshComponent;
 class APlantVisibilityController;
@@ -103,6 +104,8 @@ public:
  // Independent initial charge. Changing it resets the run, never rewrites a recipe/CSV.
  UPROPERTY(EditAnywhere,Category="Plant|Particles") bool OverrideParticleCounts=false;
  UPROPERTY(EditAnywhere,Category="Plant|Particles") TArray<int32> InitialParticleCountsOverride;
+ UPROPERTY(VisibleAnywhere,BlueprintReadOnly,Category="Plant|Particles") EPlantSimulationMode SimulationMode=EPlantSimulationMode::Formal;
+ UFUNCTION(BlueprintCallable,Category="Plant|Particles") bool SetParticleSimulationSettings(const TArray<int32>& Counts,EPlantSimulationMode Mode,FString& Reason);
  UFUNCTION(BlueprintCallable,Category="Plant|Particles") bool SetInitialParticleCounts(const TArray<int32>& Counts,FString& Reason);
  UFUNCTION(BlueprintPure,Category="Plant|Particles") TArray<int32> GetInitialParticleCounts() const {return InitialSupplierCounts;}
  UPROPERTY(VisibleAnywhere,Category="Plant|Status") int32 ParticleCount=0;

@@ -1,7 +1,7 @@
 from PIL import Image,ImageDraw,ImageFont
 from pathlib import Path
 import json
-O=Path('Docs/ProcessPlant_20261110_LowPoly/Followup_20261110/Screenshots');font='C:/Windows/Fonts/malgun.ttf';f=ImageFont.truetype(font,24);small=ImageFont.truetype(font,20)
+O=Path('LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/Followup_20261110/Screenshots');font='C:/Windows/Fonts/malgun.ttf';f=ImageFont.truetype(font,24);small=ImageFont.truetype(font,20)
 info={
 '00_overview':('전체 설비 | 최종 잔류 910개만 표시 (혼합기 내부 19,090개는 생략)','B관 1 / 칭량 261 / 수취→혼합 648 | 모든 입자 직경 4mm 유지',[]),
 '01_B_context':('B 공급 연결관 | B 1개 | P101B_RigidRoute_ID44','SI 좌표(m): (0.306216, 1.400075, 2.021507) | 원은 가려진 기록 위치',[(800,500,45)]),

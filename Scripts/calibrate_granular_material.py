@@ -6,7 +6,7 @@ only screens a candidate grid for the supplied reference-rig observations.
 """
 import csv,json,math,sys
 from pathlib import Path
-root=Path('D:/GitHub/VirtualGameTeamProj/Docs/DEM/optimization45')
+root=Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/DEM/optimization45')
 measurements=Path(sys.argv[1]) if len(sys.argv)>1 else root/'material_measurements.csv'
 output=root/'material_calibration.json'
 rows=list(csv.DictReader(measurements.open(encoding='utf-8-sig'))) if measurements.exists() else []

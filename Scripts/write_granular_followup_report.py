@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 root=Path('D:/GitHub/VirtualGameTeamProj')
-out=root/'Docs/DEM/optimization_followup'
+out=root/'LocalArtifacts/Docs/DEM/optimization_followup'
 a=json.loads((out/'audit.json').read_text())
 b,c,d=(a['cases'][x] for x in ('before','after','long50'))
 text=f'''# GPU 입자 추가 최적화 및 연장 검증
@@ -51,6 +51,6 @@ text=f'''# GPU 입자 추가 최적화 및 연장 검증
 재현 자료: `optimization_followup/audit.json`, 각 실행의 `trace.csv`, `final.bin`, `timing.json`, `ctest.log`, `unreal_build.log`. 비교 전 바이너리는 Saved/granular_followup_baseline.exe, 해시는 baseline_hash.txt.
 '''
 name='GPU입자_추가최적화_및_연장검증.md'
-(root/'Docs/DEM'/name).write_text(text,encoding='utf-8')
+(root/'LocalArtifacts/Docs/DEM'/name).write_text(text,encoding='utf-8')
 Path('D:/GitHub/가상현실게임',name).write_text(text,encoding='utf-8')
 print(text)

@@ -3,7 +3,7 @@ import json, hashlib
 from pathlib import Path
 import unreal as u
 ROOT='/Game/ProcessPlant_20261029'
-OUT=Path('D:/GitHub/VirtualGameTeamProj/Docs/ProcessPlant_20261029')
+OUT=Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/ProcessPlant_20261029')
 levels=u.get_editor_subsystem(u.LevelEditorSubsystem)
 assert levels.load_level(ROOT+'/L_ProcessPlant_Assembly_Display')
 world=u.get_editor_subsystem(u.UnrealEditorSubsystem).get_editor_world()

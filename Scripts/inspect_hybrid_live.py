@@ -13,5 +13,5 @@ location=p+u.Vector(8,28,7)
 camera.set_actor_location(location,False,False)
 camera.set_actor_rotation(u.MathLibrary.find_look_at_rotation(location,p),False)
 report={k:a.get_editor_property(k) for k in ['particle_count','physical_seconds','actual_rate','data_directory','fixed_dt','contact_iterations','error']}
-Path('D:/GitHub/VirtualGameTeamProj/Docs/ProcessPlantPhysics/hybrid/optimization/live.json').write_text(json.dumps(report,indent=2))
+Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/ProcessPlantPhysics/hybrid/optimization/live.json').write_text(json.dumps(report,indent=2))
 u.log('HYBRID_LIVE_CAMERA_READY')

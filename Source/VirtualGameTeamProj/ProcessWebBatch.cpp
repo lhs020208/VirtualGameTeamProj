@@ -2,6 +2,7 @@
 #include "ProcessWebBatch.h"
 #include "ProcessWebCommands.h"
 #include "ProcessControlService.h"
+#include "PowderPlantTest.h"
 #include "Misc/SecureHash.h"
 #include "Serialization/JsonSerializer.h"
 namespace {
@@ -67,7 +68,8 @@ void FProcessWebBatch::Execute(const ProcessWebCommands::FCommand& C,UProcessCon
    if(OK){FString Id=C.FileId;if(Id.IsEmpty()){Id=FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens);Files.Add(Id,File);}R.Data->SetStringField(TEXT("file_id"),Id);R.Data->SetStringField(TEXT("file_version"),Store.FileVersion(File));}
   }
  }else if(C.Kind==TEXT("particle_charge")){
-  OK=S.ApplyParticleCounts(C.ChargeCounts,Rec.Message);
+  if(C.SimulationMode.IsEmpty())OK=S.ApplyParticleCounts(C.ChargeCounts,Rec.Message);
+  else OK=S.ApplyParticleSettings(C.ChargeCounts,C.SimulationMode==TEXT("formal")?EPlantSimulationMode::Formal:EPlantSimulationMode::Simplified,Rec.Message);
  }else if(C.Kind.StartsWith(TEXT("scale_"))){
   OK=S.StepScale(C.Kind,Rec.Message);
  }else if(C.Kind==TEXT("recipe_charge")){
@@ -104,6 +106,8 @@ TSharedPtr<FJsonObject> FProcessWebBatch::Describe(UProcessControlService& S,dou
  TArray<TSharedPtr<FJsonValue>> Rows;
  for(int32 I=0;I<6;++I)Rows.Add(MakeShared<FJsonValueString>(S.ChargeComparison(I,Now)));
  O->SetArrayField(TEXT("charge_comparison"),Rows);
+ Number(O,TEXT("common_diameter_mm"),S.CommonDiameterMm(),ProcessRecipe::ValidDiameter(S.CommonDiameterMm()));
+ if(const auto* Plant=S.GetSource())O->SetStringField(TEXT("simulation_mode"),Plant->SimulationMode==EPlantSimulationMode::Formal?TEXT("formal"):TEXT("simplified"));
  O->SetStringField(TEXT("scale_status"),S.ScaleStatus(Now));
  O->SetStringField(TEXT("scale_next"),S.ScaleNext());
  O->SetStringField(TEXT("applied_json"),ProcessRecipe::Encode(S.GetAppliedRecipe()));O->SetStringField(TEXT("recipe_revision"),LexToString(S.RecipeRevision));O->SetStringField(TEXT("recipe_fingerprint"),RecipeFingerprint(S));O->SetStringField(TEXT("execution_json"),Same?A.LockedRecipeJson:FString());O->SetStringField(TEXT("execution_recipe_revision"),Same&&ExecutionBatch==A.RunId.ToString(EGuidFormats::DigitsWithHyphens)?ExecutionRecipeRevision:FString());O->SetStringField(TEXT("execution_recipe_fingerprint"),Same?Hash(A.LockedRecipeJson):FString());

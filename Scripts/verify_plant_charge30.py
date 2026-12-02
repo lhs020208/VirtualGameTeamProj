@@ -12,4 +12,4 @@ for c in a.get_components_by_class(u.InstancedStaticMeshComponent):
  assert n==10 and abs(diameter_cm-.4)<.00001
  groups.append(dict(count=n,diameter_cm=diameter_cm))
 assert len(groups)==3
-(root/'Docs/ProcessPlantPhysics/charge30/level_check.json').write_text(json.dumps(dict(count=30,groups=groups),indent=2));u.log('CHARGE30_VERIFIED')
+(root/'LocalArtifacts/Docs/ProcessPlantPhysics/charge30/level_check.json').write_text(json.dumps(dict(count=30,groups=groups),indent=2));u.log('CHARGE30_VERIFIED')

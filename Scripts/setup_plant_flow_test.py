@@ -58,5 +58,5 @@ camera=inventory['Plant_OverviewCamera'];camera.set_actor_location(u.Vector(650,
 u.get_editor_subsystem(u.UnrealEditorSubsystem).set_level_viewport_camera_info(camera.get_actor_location(),camera.get_actor_rotation())
 assert levels.save_current_level()
 u.EditorAssetLibrary.save_directory(base+'/TestSeals',only_if_is_dirty=True,recursive=True)
-(root/'Docs/ProcessPlantPhysics/level_setup.json').write_text(json.dumps(dict(level=target,particles=test.get_editor_property('particle_count'),rotor_parts=len(rotor),actor=test.get_path_name()),indent=2),encoding='utf-8')
+(root/'LocalArtifacts/Docs/ProcessPlantPhysics/level_setup.json').write_text(json.dumps(dict(level=target,particles=test.get_editor_property('particle_count'),rotor_parts=len(rotor),actor=test.get_path_name()),indent=2),encoding='utf-8')
 u.log('PLANT_FLOW_TEST_READY '+target)

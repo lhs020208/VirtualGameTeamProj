@@ -6,7 +6,7 @@ import unreal as u
 ROOT = '/Game/ProcessPlant_20261029'
 LEVEL = ROOT + '/L_ProcessPlant_Assembly'
 SOURCE = 'D:/GitHub/가상현실게임/Exports/ProcessPlant_20261029/ProcessPlant_Assembly.fbx'
-OUT = Path('D:/GitHub/VirtualGameTeamProj/Docs/ProcessPlant_20261029')
+OUT = Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/ProcessPlant_20261029')
 OUT.mkdir(parents=True, exist_ok=True)
 u.AssetRegistryHelpers.get_asset_registry().search_all_assets(synchronous_search=True)
 assert not u.EditorAssetLibrary.does_directory_exist(ROOT + '/Assets'), 'Refusing existing imported assets'

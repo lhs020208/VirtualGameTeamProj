@@ -4,7 +4,7 @@ from pathlib import Path
 from mathutils import Vector
 root=Path('D:/GitHub/VirtualGameTeamProj')
 out=root/'SourceAssets/ProcessPlant_20261110_LowPoly';out.mkdir(parents=True,exist_ok=True)
-docs=root/'Docs/ProcessPlant_20261110_LowPoly'
+docs=root/'LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly'
 source=Path(bpy.data.filepath)
 assert hashlib.sha256(source.read_bytes()).hexdigest()=='93d21f408c7c4d0f2e22252acfb9b285bf6ba5a72922d63e8c4ebdfd52e84034'
 assert bpy.context.scene.unit_settings.scale_length==1

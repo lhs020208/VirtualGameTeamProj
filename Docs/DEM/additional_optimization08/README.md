@@ -47,7 +47,7 @@ python -B Scripts/run_additional_optimization08.py --run --modes default --secon
 | 위 조합+경계 후보 축소 | 0.327494s |
 | 모두 활성화 | 0.328588s |
 
-비동기 표시의 추가 이득이 명확하지 않아 복잡성을 더하는 기본값으로 채택하지 않았다. 경계 후보 축소도 이 장면에서 더 느려 채택하지 않았다. 비교 결과는 [comparison/measurement.json](comparison/measurement.json)에 기록했다. 기본값/누적시간 제어 수정을 포함한 최종 빌드는 별도의60초 시험으로 검증한다.
+비동기 표시의 추가 이득이 명확하지 않아 복잡성을 더하는 기본값으로 채택하지 않았다. 경계 후보 축소도 이 장면에서 더 느려 채택하지 않았다. 비교 결과는 [comparison/measurement.json](../../../LocalArtifacts/Docs/DEM/additional_optimization08/comparison/measurement.json)에 기록했다. 기본값/누적시간 제어 수정을 포함한 최종 빌드는 별도의60초 시험으로 검증한다.
 
 ## 최종 기본값 빌드의 60초 검증
 
@@ -63,4 +63,4 @@ python -B Scripts/run_additional_optimization08.py --run --modes default --secon
 
 현재 시험으로 무조건 안전하게 보장할 수 있는 s/s 값은 없다. 보고 가능한 것은 **현재 상태에서60초씩2회, 평균 약0.304s/s와 관측 최저 약0.284s/s, 검사 기준 통과**다.
 
-[최종 실행 결과](default60/measurement.json), [검증 요약·파일 해시](validation.json), [보존 자산 검사](frozen_check.json), [개발 점검](review.md).
+[최종 실행 결과](../../../LocalArtifacts/Docs/DEM/additional_optimization08/default60/measurement.json), [검증 요약·파일 해시](../../../LocalArtifacts/Docs/DEM/additional_optimization08/validation.json), [보존 자산 검사](../../../LocalArtifacts/Docs/DEM/additional_optimization08/frozen_check.json), [개발 점검](review.md).

@@ -98,4 +98,4 @@
 
 GPU 5만 개 회귀 실행 중 관측 최고 전력/온도: 118.89 W / 55.0 °C. 어댑터 전체 관측값이며 개별 프로세스 전력은 아니다.
 
-![실제 계산 중인 소규모 연성 시험](preview.png)
+![실제 계산 중인 소규모 연성 시험](../../../LocalArtifacts/Docs/DEM/coupled_minimum/preview.png)

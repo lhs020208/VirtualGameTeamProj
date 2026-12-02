@@ -16,4 +16,4 @@ for i,e in enumerate(sources):
  assert (tint.r>tint.b) if i==0 else (tint.b>tint.r)
 m.reset_simulation();assert not m.get_editor_property('error')
 assert m.get_editor_property('particle_count')==50000
-Path('D:/GitHub/VirtualGameTeamProj/Docs/DEM/emitter_integration06/level_reload.json').write_text(json.dumps(dict(success=True,count=50000,groups=[25000,25000],preview_colors_verified=True,mass_kg=m.get_editor_property('charge_mass_kg')),indent=2))
+Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/DEM/emitter_integration06/level_reload.json').write_text(json.dumps(dict(success=True,count=50000,groups=[25000,25000],preview_colors_verified=True,mass_kg=m.get_editor_property('charge_mass_kg')),indent=2))

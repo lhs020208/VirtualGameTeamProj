@@ -1,5 +1,5 @@
 import csv,hashlib,json,pathlib,re,subprocess
-root=pathlib.Path(__file__).resolve().parents[1];out=root/'Docs/DemoScale200k'
+root=pathlib.Path(__file__).resolve().parents[1];out=root/'LocalArtifacts/Docs/DemoScale200k'
 def read(name):return json.loads((out/name).read_text(encoding='utf-8-sig'))
 def analyze(label):
  r=read(label+'.json');rows=list(csv.DictReader((out/(label+'.csv')).open(encoding='utf-8-sig')))

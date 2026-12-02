@@ -13,9 +13,9 @@ import time
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-REPORT = ROOT / 'Docs/CUDA20261118'
+REPORT = ROOT / 'LocalArtifacts/Docs/CUDA20261118'
 DATA = ROOT / 'SourceAssets/ProcessPlant_20261111_LowPoly/Simulation'
-HISTORY = ROOT / 'Docs/ProcessPlant_20261111_LowPoly/FullProcess/20261111_181306'
+HISTORY = ROOT / 'LocalArtifacts/Docs/ProcessPlant_20261111_LowPoly/FullProcess/20261111_181306'
 
 
 def sha(path):

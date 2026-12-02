@@ -1,6 +1,6 @@
 """Read-only /Game dependency audit before removing unused Content folders."""
 import unreal,pathlib,json,re,collections
-root=pathlib.Path(unreal.Paths.project_dir()).resolve();out=root/'Docs/Demo200kSetup';out.mkdir(parents=True,exist_ok=True)
+root=pathlib.Path(unreal.Paths.project_dir()).resolve();out=root/'LocalArtifacts/Docs/Demo200kSetup';out.mkdir(parents=True,exist_ok=True)
 ar=unreal.AssetRegistryHelpers.get_asset_registry();ar.search_all_assets(True);ar.scan_paths_synchronous(['/Game'],True)
 opts=unreal.AssetRegistryDependencyOptions(include_soft_package_references=True,include_hard_package_references=True,include_searchable_names=True,include_soft_management_references=True,include_hard_management_references=True)
 assets=ar.get_assets_by_path('/Game',recursive=True,include_only_on_disk_assets=True)

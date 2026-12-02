@@ -21,5 +21,5 @@ with tempfile.TemporaryDirectory(prefix='powder_report_test_') as td:
   assert g['save_report']() is False
  results.append({'case':'primary and recovery writes denied','passed':True,'exception_escaped':False,'warning_emitted':True})
 report={'utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),'source':str(source),'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'cases':results,'limitations':['Isolated Python fault injection, not actual UE/Windows concurrent reader integration.','No physics state, Unreal process, or large simulation was started.','Other CSV/snapshot I/O paths are not covered.']}
-out=ROOT/'Docs/ProcessPlant_20261110_LowPoly/Followup_20261110/REPORT_IO_MOCK_REGRESSION.json'
+out=ROOT/'LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/Followup_20261110/REPORT_IO_MOCK_REGRESSION.json'
 out.write_text(json.dumps(report,indent=2),encoding='utf8');print(json.dumps(report,indent=2))

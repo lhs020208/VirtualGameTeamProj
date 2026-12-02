@@ -1,4 +1,12 @@
 R"CLC(
+#if PLANT_IMPLICIT_CONTACT
+// Solve F = k*(overlap - dt*v_next) - damping*v_next, v_next = vn + dt*F/m.
+// Return the unilateral force for both the particle and the opposite drive torque.
+float implicit_normal_force(float overlap,float vn,float stiffness,float damping,float mass,float dt){
+ float resistance=damping+stiffness*dt;
+ return fmax(0.f,(stiffness*overlap-resistance*vn)/(1.f+dt*resistance/mass));
+}
+#endif
 #if GRANULAR_PLANT && PLANT_POWERED_VALVES
 // SI Blender world X; the UE visual uses the reflected-Y equivalent (-world-X).
 float3 valve_rotate(float3 p,float a){float s=sin(a),c=cos(a);return (float3)(p.x,c*p.y-s*p.z,s*p.y+c*p.z);}
@@ -12,32 +20,82 @@ float valve_distance(float3 p,float radius,float halfthickness,float3* normal){
 }
 // One particle owns its force and each ledger entry: no floating atomic races.
 // Soft normal spring/dashpot + Coulomb friction. Reaction is exactly -r x F.
-__kernel void valve_contacts(__global const float4* pos,__global const float4* vel,__global float4* d,int n,float r,float dt,float mu,__global int* error){
+__kernel void valve_contacts(__global const float4* pos,__global const float4* vel,__global float4* d,int n,float r,float dt,float mu,__global int* error
+#if PLANT_LOCAL_STEPS
+ ,__global const float4* schedule,int tick
+#endif
+#if PLANT_SPARSE_VALVES
+ ,__global uint* touched
+#endif
+) {
  int i=get_global_id(0);if(i>=n)return;int count=(int)d[5].y,base=(int)d[5].z,scratch=(int)d[5].w;
  if(pos[i].w<0.f)r=-pos[i].w;
- float mass=4.188790204786391f*r*r*r*d[1].w;float3 acceleration=(float3)(0);
+#if PLANT_LOCAL_STEPS
+ int stride=tick?(int)schedule[i].w:1;dt*=stride;
+#endif
+ float mass=4.188790204786391f*r*r*r*d[1].w;float3 acceleration=(float3)(0);float weighing_acceleration=0;
  for(int j=0;j<count;++j){int k=base+6*j;float4 g=d[(int)d[5].x+2*j],state=d[k+1],cfg=d[k+4];float3 offset=pos[i].xyz-g.xyz;
   float4 ledger=(float4)(0);
   if(dot(offset,offset)<(g.w+r+.006f)*(g.w+r+.006f)){
    float3 normal;float distance=valve_distance(valve_rotate(offset,-state.x),g.w,d[k+5].y,&normal);float penetration=r-distance;
-   if(penetration>0){normal=valve_rotate(normal,state.x);float3 arm=offset-normal*r;
+   if(penetration>0){
+#if PLANT_LOCAL_STEPS
+    if(stride>1 && (state.x!=0 || state.y!=0 || d[(int)d[5].x+2*j+1].y!=0))atomic_or(error,2048);
+#endif
+    normal=valve_rotate(normal,state.x);float3 arm=offset-normal*r;
     float3 wall=(float3)(0,-state.y*arm.z,state.y*arm.y),relative=vel[i].xyz-wall;
     float vn=dot(relative,normal);float damping=2*cfg.z*sqrt(cfg.y*mass);
-    float fn=fmax(0.f,cfg.y*penetration-damping*vn);float3 tangent=relative-vn*normal;float speed=length(tangent);
+    #if PLANT_IMPLICIT_CONTACT
+    float fn=implicit_normal_force(penetration,vn,cfg.y,damping,mass,dt);
+#else
+    float fn=fmax(0.f,cfg.y*penetration-damping*vn);
+#endif
+    float3 tangent=relative-vn*normal;float speed=length(tangent);
     float3 force=fn*normal;if(speed>1.e-9f)force-=tangent*(fmin(mu*fn,mass*speed/dt)/speed);
+    #if PLANT_WEIGHING
+    if(d[(int)d[5].x+2*j+1].x==1.f)weighing_acceleration=force.z/mass;
+#endif
     acceleration+=force/mass;ledger=(float4)(-cross(arm,force).x,fn,penetration,0);
     // Never silently tunnel through a driven disc or conceal an invalid contact step.
     if(penetration>r*.8f)atomic_or(error,128);
    }
   }
+#if PLANT_SPARSE_VALVES
+  // Retain penetration even when the separating velocity makes normal force zero.
+  if(ledger.z>0.f){
+   d[scratch+n+j*n+i]=ledger;
+   atomic_or(touched+j*((n+31)/32)+i/32,1u<<(i%32));
+  }
+#else
   d[scratch+n+j*n+i]=ledger;
+#endif
  }
- d[scratch+i]=(float4)(acceleration,0);
+ d[scratch+i]=(float4)(acceleration,weighing_acceleration);
 }
 // One workgroup per actuator. In-order dispatch gives a complete contact reduction.
-__kernel void valve_drive(__global float4* d,int n,float dt,__global int* error){
+__kernel void valve_drive(__global float4* d,int n,float dt,__global int* error
+#if PLANT_LOCAL_STEPS
+ ,int tick
+#endif
+#if PLANT_SPARSE_VALVES
+ ,__global uint* touched
+#endif
+){
  int j=get_group_id(0),lane=get_local_id(0),k=(int)d[5].z+6*j,scratch=(int)d[5].w+n+j*n;
- float4 sum=(float4)(0);for(int i=lane;i<n;i+=128){float4 v=d[scratch+i];sum.x+=v.x;sum.y+=v.y;sum.z=fmax(sum.z,v.z);}
+ float4 sum=(float4)(0);
+#if PLANT_SPARSE_VALVES
+ int words=(n+31)/32;
+ for(int word=lane;word<words;word+=128){
+  uint bits=touched[j*words+word];
+  if(bits)touched[j*words+word]=0; // One lane owns each word; next contact dispatch is ordered.
+  while(bits){
+   int bit=31-(int)clz(bits & (0u-bits));bits&=bits-1;
+   float4 v=d[scratch+32*word+bit];sum.xy+=v.xy;sum.z=fmax(sum.z,v.z);
+  }
+ }
+#else
+ for(int i=lane;i<n;i+=128){float4 v=d[scratch+i];sum.x+=v.x;sum.y+=v.y;sum.z=fmax(sum.z,v.z);}
+#endif
  __local float4 loads[128];loads[lane]=sum;barrier(CLK_LOCAL_MEM_FENCE);
  for(int stride=64;stride>0;stride/=2){if(lane<stride){loads[lane].xy+=loads[lane+stride].xy;loads[lane].z=fmax(loads[lane].z,loads[lane+stride].z);}barrier(CLK_LOCAL_MEM_FENCE);}
  if(lane)return;if(error[0])return;
@@ -61,6 +119,9 @@ __kernel void valve_drive(__global float4* d,int n,float dt,__global int* error)
  if(fault.x>=fault.z)fault.y=1;
  float watts=powered?fmin(cfg.y*s.w,cfg.y*s.w*(.2f+.8f*pown(fabs(motor)/fmax(cap,1.e-6f),2))+fmax(0.f,motor*omega)/.35f):0.f;
  if(!isfinite(angle)||!isfinite(omega)||fabs(omega)*dt>.01f){atomic_or(error,256);return;}
+#if PLANT_LOCAL_STEPS
+ if(tick && target==0 && s.x==0 && angle>0)atomic_or(error,2048);
+#endif
  s.x=angle;s.y=omega;e=(float4)(motor,loads[0].x,watts,e.w+watts*dt);detail.z=loads[0].y;detail.w=loads[0].z;
  d[k+1]=s;d[k+2]=e;d[k+3]=fault;d[k+5]=detail;
 }

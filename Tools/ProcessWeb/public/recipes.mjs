@@ -74,6 +74,7 @@ export function validateBatchCommand(c){
  if(['recipe_save','recipe_apply'].includes(c.kind))decodeRecipe(c.recipe_json);
  if(c.kind==='recipe_load'&&!c.file_id)throw Error('목록에서 불러올 레시피 선택 필요');
  if(c.kind==='recipe_save'&&c.file_id&&(!c.confirm||!c.file_version))throw Error('덮어쓰기 대상·버전·명시적 확인 필요');
+ if(c.kind==='particle_charge'&&c.simulation_mode!==undefined&&!['formal','simplified'].includes(c.simulation_mode))throw Error('정식 또는 간이 방식을 선택하세요.');
  if(c.kind==='particle_charge'&&(!Array.isArray(c.counts)||c.counts.length!==6||!c.counts.every(n=>Number.isInteger(n)&&n>=0&&n<=100000)))throw Error('A~F별 0~100,000개 정수를 입력하세요.');
  if(['recipe_apply','recipe_charge','particle_charge','batch_start'].includes(c.kind)&&(!/^(0|[1-9]\d{0,18})$/.test(c.recipe_revision??'')||!c.recipe_fingerprint))throw Error('현재 적용 설정 버전 확인 필요');
  if(['batch_check','batch_resume','batch_abandon'].includes(c.kind)&&!c.batch_id)throw Error('대상 배치 확인 필요');

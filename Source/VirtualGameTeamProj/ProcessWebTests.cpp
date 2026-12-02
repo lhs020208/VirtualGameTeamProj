@@ -14,6 +14,7 @@ bool FProcessWebProjection::RunTest(const FString&)
  FPlantSimulationSnapshot S;S.Epoch=9007199254740993LL;S.Sequence=10;S.PhysicalSeconds=2.5;S.PublishedWallSeconds=100.;S.Validity=EPlantValueValidity::Valid;S.Execution=EPlantExecutionState::Paused;
  S.RequestedSuppliers.Init(false,6);S.InitialSupplierCounts.Init(2000,6);S.PressureControlEnabled=true;S.AppliedPressureValid=true;S.RequestedGaugePressurePa=S.AppliedGaugePressurePa=FVector(500,-500,0);
  S.WeighingMass.Kg=.0000001;S.WeighingMass.Validity=EPlantValueValidity::Valid;S.InWeighingHopper=1;S.AppliedRPMValid=true;
+ S.WeighingLoadCell.Validity=EPlantValueValidity::Valid;S.WeighingLoadCell.Kg=-.00003;
  FPlantSupplyValvePressure P;P.Supplier=0;P.Mapped=true;P.Valid=true;P.BeforeGaugePa=400;P.AfterGaugePa=350;P.DifferencePa=50;S.SupplyValvePressures.Add(P);
  FProcessAutoSnapshot A;A.Epoch=S.Epoch;
  auto Parse=[](const FString& Text){TSharedPtr<FJsonObject> O;FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),O);return O;};
@@ -23,6 +24,7 @@ bool FProcessWebProjection::RunTest(const FString&)
  TestTrue(TEXT("closed valve clears previous estimate"),M->GetObjectField(TEXT("valve_difference"))->GetField<EJson::Null>(TEXT("value")).IsValid());
  TestEqual(TEXT("Pa gauge retained without UI rounding"),M->GetObjectField(TEXT("pressure_applied"))->GetNumberField(TEXT("value")),500.);
  TestEqual(TEXT("tiny mass retained"),E[6]->AsObject()->GetObjectField(TEXT("metrics"))->GetObjectField(TEXT("mass"))->GetNumberField(TEXT("value")),.0000001);
+ TestEqual(TEXT("signed hopper load distinct from inventory"),E[6]->AsObject()->GetObjectField(TEXT("metrics"))->GetObjectField(TEXT("load_cell"))->GetNumberField(TEXT("value")),-.00003);
  auto Stale=Parse(ProcessWebSnapshot::Serialize(C,&S,&A,103.))->GetObjectField(TEXT("snapshot"));TestEqual(TEXT("wall freshness independent of simulation time"),Stale->GetStringField(TEXT("validity")),TEXT("stale"));
  TestTrue(TEXT("stale numeric values never emitted as zero"),Stale->GetArrayField(TEXT("equipment"))[6]->AsObject()->GetObjectField(TEXT("metrics"))->GetObjectField(TEXT("mass"))->GetField<EJson::Null>(TEXT("value")).IsValid());
  auto Initial=S;Initial.Validity=EPlantValueValidity::Initializing;auto InitialJson=Parse(ProcessWebSnapshot::Serialize(C,&Initial,&A,100.));TestTrue(TEXT("unconfirmed simulation time is null"),InitialJson->GetObjectField(TEXT("snapshot"))->GetField<EJson::Null>(TEXT("simulation_seconds")).IsValid());

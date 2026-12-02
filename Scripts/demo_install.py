@@ -3,7 +3,7 @@ UE HotReload.cpp watches additions named <current module basename>-*.dll.
 This intentionally uses a different basename and changes only the launch manifest.
 """
 import hashlib,json,pathlib,shutil
-root=pathlib.Path(__file__).resolve().parents[1];docs=root/'Docs/Demo20261119'
+root=pathlib.Path(__file__).resolve().parents[1];docs=root/'LocalArtifacts/Docs/Demo20261119'
 summary=json.loads((docs/'acceptance_summary.json').read_text())
 assert summary['complete'],'acceptance tests have not passed'
 stage=root/'Intermediate/Demo20261119/EditorHost/Binaries/Win64'

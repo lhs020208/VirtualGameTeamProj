@@ -1,7 +1,7 @@
 """Read-only source/model scaling study; test inputs and patched build stay in Intermediate."""
 import csv,hashlib,json,pathlib,shutil,subprocess,sys
 root=pathlib.Path(__file__).resolve().parents[1]
-out=root/'Docs/DemoScale200k';out.mkdir(parents=True,exist_ok=True)
+out=root/'LocalArtifacts/Docs/DemoScale200k';out.mkdir(parents=True,exist_ok=True)
 tmp=root/'Intermediate/DemoScale200k';tmp.mkdir(parents=True,exist_ok=True)
 source=root/'SourceAssets/ProcessPlant_20261111_LowPoly/Simulation/test_charge.csv'
 rows=list(csv.DictReader(source.open()));fields=list(rows[0])

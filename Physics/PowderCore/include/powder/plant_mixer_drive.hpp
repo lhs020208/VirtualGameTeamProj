@@ -21,13 +21,13 @@ struct PlantMixerDriveSettings {
  float supply_fraction=1,ramp_seconds=2,brake_nm=100,trip_seconds=2;
  float stiffness_n_m=5000,damping_ratio=.7f,bearing_nm_s=2;
  float test_resisting_nm=0; // Coulomb load fixture; never enabled by the level.
- void validate(float dt,float mass)const {
+ void validate(float dt,float mass,bool implicit_contact=false)const {
   for(float v:{input_w,torque_nm,inertia_kg_m2,ramp_seconds,trip_seconds,stiffness_n_m})
    if(!std::isfinite(v)||v<=0)throw std::invalid_argument("invalid mixer drive parameter");
   for(float v:{brake_nm,bearing_nm_s,test_resisting_nm})if(!std::isfinite(v)||v<0)throw std::invalid_argument("invalid mixer resistance");
   if(!std::isfinite(efficiency)||efficiency<=0||efficiency>=1||!std::isfinite(supply_fraction)||supply_fraction<0||supply_fraction>1||!std::isfinite(damping_ratio)||damping_ratio<0||damping_ratio>1)
    throw std::invalid_argument("invalid mixer supply/efficiency/damping");
-  if(dt*std::sqrt(stiffness_n_m/mass)>.25f)throw std::invalid_argument("mixer contact timestep too large: reduce dt");
+  if(!implicit_contact && dt*std::sqrt(stiffness_n_m/mass)>.25f)throw std::invalid_argument("mixer contact timestep too large: reduce dt");
  }
 };
 struct PlantMixerDriveState {

@@ -13,6 +13,7 @@ struct FCommand
  FString SupplierId;
  FString Run,Lease,Equipment,Kind,Unit;
  FString RecipeJson,FileId,FileVersion,RecipeRevision,RecipeFingerprint,BatchId,CheckToken;
+ FString SimulationMode;
  TArray<int32> ChargeCounts;
  bool Confirm=false;
  int64 Epoch=-1,TransferId=0,MixRun=0;

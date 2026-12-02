@@ -1,7 +1,7 @@
 """Bounded analytic WH cone experiment. End rims/outer shell/other meshes unchanged."""
 from pathlib import Path
 import json,struct,numpy as np
-root=Path(__file__).resolve().parents[1];src=root/'SourceAssets/ProcessPlantPhysics';dst=root/'Docs/ProcessPlantPhysics/optimization3000/analytic';dst.mkdir(exist_ok=True)
+root=Path(__file__).resolve().parents[1];src=root/'SourceAssets/ProcessPlantPhysics';dst=root/'LocalArtifacts/Docs/ProcessPlantPhysics/optimization3000/analytic';dst.mkdir(exist_ok=True)
 f=(src/'runtime.plant').read_bytes();d=np.frombuffer(f,dtype='<f4',offset=4).reshape(-1,4);packed=d.tolist();triangles=[];stack=[int(d[0,0])];removed=[]
 # Identify only the unbroken WH inner conical surface by all three vertices.
 while stack:

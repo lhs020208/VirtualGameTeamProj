@@ -443,12 +443,14 @@ struct FPlantSimulationSnapshot
     double SpeedAppliedSeconds=-1, SpeedStartAngleRadians=0;
     UPROPERTY(BlueprintReadOnly) double AppliedRPMStartAngleRadians=0;
     UPROPERTY(BlueprintReadOnly) FPlantMassValue WeighingMass;
+    UPROPERTY(BlueprintReadOnly) FPlantMassValue WeighingLoadCell;
     UPROPERTY(BlueprintReadOnly) FPlantMassValue PipeMass;
     UPROPERTY(BlueprintReadOnly) FPlantMassValue ReceiverMass;
     UPROPERTY(BlueprintReadOnly) int32 InTransferPipe=0;
     UPROPERTY(BlueprintReadOnly) double MixerMassKg=0;
     UPROPERTY(BlueprintReadOnly) TArray<double> SupplierParticleMassKg;
     double SourceKg(int32 I) const {return SupplierParticleMassKg.IsValidIndex(I)?SupplierParticleMassKg[I]:ModelParticleMassKg;}
+    UPROPERTY(BlueprintReadOnly) double ModelDiameterMm = 0;
     UPROPERTY(BlueprintReadOnly) double ModelParticleMassKg = 0;
     UPROPERTY(BlueprintReadOnly) FString MassDiagnostic;
     UPROPERTY(BlueprintReadOnly) FPlantTransferSnapshot Transfer;
@@ -476,6 +478,7 @@ struct FProcessEquipmentSnapshot
     GENERATED_BODY()
     UPROPERTY(BlueprintReadOnly) FPlantMixerDriveSnapshot MixerDrive;
     UPROPERTY(BlueprintReadOnly) bool HasValveActuator=false;
+    UPROPERTY(BlueprintReadOnly) bool MeteredClosing=false;
     UPROPERTY(BlueprintReadOnly) FPlantValveActuatorSnapshot ValveActuator;
 
     UPROPERTY(BlueprintReadOnly) FString EquipmentId;
@@ -498,6 +501,7 @@ struct FProcessEquipmentSnapshot
     UPROPERTY(BlueprintReadOnly) FProcessStateValue AppliedPressurePa;
     UPROPERTY(BlueprintReadOnly) FString PressureScope;
     UPROPERTY(BlueprintReadOnly) FPlantMassValue CurrentMass;
+    UPROPERTY(BlueprintReadOnly) FPlantMassValue WeighingLoadCell;
     UPROPERTY(BlueprintReadOnly) FPlantTransferSnapshot Transfer;
     UPROPERTY(BlueprintReadOnly) FPlantFeedPreparationSnapshot FeedPreparation;
     UPROPERTY(BlueprintReadOnly) FPlantSupplyAPurgeSnapshot SupplyAPurge;
@@ -543,4 +547,10 @@ inline bool AnyPlantPurge(const FPlantSimulationSnapshot& S,Predicate Matches)
  return false;
 }
 
+inline bool PlantMeteredClosing(const FPlantSimulationSnapshot& S,int32 I)
+{
+ const auto& Cut=S.DoseCutoff;
+ return I>=0&&I<6&&S.ValveActuators.IsValidIndex(I)&&Cut.Valid&&Cut.Triggered&&!Cut.Cancelled&&Cut.Epoch==S.Epoch&&Cut.Supplier==I&&
+        !S.ValveActuators[I].Closed&&!S.ValveActuators[I].Tripped&&S.ValveActuators[I].AngularSpeedDegrees<0;
+}
 inline FString PlantValveStatus(const FPlantValveActuatorSnapshot& A){return A.Tripped?TEXT("과부하 정지"):A.Closed?TEXT("닫힘"):A.Open?TEXT("열림"):FString::Printf(TEXT("회전 중 %.1f°"),A.AngleDegrees);}

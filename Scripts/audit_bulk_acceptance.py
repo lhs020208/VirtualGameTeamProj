@@ -5,7 +5,7 @@ import csv, json, math, hashlib, statistics, shutil
 ROOT = Path(__file__).resolve().parents[1]
 
 def audit(root=ROOT):
-    out = root / 'Docs/DEM/optimization29_36'
+    out = root / 'LocalArtifacts/Docs/DEM/optimization29_36'
     manifest = json.loads((out / 'render_benchmark.json').read_text(encoding='utf-8-sig'))
     core = list(csv.DictReader((out / 'core_benchmark.csv').open(encoding='utf-8-sig')))
     assert len(core) == 27

@@ -4,7 +4,7 @@ import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 root=pathlib.Path(__file__).resolve().parents[1]
-out=root/'Docs/Demo20261119';out.mkdir(parents=True,exist_ok=True)
+out=root/'LocalArtifacts/Docs/Demo20261119';out.mkdir(parents=True,exist_ok=True)
 assets=root/'SourceAssets/ProcessPlant_Demo20261119';assets.mkdir(parents=True,exist_ok=True)
 source=root/'SourceAssets/ProcessPlant_20261111_LowPoly/Simulation'
 paths=[root/'Content/ProcessPlant_20261111_LowPoly/L_ProcessPlant_LowPoly_1111.umap',root/'Content/ProcessPlant_CUDA_20261118/L_ProcessPlant_CUDA_1118.umap',source/'runtime.plant',source/'runtime.routes',source/'test_charge.csv']

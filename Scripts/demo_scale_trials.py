@@ -1,6 +1,6 @@
 """Same-duration, serial renderer trials. Keep failed performance measurements too."""
 import pathlib,subprocess,sys,json,hashlib,time
-root=pathlib.Path(__file__).resolve().parents[1];out=root/'Docs/DemoScale200k'
+root=pathlib.Path(__file__).resolve().parents[1];out=root/'LocalArtifacts/Docs/DemoScale200k'
 records=[]
 for label in ['baseline_r0','scaled_r0','visual_r0']:
  command=[sys.executable,str(root/'Scripts/demo_scale_unreal.py'),'test',label,'150','stat unit']

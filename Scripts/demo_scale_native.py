@@ -1,5 +1,5 @@
 import pathlib,subprocess,json,time
-root=pathlib.Path(__file__).resolve().parents[1];out=root/'Docs/DemoScale200k'
+root=pathlib.Path(__file__).resolve().parents[1];out=root/'LocalArtifacts/Docs/DemoScale200k'
 exe=root/'Intermediate/Demo20261119/demo_scale_bench.exe'
 for label,charge in [('core_20k',root/'SourceAssets/ProcessPlant_20261111_LowPoly/Simulation/test_charge.csv'),('core_200k',root/'Intermediate/DemoScale200k/charge_200k.csv')]:
  assert not (out/(label+'.json')).exists()

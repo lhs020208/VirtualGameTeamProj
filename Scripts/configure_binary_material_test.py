@@ -12,7 +12,7 @@ actors=u.get_editor_subsystem(u.EditorActorSubsystem).get_all_level_actors()
 m=next(a for a in actors if a.get_class().get_name()=='PowderGranularMixer')
 emitters=sorted(m.get_editor_property('emitters'),key=lambda e:e.get_editor_property('gpu_group'))
 assert len(emitters)==2
-points=list(struct.iter_unpack('ffff',(root/'Docs/DEM/emitter_integration05/reference_initial/initial.bin').read_bytes()))
+points=list(struct.iter_unpack('ffff',(root/'LocalArtifacts/Docs/DEM/emitter_integration05/reference_initial/initial.bin').read_bytes()))
 assert len(points)==50000
 materials=[dict(radius=.0063647064,density=900,mu=.3,wall=.25),dict(radius=.005,density=1500,mu=.5,wall=.45)]
 masses=[4*math.pi/3*x['radius']**3*x['density'] for x in materials]
@@ -43,4 +43,4 @@ m.reset_simulation()
 assert not m.get_editor_property('error'),m.get_editor_property('error')
 assert editor.save_current_level()
 out={'level':dest,'calibrated':False,'cohesion':False,'counts':counts,'materials':materials,'mass_kg':sum(n*v for n,v in zip(counts,masses)),'actual_mass_fraction_a':counts[0]*masses[0]/sum(n*v for n,v in zip(counts,masses)),'rotation':True,'rolling_friction':.02,'target_rate':.1,'baseline_unchanged':True}
-(root/'Docs/DEM/material_extension/preset.json').write_text(json.dumps(out,indent=2),encoding='utf-8')
+(root/'LocalArtifacts/Docs/DEM/material_extension/preset.json').write_text(json.dumps(out,indent=2),encoding='utf-8')

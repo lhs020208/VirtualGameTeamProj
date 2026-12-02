@@ -99,6 +99,10 @@ bool FPlantFeedReadyCancellation::RunTest(const FString&)
     TestTrue(TEXT("empty has explicit retry state"),Empty.Snapshot().State==EPlantFeedPreparationState::Empty);
     FPlantFeedPreparation Bad(F.C,F.Routes,T,.5,true);P[0].x=std::numeric_limits<float>::quiet_NaN();
     TestFalse(TEXT("invalid particle data fail closed"),Bad.Evaluate(P,1,1,F.Command,0,false));
+    FPlantFeedPreparation Reversal(F.C,F.Routes,T,.5,true);
+    TestFalse(TEXT("part-open reversal still waits for actual supplier closure"),Reversal.Evaluate(F.P,1,1,F.Command,1,false,false,0,0,true));
+    TestFalse(TEXT("part-open reversal still waits for purge stop"),Reversal.Evaluate(F.P,1,1,F.Command,0,false,true,0,0,true));
+    TestTrue(TEXT("part-open reversal can resume without a second stable weigh-in"),Reversal.Evaluate(F.P,1,1,F.Command,0,false,false,0,0,true));
     FPlantFeedPreparation FlowTest(F.C,F.Routes,T,.5,false);
     TestFalse(TEXT("guard is disabled outside the designated level"),FlowTest.Snapshot().Enabled);
     return true;

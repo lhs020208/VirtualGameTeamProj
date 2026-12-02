@@ -18,7 +18,7 @@ def main():
   run([sys.executable,'-X','utf8',ROOT/'Scripts/test_optimization24_audit.py'],'audit_test.log')
   if a.full_target:
    run([build/'Release/powder_gpu24.exe',out/'full_target'],'full_target.log',900)
-   run([sys.executable,'-X','utf8',ROOT/'Scripts/audit_optimization24.py',ROOT/'Docs/DEM/optimization19_controlled/windows.csv',out/'full_target/windows.csv',out/'comparison.json'],'comparison.log')
+   run([sys.executable,'-X','utf8',ROOT/'Scripts/audit_optimization24.py',ROOT/'LocalArtifacts/Docs/DEM/optimization19_controlled/windows.csv',out/'full_target/windows.csv',out/'comparison.json'],'comparison.log')
   report['validation_passed']=True
  finally:
   report['source_sha256']={f.relative_to(ROOT).as_posix():hashlib.sha256(f.read_bytes()).hexdigest() for folder in ['Physics/PowderCore','Source/VirtualGameTeamProj','Scripts'] for f in (ROOT/folder).rglob('*') if f.is_file() and f.suffix in {'.hpp','.h','.cpp','.inc','.cs','.txt','.py'}}

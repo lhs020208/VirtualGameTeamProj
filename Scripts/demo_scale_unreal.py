@@ -1,6 +1,6 @@
 import pathlib,subprocess,sys,time,json,shutil,ctypes
 root=pathlib.Path(__file__).resolve().parents[1]
-out=root/'Docs/DemoScale200k';out.mkdir(parents=True,exist_ok=True)
+out=root/'LocalArtifacts/Docs/DemoScale200k';out.mkdir(parents=True,exist_ok=True)
 engine=pathlib.Path('C:/Program Files/Epic Games/UE_5.8/Engine')
 mode=sys.argv[1];label=sys.argv[2] if len(sys.argv)>2 else mode
 host=root/'Intermediate/Demo20261119/EditorHost'

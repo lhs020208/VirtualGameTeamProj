@@ -48,6 +48,11 @@
 #include <sstream>
 #include <chrono>
 namespace {
+// Work/pause proportion of the particle worker. GPU scheduling remains with the OS.
+TAutoConsoleVariable<float> SimplifiedDuty(TEXT("plant.SimplifiedDuty"),.65f,TEXT("Simplified solver work fraction (0.1 to 0.9)."));
+TAutoConsoleVariable<int32> LocalStepLevel(TEXT("plant.LocalStepLevel"),2,TEXT("Simplified mode on reset: 0 uniform, 1 closed supplies, 2 all isolated contact islands."));
+TAutoConsoleVariable<int32> SparseValveLoads(TEXT("plant.SparseValveLoads"),1,TEXT("Use contact-only valve reaction reduction on simplified mode reset."));
+TAutoConsoleVariable<int32> PaceReference(TEXT("plant.PaceReference"),0,TEXT("Apply the same work/rest budget to formal mode for a shared-GPU comparison."));
 void FillParticleTransforms(const std::vector<powder::Grain>& Points,const TArray<FVector>& Offsets,const FVector& Scale,TArray<TArray<FTransform>>& Transforms){
  for(auto& Group:Transforms)Group.Reset();
  for(const auto& A:Points){const FVector Center(A.x*100,-A.y*100,A.z*100);auto& Group=Transforms[int(A.w)];for(const FVector& Offset:Offsets)Group.Emplace(FQuat::Identity,Center+Offset,Scale);}
@@ -118,6 +123,9 @@ struct FPlantRuntime {
  std::thread Thread;std::mutex Mutex;std::atomic<bool> Quit{false};
  FPlantControlTargets Mailbox;
  int64 ScopedPressureUploadedRevision=0;double ScopedPressureUploadedPa=0;
+ // Reused on the game thread after copying a published generation under Mutex.
+ std::vector<powder::Grain> DisplayPoints;
+ TArray<TArray<FTransform>> DisplayTransforms;
  std::vector<powder::Grain> Points;std::string Error;double Time=0,Wall=0,Angle=0;
  int Phase=0,WH=0,RH=0,MX=0;bool HopperOpen=false,ReceiverOpen=false;uint32 OpenSuppliers=0;uint64 Generation=1;
  FPlantRuntime(powder::GranularConfig C,std::vector<powder::Grain> P,std::vector<powder::PlantRoute> Routes,double Timeout,double Fraction,double TransferWait,bool Start,double Pressure,double Speed,FPlantTransferSettings TransferSettings,FVector CountMin,FVector CountMax,bool Regulated,bool GuardOpening,TArray<int32> SupplierById):Points(P){
@@ -155,6 +163,8 @@ struct FPlantRuntime {
     FPlantSupplyPressureTelemetry ValvePressure(C.plant_data,Routes);
     int64 ValvePressureRevision=-1;TArray<FPlantSupplyValvePressure> ValvePressureValues;
     powder::GranularGPU GPU(C,P,std::vector<powder::Grain>(P.size()));
+    auto LoadCell=GPU.plant_weighing_load();
+    FDateTime LoadSampleUtc=FDateTime::UtcNow();
     auto MixerState=GPU.plant_mixer_state();
     auto PhysicalAngle=[&](){return C.plant_powered_mixer?MixerState.angle_rad:double(GPU.angle());};
     auto MixerTargetReady=[&](double Target){return C.plant_powered_mixer?(!MixerState.tripped&&std::abs(MixerState.target_rad_s/0.10471975511965977-Target)<.001&&MixerState.rpm()>0):true;};
@@ -201,6 +211,9 @@ struct FPlantRuntime {
     auto Publish=[&](EPlantExecutionState Execution){
      Published.Validity=EPlantValueValidity::Valid;Published.Execution=Execution;
      Published.PhysicalSeconds=Time;Published.InWeighingHopper=WH;Published.InReceiver=RH;Published.InMixer=MX;Telemetry.Publish(Published);
+     auto& Load=Published.WeighingLoadCell;
+     Load.Validity=LoadCell.valid?EPlantValueValidity::Valid:LoadCell.supported?EPlantValueValidity::Initializing:EPlantValueValidity::Unsupported;
+     Load.Kg=LoadCell.kg;Load.UpdatedUtc=LoadSampleUtc;
      Published.Recovery=Batch.Recovery;
      Published.MixerMassKg=0;
      for(const auto& M:Batch.Recovery.Materials)Published.MixerMassKg+=M.Mixer*Telemetry.ForSource(M.Supplier);
@@ -368,7 +381,8 @@ struct FPlantRuntime {
      auto Begin=std::chrono::steady_clock::now();double S=Control.MixerEnabled?Control.RPM:0,D=Control.Pressure;
      if(!std::isfinite(Control.RPM)||Control.RPM<PlantControl::MinRPM||Control.RPM>PlantControl::MaxRPM)throw std::runtime_error("invalid live RPM");
      bool WantHopper=Control.WeighingOpen,WantReceiver=Control.ReceiverOpen;
-     const bool Preparing=GuardOpening&&C.count>0&&WantHopper&&!OpenHopper;
+     const bool NewPoweredOpening=C.plant_powered_valves&&Control.WeighingOpenRevision>0&&Control.WeighingOpenRevision!=LastPreparationRevision;
+     const bool Preparing=GuardOpening&&C.count>0&&WantHopper&&(!OpenHopper||NewPoweredOpening);
      const bool PurgeChanged=DesiredPurge.enabled!=PressureState.purge.enabled||DesiredPurge.gauge_pa!=PressureState.purge.gauge_pa||DesiredPurge.supplier!=PressureState.purge.supplier;
      if(Control.TransferPressureRevision>0&&(Control.TransferPressureRevision>PressureRevision||Control.TransferPressureRevision<=RejectedTransferPressure)){
       FPlantSimulationSnapshot Current;Telemetry.Publish(Current);
@@ -395,6 +409,8 @@ struct FPlantRuntime {
      }
      if(PurgeChanged||PressureChanged||Request!=PreviousRequest||(!Preparing&&WantHopper!=PreviousHopper)||(Preparing&&Control.WeighingOpenRevision!=LastPreparationRevision)||WantReceiver!=PreviousReceiver||((Preparing||Open!=Request||OpenHopper!=WantHopper||OpenReceiver!=WantReceiver)&&std::chrono::duration<double>(Begin-LastControl).count()>.1)){
       std::vector<powder::Grain> BeforePreparedOpen;
+      bool ResumingStroke=false;
+      double CapturedBaselineTime=GPU.time();
       std::unique_lock<std::mutex> OpeningCommit(Mutex,std::defer_lock);
       if(Control.TransferPressureRevision>PressureRevision&&Control.TransferPressureRevision>RejectedTransferPressure){
        OpeningCommit.lock();
@@ -405,18 +421,21 @@ struct FPlantRuntime {
       if(Preparing){
        BeforePreparedOpen=ReadParticles();
        FPlantSimulationSnapshot CurrentTransfer;Telemetry.Publish(CurrentTransfer);
+       ResumingStroke=C.plant_powered_valves&&Control.RequiredABatchRevision==0&&CurrentTransfer.Transfer.Id>0&&
+          (PhysicalHopperOpen()||OpenHopper);
+       if(ResumingStroke)CapturedBaselineTime=CurrentTransfer.Transfer.StartedSimulationSeconds;
        const bool Continuing=CurrentTransfer.Transfer.Id>0&&CurrentTransfer.Transfer.BaselineKg>0&&
           CurrentTransfer.Transfer.State!=EPlantTransferState::Complete&&
           (CurrentTransfer.Transfer.RemainingKg>0||CurrentTransfer.Transfer.InTransitKg>0);
-       WantHopper=Preparation.Evaluate(BeforePreparedOpen,GPU.time(),FPlatformTime::Seconds(),Control,C.plant_powered_valves?PhysicalSupplyMask():Open,Continuing,PressureState.purge.enabled,PressureState.purge_m3s,PressureState.purge.gauge_pa);
+       WantHopper=Preparation.Evaluate(BeforePreparedOpen,GPU.time(),FPlatformTime::Seconds(),Control,C.plant_powered_valves?PhysicalSupplyMask():Open,Continuing,PressureState.purge.enabled,PressureState.purge_m3s,PressureState.purge.gauge_pa,ResumingStroke);
        if(WantHopper){
         // Linearize the final admission, baseline capture and field upload against Stop/Detach/Cancel.
         // No GPU step occurs between this particle state and the actual opening upload.
-        OpeningCommit.lock();
+        if(!OpeningCommit.owns_lock())OpeningCommit.lock();
         if(Quit||Mailbox.Revision!=Control.Revision||Mailbox.ObservationConnection!=Control.ObservationConnection||
            Mailbox.WeighingOpenRevision!=Control.WeighingOpenRevision||!Mailbox.WeighingOpen||!Mailbox.Running)continue;
         Control=Mailbox;UseConfirmedSpeed(); // latest service lease; same command revision/connection
-        WantHopper=Preparation.Evaluate(BeforePreparedOpen,GPU.time(),FPlatformTime::Seconds(),Control,C.plant_powered_valves?PhysicalSupplyMask():Open,Continuing,PressureState.purge.enabled,PressureState.purge_m3s,PressureState.purge.gauge_pa);
+        WantHopper=Preparation.Evaluate(BeforePreparedOpen,GPU.time(),FPlatformTime::Seconds(),Control,C.plant_powered_valves?PhysicalSupplyMask():Open,Continuing,PressureState.purge.enabled,PressureState.purge_m3s,PressureState.purge.gauge_pa,ResumingStroke);
         if(WantHopper&&Control.RequiredABatchRevision>0&&(!ValvesClosed()||!Batch.VerifyOpening(BeforePreparedOpen,GPU.time(),Control.RequiredABatchRevision)))
             WantHopper=Preparation.RejectOpening(TEXT("A 배치 ID·총량과 개방 직전 칭량 원료가 일치하지 않습니다."));
        }
@@ -466,8 +485,7 @@ struct FPlantRuntime {
        if(C.plant_powered_valves&&Batch.RecoveryValid()&&((NextOpen&~Open)&(1u<<Batch.ActiveSupplier())))
         Batch.ResetSupplyClosure();
        const bool OpeningEdge=!OpenHopper&&NextHopper;
-       double CapturedBaselineTime=GPU.time();
-       if(OpeningEdge){auto BeforeOpen=Preparing?MoveTemp(BeforePreparedOpen):ReadParticles();Telemetry.Begin(BeforeOpen,GPU.time(),Preparing?Control.WeighingOpenRevision:Control.Revision,PhysicalReceiverOpen());FPlantSimulationSnapshot Captured;Telemetry.Publish(Captured);CapturedBaselineTime=Captured.Transfer.StartedSimulationSeconds;if(C.count>0)Diagnostics.Capture("before_open",GPU,BeforeOpen,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver,true);}
+       if(OpeningEdge&&!ResumingStroke){auto BeforeOpen=Preparing?MoveTemp(BeforePreparedOpen):ReadParticles();Telemetry.Begin(BeforeOpen,GPU.time(),Preparing?Control.WeighingOpenRevision:Control.Revision,PhysicalReceiverOpen());FPlantSimulationSnapshot Captured;Telemetry.Publish(Captured);CapturedBaselineTime=Captured.Transfer.StartedSimulationSeconds;if(C.count>0)Diagnostics.Capture("before_open",GPU,BeforeOpen,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver,true);}
        int NextPhase=NextHopper?1:0;if(NextPhase!=PhaseNow){PhaseNow=NextPhase;StageStart=GPU.time();C.plant_data[4].x=float(PhaseNow);}
        auto NextPressure=PressureState;
        const bool LiveUpload=Control.TransferPressureRevision>PressureRevision&&Control.TransferPressureRevision>RejectedTransferPressure;
@@ -499,7 +517,6 @@ struct FPlantRuntime {
         UE_LOG(LogTemp,Display,TEXT("MIXER_FEED_OPEN revision=%lld batch=%lld time=%.9f kg=%.12g"),Control.AutomaticActionRevision,Control.AutomaticBatchRevision,GPU.time(),Batch.MixerSnapshot().BaselineKg);
        if(!C.plant_powered_valves&&OpenReceiver&&!NextReceiver){Batch.ReceiverClosed(GPU.time(),Control.Revision);
         UE_LOG(LogTemp,Display,TEXT("MIXER_FEED_CLOSED revision=%lld time=%.9f"),Control.Revision,GPU.time());}
-       if(OpeningEdge&&Preparing){Preparation.Opened(CapturedBaselineTime,GPU.time());UE_LOG(LogTemp,Display,TEXT("FEED_READY_OPEN revision=%lld supply_confirmed=%.9f baseline=%.9f applied_open=%.9f residual=%d stable=%.9f"),Control.WeighingOpenRevision,Preparation.Snapshot().SupplyConfirmedSimulationSeconds,CapturedBaselineTime,GPU.time(),Preparation.Snapshot().SupplyResidualCount,Preparation.Snapshot().StableSeconds);}
        // Publish settings only after the entire field upload succeeds. No pressure command bypasses this worker.
        PressureState=NextPressure;AppliedSources=Control.SupplierPa;AppliedTargets=Control.GaugePressurePa;PressureRevision=Control.Revision;PressureAppliedTime=GPU.time();ValvePressureRevision=-1;
        if(LiveUpload&&OpeningCommit.owns_lock()){ScopedPressureUploadedRevision=Control.TransferPressureRevision;ScopedPressureUploadedPa=AppliedTargets[Control.PressureAxis];}
@@ -509,7 +526,12 @@ struct FPlantRuntime {
        if(PurgeChanged)UE_LOG(LogTemp,Display,TEXT("SUPPLY_PURGE supplier=%d applied revision=%lld time=%.9f enabled=%d pressure_pa=%.9g flow_m3s=%.12g"),Control.SupplyPurgeSupplier,PurgeAppliedRevision,GPU.time(),PressureState.purge.enabled,PressureState.purge.gauge_pa,PressureState.purge_m3s);
        OpenReceiver=NextReceiver;PreviousReceiver=WantReceiver;Open=NextOpen;OpenHopper=NextHopper;PreviousHopper=WantHopper;PreviousRequest=Request;AppliedPressure=D;
        if(Diagnostics.Enabled){auto Applied=ReadParticles();if(C.count>0)Diagnostics.Capture("control_applied",GPU,Applied,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver,true);}
-      }LastControl=Begin;LastPreparationRevision=Control.WeighingOpenRevision;
+      }
+      if(Preparing&&NextHopper&&WantHopper){
+       Preparation.Opened(CapturedBaselineTime,GPU.time());
+       UE_LOG(LogTemp,Display,TEXT("FEED_READY_OPEN revision=%lld supply_confirmed=%.9f baseline=%.9f applied_open=%.9f residual=%d stable=%.9f"),Control.WeighingOpenRevision,Preparation.Snapshot().SupplyConfirmedSimulationSeconds,CapturedBaselineTime,GPU.time(),Preparation.Snapshot().SupplyResidualCount,Preparation.Snapshot().StableSeconds);
+      }
+      LastControl=Begin;LastPreparationRevision=Control.WeighingOpenRevision;
      }
      std::unique_lock<std::mutex> MixerCommit(Mutex,std::defer_lock);
      if(Control.MixerEnabled&&Control.AutomaticAction==2&&AuthorizedMixerRevision!=Control.AutomaticActionRevision){
@@ -537,7 +559,12 @@ struct FPlantRuntime {
       if(ApplySpeed){S=Control.SpeedRPM;SpeedTime=GPU.time();SpeedAngle=PhysicalAngle();}
       else SpeedRejected=Control.SpeedRevision;
      }
-     GPU.advance(16,float(S),false);MixerState=GPU.plant_mixer_state();
+     const auto SolveStart=std::chrono::steady_clock::now();
+     GPU.advance(16,float(S),false);
+     const auto NewLoad=GPU.plant_weighing_load();
+     if(NewLoad.sample_seconds!=LoadCell.sample_seconds)LoadSampleUtc=FDateTime::UtcNow();
+     LoadCell=NewLoad;
+     const auto SolveTime=std::chrono::steady_clock::now()-SolveStart;MixerState=GPU.plant_mixer_state();
      const double ActualRPM=C.plant_powered_mixer?(MixerState.stopped()?0.:MixerState.rpm()):double(float(S));
      if(C.plant_powered_valves){
       auto PreviousValves=ValveStates;ValveStates=GPU.plant_valve_states();bool Refresh=false;
@@ -619,6 +646,12 @@ struct FPlantRuntime {
      }
      // Equipment-only mode advances real drive dynamics at wall-clock 1x; never dispatch particles.
      if(C.count==0){EmptyDeadline+=std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(16*double(C.dt)));std::this_thread::sleep_until(EmptyDeadline);}
+     if(C.count && (C.simplified_plant || PaceReference.GetValueOnAnyThread()!=0)){
+      const float duty=FMath::Clamp(SimplifiedDuty.GetValueOnAnyThread(),.1f,.9f);
+      const double rest=std::chrono::duration<double>(SolveTime).count()*(1./duty-1.);
+      auto deadline=SolveStart+SolveTime+std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(rest));
+      std::this_thread::sleep_until(deadline);
+     }
      Active+=std::chrono::duration<double>(std::chrono::steady_clock::now()-Begin).count();
      if(PhaseNow==0||(PhaseNow==1&&!WantHopper))StageStart=GPU.time(); // An intentional closed supply is not a timeout.
      // Empty equipment publishes every 16 ms batch so 60 fps rendering gets fresh shaft angles.
@@ -656,7 +689,11 @@ void APowderPlantTest::CacheRotor()
  }
 }
 bool APowderPlantTest::SetInitialParticleCounts(const TArray<int32>& Counts,FString& Reason){
+ return SetParticleSimulationSettings(Counts,SimulationMode,Reason);
+}
+bool APowderPlantTest::SetParticleSimulationSettings(const TArray<int32>& Counts,EPlantSimulationMode Mode,FString& Reason){
  if(DemoRealtime){Reason=TEXT("입자 수 설정은 OpenCL 공정 레벨에서 사용하세요.");return false;}
+ if(Mode!=EPlantSimulationMode::Formal&&Mode!=EPlantSimulationMode::Simplified){Reason=TEXT("시뮬레이션 방식을 다시 선택하세요.");return false;}
  try{
   FString Root=FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/DataDirectory);float Radius=ParticleRadiusM;TArray<int32> OldCounts,Ids;
   auto Data=powder::read_plant_data(TCHAR_TO_UTF8(*(Root/TEXT("runtime.plant"))));
@@ -666,13 +703,14 @@ bool APowderPlantTest::SetInitialParticleCounts(const TArray<int32>& Counts,FStr
    powder::GranularConfig Config;Config.plant=true;Config.plant_data=std::move(Data);Config.radius=Radius;Config.count=unsigned(Charge.size());
    Config.plant_particle_radii.assign(Radii.begin(),Radii.end());powder::validate_granular_initial(Config,Charge);
   }
-  InitialParticleCountsOverride=Counts;OverrideParticleCounts=true;ResetSimulation();Reason=Error;return Error.IsEmpty();
+  InitialParticleCountsOverride=Counts;OverrideParticleCounts=true;SimulationMode=Mode;ComputeBackend=EPlantComputeBackend::OpenCL;ResetSimulation();Reason=Error;return Error.IsEmpty();
  }catch(const std::exception& E){Reason=UTF8_TO_TCHAR(E.what());return false;}
 }
 void APowderPlantTest::ApplySimulationFrameRate(){
  if(!HasActorBegunPlay())return;
  if(auto* FPS=IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"))){
-  AppliedMaxFPS=(!DemoRealtime&&ParticleCount==0)?60.f:30.f;
+  const bool bUse60FPS = !DemoRealtime && (ParticleCount == 0 || SimulationMode == EPlantSimulationMode::Simplified);
+  AppliedMaxFPS = bUse60FPS ? 60.f : 30.f;
   FPS->Set(AppliedMaxFPS,ECVF_SetByCode);
  }
 }
@@ -698,7 +736,15 @@ void APowderPlantTest::ResetSimulation(){if(DemoRealtime){ResetDemoSimulation();
    if(C.backend!=powder::GranularBackend::OpenCL)throw std::runtime_error("different hopper diameters require OpenCL");
    C.plant_particle_radii.assign(LoadedRadiiM.begin(),LoadedRadiiM.end());
   }
-  C.count=unsigned(P.size());C.dt=P.empty()?.001f:float(FixedDt);C.iterations=unsigned(ContactIterations);auto Routes=powder::read_plant_routes(TCHAR_TO_UTF8(*(Root/TEXT("runtime.routes"))));for(auto V:Rotor)if(V.Actor)V.Actor->SetActorTransform(V.Initial);ControlTargets.Running=Running;ControlTargets.RPM=MixerRPM;ControlTargets.Pressure=TestPressureDropPa;Runtime=new FPlantRuntime(std::move(C),std::move(P),std::move(Routes),StageTimeoutSeconds,MinimumReceiverFraction,ReceiverTransferSeconds,Running,TestPressureDropPa,0,TransferSettings,MixerBoundsMinM,MixerBoundsMaxM,RegulatedPressureEnabled,ProcessPlantBinding::IsLowPoly(GetPathName())&&SectionTest==0,MoveTemp(SupplierById));PublishControls();ApplySimulationFrameRate();}
+  C.count=unsigned(P.size());C.dt=P.empty()?.001f:float(FixedDt);C.iterations=unsigned(ContactIterations);
+  if(!P.empty() && SimulationMode==EPlantSimulationMode::Simplified){
+   C.simplified_plant=true;
+   C.plant_local_step_level=unsigned(FMath::Clamp(LocalStepLevel.GetValueOnGameThread(),0,2));
+   C.plant_sparse_valves=SparseValveLoads.GetValueOnGameThread()!=0;
+   C.dt=FMath::Min(float(FixedDt)*50.f,.0005f);
+   C.iterations=FMath::Clamp(unsigned(ContactIterations)/4,2u,4u);
+  }
+  auto Routes=powder::read_plant_routes(TCHAR_TO_UTF8(*(Root/TEXT("runtime.routes"))));for(auto V:Rotor)if(V.Actor)V.Actor->SetActorTransform(V.Initial);ControlTargets.Running=Running;ControlTargets.RPM=MixerRPM;ControlTargets.Pressure=TestPressureDropPa;Runtime=new FPlantRuntime(std::move(C),std::move(P),std::move(Routes),StageTimeoutSeconds,MinimumReceiverFraction,ReceiverTransferSeconds,Running,TestPressureDropPa,0,TransferSettings,MixerBoundsMinM,MixerBoundsMaxM,RegulatedPressureEnabled,ProcessPlantBinding::IsLowPoly(GetPathName())&&SectionTest==0,MoveTemp(SupplierById));PublishControls();ApplySimulationFrameRate();}
  }catch(const std::exception&E){Error=UTF8_TO_TCHAR(E.what());Running=false;}}
 void APowderPlantTest::BeginPlay(){if(DemoRealtime){BeginDemoPlay();return;}Super::BeginPlay();
 #if WITH_EDITOR
@@ -708,14 +754,61 @@ void APowderPlantTest::BeginPlay(){if(DemoRealtime){BeginDemoPlay();return;}Supe
   if(FParse::Value(FCommandLine::Get(),TEXT("PlantPIEChargeDir="),Fixture)&&!Fixture.IsEmpty())DataDirectory=Fixture;
  }
 #endif
- TArray<int32> SavedParticleCounts;if(UProcessControlService::LoadParticleCounts(DataDirectory,SavedParticleCounts)){OverrideParticleCounts=true;InitialParticleCountsOverride=MoveTemp(SavedParticleCounts);}if(GEngine)GEngine->RemoveOnScreenDebugMessage(3101);if(auto*FPS=IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"))){PreviousMaxFPS=FPS->GetFloat();AppliedMaxFPS=30.f;FPS->Set(AppliedMaxFPS,ECVF_SetByCode);}FParse::Value(FCommandLine::Get(),TEXT("PlantSmokeSeconds="),SmokeSeconds);FParse::Value(FCommandLine::Get(),TEXT("PlantWallLimit="),SmokeWallLimit);SmokeStart=FPlatformTime::Seconds();CacheRotor();ValveVisuals.Empty();for(TActorIterator<AActor>It(GetWorld());It;++It){if(auto*C=Cast<APlantVisibilityController>(*It))Display=C;const FString N=It->GetActorNameOrLabel();if((N.StartsWith(TEXT("V101"))&&N.EndsWith(TEXT("_Disc")))||N==TEXT("ASSUMED_VT_MovingGate")||N==TEXT("BV272_210_Disc")||N==TEXT("BV272_212_Disc_hub")||N==TEXT("BV122_210_Disc")||N==TEXT("BV122_212_Disc_hub")){ValveVisuals.Add(*It);if(auto* Mesh=It->GetComponentByClass<UStaticMeshComponent>())Mesh->SetMobility(EComponentMobility::Movable);}}ResetSimulation();}
-void APowderPlantTest::Show(){if(DemoRealtime){ShowDemo();return;}if(!Runtime)return;std::lock_guard<std::mutex>L(Runtime->Mutex);if(!Runtime->Error.empty()){Error=UTF8_TO_TCHAR(Runtime->Error.c_str());Running=false;}if(Generation==Runtime->Generation)return;Generation=Runtime->Generation;ComputeDevice=Runtime->Published.GPUDevice;AppliedGaugePa=Runtime->Published.AppliedGaugePressurePa;PressureApplied=Runtime->Published.AppliedPressureValid;WeighingRegulatorM3s=Runtime->Published.WeighingRegulatorM3s;TransferFlowM3s=Runtime->Published.Transfer.CalculatedCarrierFlowM3s;PhysicalSeconds=Runtime->Time;ActualRate=Runtime->Wall>0?PhysicalSeconds/Runtime->Wall:0;InWeighingHopper=Runtime->WH;InReceiver=Runtime->RH;InMixer=Runtime->MX;CurrentPhase=Runtime->Phase;AppliedSupplierMask=Runtime->Published.AppliedSupplierMask;AppliedHopperOpen=Runtime->Published.AppliedHopperOpen;AppliedReceiverOpen=Runtime->Published.AppliedReceiverOpen;Stage=Runtime->Phase==0?TEXT("공급기 → 칭량 호퍼"):Runtime->Phase==1?TEXT("공급기 → 칭량 → 수취부 (연결 유동)"):TEXT("수신기 → 혼합기");
- TArray<TArray<FTransform>> T;T.SetNum(Groups.Num());for(size_t Id=0;Id<Runtime->Points.size();++Id){const auto& A=Runtime->Points[Id];auto*G=Groups[int(A.w)].Get();double Diameter=G->GetStaticMesh()->GetBounds().BoxExtent.GetMax()*2;T[int(A.w)].Add(FTransform(FQuat::Identity,FVector(A.x,-A.y,A.z)*100,FVector((200.*LoadedRadiiM[Id])/Diameter)));}for(int I=0;I<Groups.Num();++I)Groups[I]->BatchUpdateInstancesTransforms(0,T[I],false,true,true);
- for(auto V:ValveVisuals)if(V){const FString N=V->GetActorNameOrLabel();int I=N.StartsWith(TEXT("V101"))?int(N[4]-TCHAR('A')):N.StartsWith(TEXT("ASSUMED"))?SupplierOpen.Num():N.StartsWith(TEXT("BV272"))?SupplierOpen.Num()+1:INDEX_NONE;
-  if(Runtime->Published.ValveActuators.IsValidIndex(I)&&ValvePivotsCm.IsValidIndex(I)){auto& Initial=ValveInitialTransforms.FindOrAdd(V,V->GetActorTransform());const auto& A=Runtime->Published.ValveActuators[I];FQuat Q(FVector::XAxisVector,-FMath::DegreesToRadians(A.AngleDegrees));FTransform ValveTransform=Initial;ValveTransform.SetLocation(ValvePivotsCm[I]+Q.RotateVector(Initial.GetLocation()-ValvePivotsCm[I]));ValveTransform.SetRotation(Q*Initial.GetRotation());V->SetActorTransform(ValveTransform);V->SetActorHiddenInGame(Display&&Display->ViewMode==EPlantViewMode::Hidden);}
-  else {const bool LegacyOpen=N.StartsWith(TEXT("BV122"))||(N.StartsWith(TEXT("V101"))&&I>=0&&(Runtime->OpenSuppliers&(1u<<I)))||(N.StartsWith(TEXT("ASSUMED"))&&Runtime->HopperOpen)||(N.StartsWith(TEXT("BV272"))&&Runtime->ReceiverOpen);V->SetActorHiddenInGame(LegacyOpen||(Display&&Display->ViewMode==EPlantViewMode::Hidden));}
+ TArray<int32> SavedParticleCounts;EPlantSimulationMode SavedMode;if(UProcessControlService::LoadParticleSettings(DataDirectory,SavedParticleCounts,SavedMode)){OverrideParticleCounts=true;InitialParticleCountsOverride=MoveTemp(SavedParticleCounts);SimulationMode=SavedMode;ComputeBackend=EPlantComputeBackend::OpenCL;}if(GEngine)GEngine->RemoveOnScreenDebugMessage(3101);if(auto*FPS=IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"))){PreviousMaxFPS=FPS->GetFloat();}FParse::Value(FCommandLine::Get(),TEXT("PlantSmokeSeconds="),SmokeSeconds);FParse::Value(FCommandLine::Get(),TEXT("PlantWallLimit="),SmokeWallLimit);SmokeStart=FPlatformTime::Seconds();CacheRotor();ValveVisuals.Empty();for(TActorIterator<AActor>It(GetWorld());It;++It){if(auto*C=Cast<APlantVisibilityController>(*It))Display=C;const FString N=It->GetActorNameOrLabel();if((N.StartsWith(TEXT("V101"))&&N.EndsWith(TEXT("_Disc")))||N==TEXT("ASSUMED_VT_MovingGate")||N==TEXT("BV272_210_Disc")||N==TEXT("BV272_212_Disc_hub")||N==TEXT("BV122_210_Disc")||N==TEXT("BV122_212_Disc_hub")){ValveVisuals.Add(*It);if(auto* Mesh=It->GetComponentByClass<UStaticMeshComponent>())Mesh->SetMobility(EComponentMobility::Movable);}}ResetSimulation();}
+void APowderPlantTest::Show(){
+ if(DemoRealtime){ShowDemo();return;}
+ if(!Runtime)return;
+ TArray<FPlantValveActuatorSnapshot> Actuators;
+ uint32 OpenMask;
+ bool DisplayHopperOpen,DisplayReceiverOpen;
+ double RotorAngle;
+ {
+  std::lock_guard<std::mutex> Lock(Runtime->Mutex);
+  if(!Runtime->Error.empty()){Error=UTF8_TO_TCHAR(Runtime->Error.c_str());Running=false;}
+  if(Generation==Runtime->Generation)return;
+  Generation=Runtime->Generation;
+  const auto& Published=Runtime->Published;
+  ComputeDevice=Published.GPUDevice;
+  AppliedGaugePa=Published.AppliedGaugePressurePa;
+  PressureApplied=Published.AppliedPressureValid;
+  WeighingRegulatorM3s=Published.WeighingRegulatorM3s;
+  TransferFlowM3s=Published.Transfer.CalculatedCarrierFlowM3s;
+  PhysicalSeconds=Runtime->Time;
+  ActualRate=Runtime->Wall>0?PhysicalSeconds/Runtime->Wall:0;
+  InWeighingHopper=Runtime->WH; InReceiver=Runtime->RH; InMixer=Runtime->MX;
+  CurrentPhase=Runtime->Phase;
+  AppliedSupplierMask=Published.AppliedSupplierMask;
+  AppliedHopperOpen=Published.AppliedHopperOpen;
+  AppliedReceiverOpen=Published.AppliedReceiverOpen;
+  Actuators=Published.ValveActuators;
+  OpenMask=Runtime->OpenSuppliers; DisplayHopperOpen=Runtime->HopperOpen; DisplayReceiverOpen=Runtime->ReceiverOpen;
+  RotorAngle=Runtime->Angle;
+  Runtime->DisplayPoints=Runtime->Points;
  }
- FQuat Q(FVector(1,0,0),-Runtime->Angle);const FVector Pivot=RotorPivotCm;for(auto V:Rotor)if(V.Actor){FTransform X=V.Initial;X.SetLocation(Pivot+Q.RotateVector(V.Initial.GetLocation()-Pivot));X.SetRotation(Q*V.Initial.GetRotation());V.Actor->SetActorTransform(X);}}
+ Stage=CurrentPhase==0?TEXT("공급기 → 칭량 호퍼"):CurrentPhase==1?TEXT("공급기 → 칭량 → 수취부 (연결 유동)"):TEXT("수신기 → 혼합기");
+ auto& Transforms=Runtime->DisplayTransforms;
+ Transforms.SetNum(Groups.Num());
+ TArray<double,TInlineAllocator<8>> Scales;
+ for(int32 Index=0; Index<Groups.Num(); ++Index){
+  Transforms[Index].Reset();
+  auto* Group=Groups[Index].Get();
+  const double Diameter=Group && Group->GetStaticMesh()?2.*Group->GetStaticMesh()->GetBounds().BoxExtent.GetMax():0.;
+  Scales.Add(Diameter>0.?200./Diameter:0.);
+ }
+ for(size_t Id=0;Id<Runtime->DisplayPoints.size();++Id){
+  const auto& Point=Runtime->DisplayPoints[Id];
+  const int32 Index=int32(Point.w);
+  if(Scales.IsValidIndex(Index) && Scales[Index]>0.)
+   Transforms[Index].Emplace(FQuat::Identity,FVector(Point.x,-Point.y,Point.z)*100.,FVector(Scales[Index]*LoadedRadiiM[Id]));
+ }
+ for(int32 Index=0; Index<Groups.Num(); ++Index){
+  if(!Transforms[Index].IsEmpty())Groups[Index]->BatchUpdateInstancesTransforms(0,Transforms[Index],false,true,true);
+ }
+ for(auto V:ValveVisuals)if(V){const FString N=V->GetActorNameOrLabel();int I=N.StartsWith(TEXT("V101"))?int(N[4]-TCHAR('A')):N.StartsWith(TEXT("ASSUMED"))?SupplierOpen.Num():N.StartsWith(TEXT("BV272"))?SupplierOpen.Num()+1:INDEX_NONE;
+  if(Actuators.IsValidIndex(I)&&ValvePivotsCm.IsValidIndex(I)){auto& Initial=ValveInitialTransforms.FindOrAdd(V,V->GetActorTransform());const auto& A=Actuators[I];FQuat Q(FVector::XAxisVector,-FMath::DegreesToRadians(A.AngleDegrees));FTransform ValveTransform=Initial;ValveTransform.SetLocation(ValvePivotsCm[I]+Q.RotateVector(Initial.GetLocation()-ValvePivotsCm[I]));ValveTransform.SetRotation(Q*Initial.GetRotation());V->SetActorTransform(ValveTransform);V->SetActorHiddenInGame(Display&&Display->ViewMode==EPlantViewMode::Hidden);}
+  else {const bool LegacyOpen=N.StartsWith(TEXT("BV122"))||(N.StartsWith(TEXT("V101"))&&I>=0&&(OpenMask&(1u<<I)))||(N.StartsWith(TEXT("ASSUMED"))&&DisplayHopperOpen)||(N.StartsWith(TEXT("BV272"))&&DisplayReceiverOpen);V->SetActorHiddenInGame(LegacyOpen||(Display&&Display->ViewMode==EPlantViewMode::Hidden));}
+ }
+ FQuat Q(FVector(1,0,0),-RotorAngle);const FVector Pivot=RotorPivotCm;for(auto V:Rotor)if(V.Actor){FTransform X=V.Initial;X.SetLocation(Pivot+Q.RotateVector(V.Initial.GetLocation()-Pivot));X.SetRotation(Q*V.Initial.GetRotation());V.Actor->SetActorTransform(X);}}
 void APowderPlantTest::Tick(float D){if(DemoRealtime){TickDemoRuntime(D);return;}Super::Tick(D);
  // Finish a service-requested stop even if that UI owner has detached. Never pause before actual closure.
  if(AutomaticCancelStopPending&&Runtime){
@@ -753,7 +846,11 @@ TSharedRef<SWidget> APowderPlantTest::BuildSimulationPanel(){if(DemoRealtime){re
  if(SectionTest>0){const TCHAR*Names[]{TEXT(""),TEXT("공급기 → 칭량호퍼 | 칭량부 시험 흡입압"),TEXT("칭량호퍼 → 수취부 | 칭량부 대기압·수취부 시험 흡입압"),TEXT("수취부 → 혼합기 | 양쪽 대기압·중력 배출"),TEXT("혼합기 내부 | 공기 이송 없음")};Panel->AddSlot().AutoHeight()[SNew(STextBlock).WrapTextAt(350).Text(FText::FromString(Names[FMath::Clamp(SectionTest,0,4)]))];}
  if(DataDirectory.Contains(TEXT("ProcessPlantHybrid")))Panel->AddSlot().AutoHeight()[SNew(STextBlock).WrapTextAt(350).Text(FText::FromString(TEXT("혼합 충돌 시험: 관·연결부 메시 / 호퍼·혼합기 OBB")))];
  if(DataDirectory.Contains(TEXT("ProcessPlantOBB")))Panel->AddSlot().AutoHeight()[SNew(STextBlock).Text(FText::FromString(TEXT("OBB 통로 근사 시험 · 원본 형상과 다름")))];
- Panel->AddSlot().AutoHeight().Padding(0,0,0,6)[SNew(STextBlock).Text(FText::FromString(TEXT("시뮬레이션 정보 · 배속 제한 없음")))];
+ Panel->AddSlot().AutoHeight().Padding(0,0,0,6)[SNew(STextBlock).Text_Lambda([Weak](){
+  if(!Weak.IsValid())return FText::GetEmpty();
+  return FText::FromString(Weak->SimulationMode==EPlantSimulationMode::Simplified && Weak->ParticleCount>0
+   ? TEXT("간이 시뮬레이션 · GPU 공유") : TEXT("시뮬레이션 정보"));
+ })];
  Panel->AddSlot().AutoHeight()[SNew(STextBlock).WrapTextAt(350).Text_Lambda([Weak](){
   if(!Weak.IsValid())return FText::GetEmpty();const auto*P=Weak.Get();
   return FText::FromString(FString::Printf(TEXT("시간 %.3f초 | 실제 속도 %.4f배\n입자 %d개 | %s\n칭량 %d · 수신기 %d · 혼합기 %d\n통로/기타 %d | %s"),P->PhysicalSeconds,P->ActualRate,P->ParticleCount,*(P->SectionTest>0?FString::Printf(TEXT("구간 %d 독립 시험"),P->SectionTest):P->Stage),P->InWeighingHopper,P->InReceiver,P->InMixer,P->ParticleCount-P->InWeighingHopper-P->InReceiver-P->InMixer,P->Running?TEXT("계산 중"):TEXT("일시정지")));
@@ -807,7 +904,7 @@ FPlantSimulationSnapshot APowderPlantTest::GetSimulationSnapshot() const {
  if(Runtime){std::lock_guard<std::mutex> Lock(Runtime->Mutex);Result=Runtime->Published;}
  else {Result.Validity=EPlantValueValidity::Initializing;Result.Execution=EPlantExecutionState::Initializing;}
  if(Result.Transfer.Connection!=ControlTargets.ObservationConnection){
-  Result.WeighingMass.Validity=Result.PipeMass.Validity=Result.ReceiverMass.Validity=EPlantValueValidity::Unknown;
+  Result.WeighingLoadCell.Validity=Result.WeighingMass.Validity=Result.PipeMass.Validity=Result.ReceiverMass.Validity=EPlantValueValidity::Unknown;
   Result.Transfer=FPlantTransferSnapshot();Result.Transfer.Connection=ControlTargets.ObservationConnection;
   Result.Transfer.State=EPlantTransferState::Indeterminate;Result.Transfer.Reason=TEXT("연결 변경으로 이전 이송 결과를 무효화했습니다. 새 확인값을 기다리세요.");
   Result.DoseCutoff.Valid=false;Result.DoseCutoff.Armed=false;Result.DoseCutoff.Cancelled=true;
@@ -820,7 +917,7 @@ FPlantSimulationSnapshot APowderPlantTest::GetSimulationSnapshot() const {
  Result.RequestedSupplierPa=ControlTargets.SupplierPa;Result.RequestedGaugePressurePa=ControlTargets.GaugePressurePa;
  for(int I=0;I<6;++I){auto& Purge=PlantPurgeFor(Result,I);Purge.RequestedEnabled=ControlTargets.SupplyPurgeSupplier==I&&ControlTargets.SupplyAPurgeEnabled;Purge.RequestedGaugePa=ControlTargets.SupplyPurgeSupplier==I?ControlTargets.SupplyAPurgeGaugePa:0;}
  if(!Error.IsEmpty()){Result.Error=Error;Result.Validity=EPlantValueValidity::Error;Result.Execution=EPlantExecutionState::Fault;}
- if(Result.Validity!=EPlantValueValidity::Valid){Result.WeighingMass.Validity=Result.PipeMass.Validity=Result.ReceiverMass.Validity=Result.Validity;Result.Transfer.Validity=Result.Validity;Result.SupplyAPurge.Valid=false;Result.SupplyBPurge.Valid=false;Result.SupplyCPurge.Valid=false;Result.SupplyDPurge.Valid=Result.SupplyEPurge.Valid=Result.SupplyFPurge.Valid=false;Result.SupplyABatch.Valid=false;Result.MixerFeed.Valid=false;}
+ if(Result.Validity!=EPlantValueValidity::Valid){Result.WeighingLoadCell.Validity=Result.WeighingMass.Validity=Result.PipeMass.Validity=Result.ReceiverMass.Validity=Result.Validity;Result.Transfer.Validity=Result.Validity;Result.SupplyAPurge.Valid=false;Result.SupplyBPurge.Valid=false;Result.SupplyCPurge.Valid=false;Result.SupplyDPurge.Valid=Result.SupplyEPurge.Valid=Result.SupplyFPurge.Valid=false;Result.SupplyABatch.Valid=false;Result.MixerFeed.Valid=false;}
  if(Result.Validity==EPlantValueValidity::Valid){
   if(!Running&&Result.Execution==EPlantExecutionState::Running)Result.Execution=EPlantExecutionState::PauseRequested;
   if(Running&&Result.Execution==EPlantExecutionState::Paused)Result.Execution=EPlantExecutionState::ResumeRequested;
@@ -920,7 +1017,8 @@ bool APowderPlantTest::SetSupplierValve(int32 Index,bool Open,int64 Epoch,int64&
 bool APowderPlantTest::SetWeighingValve(bool Open,int64 Epoch,int64& Revision,FString& Reason,double PreparationDeadline,int64 RequiredBatchRevision)
 {
  if(!ValidateControl(Epoch,Reason))return false;
- const bool Prepare=Open&&ParticleCount>0&&ProcessPlantBinding::IsLowPoly(GetPathName())&&!GetSimulationSnapshot().AppliedHopperOpen;
+ const auto S=GetSimulationSnapshot();
+ const bool Prepare=Open&&S.FeedPreparation.Enabled&&(!S.AppliedHopperOpen||S.ValveActuators.IsValidIndex(S.RequestedSuppliers.Num()));
  if(Prepare&&(!FMath::IsFinite(PreparationDeadline)||PreparationDeadline<=FPlatformTime::Seconds())){Reason=TEXT("공급 준비 요청의 유효한 제한 시간이 필요합니다.");return false;}
  WeighingHopperOpen=ControlTargets.WeighingOpen=Open;Revision=++ControlTargets.Revision;
  ControlTargets.WeighingOpenRevision=Prepare?Revision:0;
@@ -1224,7 +1322,7 @@ TSharedRef<SWidget> APowderPlantTest::BuildDemoPanel(){
  if(SectionTest>0){const TCHAR*Names[]{TEXT(""),TEXT("공급기 → 칭량호퍼 | 칭량부 시험 흡입압"),TEXT("칭량호퍼 → 수취부 | 칭량부 대기압·수취부 시험 흡입압"),TEXT("수취부 → 혼합기 | 양쪽 대기압·중력 배출"),TEXT("혼합기 내부 | 공기 이송 없음")};Panel->AddSlot().AutoHeight()[SNew(STextBlock).WrapTextAt(350).Text(FText::FromString(Names[FMath::Clamp(SectionTest,0,4)]))];}
  if(DataDirectory.Contains(TEXT("ProcessPlantHybrid")))Panel->AddSlot().AutoHeight()[SNew(STextBlock).WrapTextAt(350).Text(FText::FromString(TEXT("혼합 충돌 시험: 관·연결부 메시 / 호퍼·혼합기 OBB")))];
  if(DataDirectory.Contains(TEXT("ProcessPlantOBB")))Panel->AddSlot().AutoHeight()[SNew(STextBlock).Text(FText::FromString(TEXT("OBB 통로 근사 시험 · 원본 형상과 다름")))];
- Panel->AddSlot().AutoHeight().Padding(0,0,0,6)[SNew(STextBlock).Text_Lambda([Weak](){if(!Weak.IsValid())return FText::GetEmpty();return FText::FromString(Weak->DemoRealtime?FString::Printf(TEXT("시연용 · 목표 1배속 · 표시 %d / 계산 %d"),Weak->DisplayedParticleCount,Weak->SolverParticleCount):TEXT("시뮬레이션 정보 · 배속 제한 없음"));})];
+ Panel->AddSlot().AutoHeight().Padding(0,0,0,6)[SNew(STextBlock).Text_Lambda([Weak](){if(!Weak.IsValid())return FText::GetEmpty();return FText::FromString(Weak->DemoRealtime?FString::Printf(TEXT("시연용 · 목표 1배속 · 표시 %d / 계산 %d"),Weak->DisplayedParticleCount,Weak->SolverParticleCount):TEXT("시뮬레이션 정보"));})];
  Panel->AddSlot().AutoHeight()[SNew(STextBlock).WrapTextAt(350).Text_Lambda([Weak](){
   if(!Weak.IsValid())return FText::GetEmpty();const auto*P=Weak.Get();const int VisualFactor=FMath::Max(1,P->VisualOffsets.Num());
   return FText::FromString(FString::Printf(TEXT("시간 %.3f초 | 실제 속도 %.4f배\n입자 %d개 | %s\n칭량 %d · 수신기 %d · 혼합기 %d\n통로/기타 %d | %s"),P->PhysicalSeconds,P->ActualRate,P->DisplayedParticleCount,*(P->SectionTest>0?FString::Printf(TEXT("구간 %d 독립 시험"),P->SectionTest):P->Stage),P->InWeighingHopper*VisualFactor,P->InReceiver*VisualFactor,P->InMixer*VisualFactor,(P->ParticleCount-P->InWeighingHopper-P->InReceiver-P->InMixer)*VisualFactor,P->Running?TEXT("계산 중"):TEXT("일시정지")));

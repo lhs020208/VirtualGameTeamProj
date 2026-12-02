@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess,time,json,datetime
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'Saved'/('PrescribedAirUnreal_'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
-REPORT=ROOT/'Docs/DEM/air_extension'
+REPORT=ROOT/'LocalArtifacts/Docs/DEM/air_extension'
 def main():
  OUT.mkdir(exist_ok=False)
  cmd=['C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe',str(ROOT/'VirtualGameTeamProj.uproject'),'/Game/DEM/Tests/L_MX301_BinaryMaterials','-game','-nullrhi','-unattended','-nosound','-nop4','-ddc=InstalledNoZenLocalFallback','-GrainBenchmark','-GrainSeconds=2','-GrainPrescribedAir','-GrainAirX=2','-GrainAuditSnapshots',f'-GrainOutput={OUT}',f'-abslog={OUT}/engine.log']

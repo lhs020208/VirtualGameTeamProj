@@ -67,9 +67,7 @@ void UProcessControlUI::BuildRecipeControls(UCanvasPanel* Root)
   }
   auto Style=I->GetWidgetStyle();auto F=Style.TextStyle.Font;F.Size=18;Style.SetFont(F);Style.SetForegroundColor(FLinearColor(.025f,.055f,.09f));I->SetWidgetStyle(Style);Col->AddChildToVerticalBox(I);
  };
- for(int32 I=0;I<6;++I){
-  Input(*FString::Printf(TEXT("GrainDiameter%d"),I),*FString::Printf(TEXT("공급 %c · 새 장입 입자 지름 (mm)"),'A'+I));
- }
+ P->AddChildToVerticalBox(Text(TEXT("CommonGrainDiameter"),TEXT("모델 공통 입자 지름 확인 중")));
  auto* NewCharge=Button(TEXT("NewParticleCharge"),TEXT("초기 장입 설정 열기"));
  P->AddChildToVerticalBox(NewCharge);NewCharge->OnClicked.AddDynamic(this,&UProcessControlUI::NewParticleCharge);
  Input(TEXT("RecipeName"),TEXT("편집 레시피 이름"));
@@ -111,6 +109,7 @@ void UProcessControlUI::BuildRecipeControls(UCanvasPanel* Root)
  auto* Actions=W->WidgetTree->ConstructWidget<UHorizontalBox>();P->AddChildToVerticalBox(Actions)->SetPadding(FMargin(0,6));
  auto* Apply=Button(TEXT("RecipeApply"),TEXT("레시피 전체 검증·적용"));Actions->AddChildToHorizontalBox(Apply);Apply->OnClicked.AddDynamic(this,&UProcessControlUI::ApplyRecipeDraft);
  auto* Save=Button(TEXT("RecipeSaveNew"),TEXT("이 이름으로 새로 저장"));Actions->AddChildToHorizontalBox(Save)->SetPadding(FMargin(8,0));Save->OnClicked.AddDynamic(this,&UProcessControlUI::SaveNewRecipe);
+ Check(TEXT("DiameterReview"),TEXT("공통 지름으로 환산된 이번 목표 개수와 g를 확인했습니다"),false);
  Check(TEXT("RecipeOverwriteConfirm"),TEXT("목록에서 선택한 같은 이름의 레시피를 덮어쓰겠습니다"),false);
  auto* Replace=Button(TEXT("RecipeOverwrite"),TEXT("선택 레시피 덮어쓰기"));P->AddChildToVerticalBox(Replace)->SetPadding(FMargin(0,4));Replace->OnClicked.AddDynamic(this,&UProcessControlUI::OverwriteSelectedRecipe);
  P->AddChildToVerticalBox(Text(TEXT("RecipeAppliedSummary"),TEXT("현재 적용값")))->SetPadding(FMargin(0,12));
@@ -134,13 +133,8 @@ void UProcessControlUI::SyncGrainTargets(const FProcessRecipe* Loading)
 {
  auto* W=Widget.Get();if(!W)return;
  TGuardValue<bool> Guard(RecipeFilling,true);
- if(Loading){GrainEditText.Reset();CountBasedFields.Reset();DiameterEdited=!Loading->DiameterMm.IsEmpty();}
- for(int I=0;I<6;++I){
-  const FString Key=FString::Printf(TEXT("GrainDiameter%d"),I);
-  const FString Value=TextOf(W,*Key);
-  if(!Loading&&GrainEditText.Contains(Key)&&GrainEditText[Key]!=Value)DiameterEdited=true;
-  GrainEditText.Add(Key,Value);
- }
+ if(Loading){CountBasedFields.Reset();DiameterEdited=!Loading->DiameterMm.IsEmpty();}
+ const double Mm=Service.IsValid()?Service->CommonDiameterMm():0;
  for(int Row=0;Row<9;++Row){
   const FString Base=Row<6?FString::Printf(TEXT("FeedSlot%dTarget"),Row):FString::Printf(TEXT("RecipeTarget%c"),'A'+Row-6);
   const FString CountKey=Base+TEXT("Count");
@@ -154,7 +148,6 @@ void UProcessControlUI::SyncGrainTargets(const FProcessRecipe* Loading)
   auto* N=Cast<UEditableTextBox>(W->GetWidgetFromName(FName(*CountKey)));
   if(!G||!N)continue;
   const FString CountText=N->GetText().ToString(),MassText=G->GetText().ToString();
-  const double Mm=NumberOf(W,*FString::Printf(TEXT("GrainDiameter%d"),I));
   const double OneG=ProcessRecipe::GrainKg(Mm)*1000.;
   if(Loading){
    if(Loading->TargetCounts.IsValidIndex(I)&&Loading->TargetCounts[I]){
@@ -213,7 +206,7 @@ void UProcessControlUI::FillRecipeDraft(const FProcessRecipe& R)
   Select(TEXT("Hopper"),E?1+E->Supplier:0);Select(TEXT("Role"),E?(E->Additive?1:0)+(E->Enabled?0:2):0);
   Put(*(Key+TEXT("Name")),E?E->DisplayName:FString());Num(*(Key+TEXT("Target")),E?E->TargetKg*1000:0);Num(*(Key+TEXT("Tolerance")),E?E->ToleranceKg*1000:0);
  }
- for(int I=0;I<6;++I)Num(*FString::Printf(TEXT("GrainDiameter%d"),I),R.DiameterMm.IsValidIndex(I)?R.DiameterMm[I]:4.);
+ if(auto* Review=Cast<UCheckBox>(W->GetWidgetFromName(TEXT("DiameterReview"))))Review->SetIsChecked(false);
  SyncGrainTargets(&R);
  OriginalRecipeDraft=R;OriginalRecipeValid=true;OriginalRecipeText.Empty();
  for(int I=0;I<6;++I){const FString Field=FString::Printf(TEXT("RecipeSourcePressure%d"),I);OriginalRecipeText.Add(Field,TextOf(W,*Field));}
@@ -258,7 +251,12 @@ bool UProcessControlUI::ReadRecipeDraft(FProcessRecipe& Out,FString& Error) cons
     !R.SupplierFeedPa.ContainsByPredicate([&](double V){return V!=R.FeedPressurePa.X;}))R.SupplierFeedPa.Reset();
  R.TargetRPM=Native(TEXT("RecipeRPM"),OriginalRecipeDraft.TargetRPM,1.);R.MixingSeconds=Native(TEXT("RecipeMixSeconds"),OriginalRecipeDraft.MixingSeconds,1.);if(DiameterEdited){
   R.TargetCounts.Init(0,6);
-  for(int I=0;I<6;++I)R.DiameterMm.Add(NumberOf(W,*FString::Printf(TEXT("GrainDiameter%d"),I)));
+  const double Common=Service.IsValid()?Service->CommonDiameterMm():0;
+  if(!ProcessRecipe::ValidDiameter(Common)){Error=TEXT("모델 공통 지름 확인 대기");return false;}
+  if(ProcessRecipe::NeedsDiameterReview(OriginalRecipeDraft,Common)&&!Checked(W,TEXT("DiameterReview"))){
+   Error=TEXT("환산된 이번 목표 개수와 g를 확인하고 확인란을 선택하세요.");return false;
+  }
+  R.DiameterMm.Init(Common,6);
   auto SetCount=[&](int I,const FString& Key,double& Kg,double& Tol){
    if(!CountBasedFields.Contains(Key))return true;
    const double N=NumberOf(W,*(Key+TEXT("Count")));
@@ -310,9 +308,19 @@ void UProcessControlUI::RefreshRecipeControls()
  if(auto* B=W->GetWidgetFromName(TEXT("RecipeToggle")))B->SetVisibility(Is3D()?ESlateVisibility::Collapsed:ESlateVisibility::Visible);
  RecipePanel->SetVisibility(RecipeOpen&&!Is3D()?ESlateVisibility::Visible:ESlateVisibility::Collapsed);if(!RecipeOpen||Is3D())return;
  const bool Edit=!S->WebOwnsControl()&&!S->AutoRun.State.Active&&!S->State.AutomationActive&&!S->State.IsStopping();auto* M=Cast<UComboBoxString>(W->GetWidgetFromName(TEXT("RecipeMode")));
- for(int I=0;I<6;++I)if(auto* V=W->GetWidgetFromName(FName(*FString::Printf(TEXT("GrainDiameter%d"),I))))V->SetIsEnabled(Edit);
+ const double Common=S->CommonDiameterMm();
+ if(LastRecipeDiameterMm!=Common || LastRecipeEpoch!=S->State.Snapshot.Epoch){
+  LastRecipeDiameterMm=Common;LastRecipeEpoch=S->State.Snapshot.Epoch;
+  if(auto* Review=Cast<UCheckBox>(W->GetWidgetFromName(TEXT("DiameterReview"))))Review->SetIsChecked(false);
+  SyncGrainTargets();
+ }
+ const bool ReviewNeeded=ProcessRecipe::NeedsDiameterReview(OriginalRecipeDraft,Common);
+ Label(W,TEXT("CommonGrainDiameter"),ProcessRecipe::ValidDiameter(Common)
+  ? FString::Printf(TEXT("모델 공통 지름 %s mm%s"),*ProcessDisplay::Number(Common,4),ReviewNeeded?TEXT(" · 저장 지름이 다릅니다. 아래 목표는 현재 지름으로 환산했습니다."):TEXT(""))
+  : FString(TEXT("모델 공통 지름 확인 대기")));
+ if(auto* Review=W->GetWidgetFromName(TEXT("DiameterReview"))){Review->SetVisibility(ReviewNeeded?ESlateVisibility::Visible:ESlateVisibility::Collapsed);Review->SetIsEnabled(Edit);}
  if(auto* V=W->GetWidgetFromName(TEXT("NewParticleCharge"))){
-  V->SetIsEnabled(true);V->SetToolTipText(FText::FromString(TEXT("편집한 지름은 레시피 적용 후 새 장입에 반영됩니다.")));
+  V->SetIsEnabled(true);V->SetToolTipText(FText::FromString(TEXT("원료 준비에서 방식과 처음 담을 개수를 정하세요. 목표만 적용하면 장비 상태는 유지됩니다.")));
  }
  const int Mode=M?M->GetSelectedIndex():-1;const bool AB=Mode==2,C=AB&&Checked(W,TEXT("RecipeAdditiveEnabled")),Scheduled=(C||Mode==3)&&Checked(W,TEXT("RecipeScheduled"));
  for(int I=0;I<6;++I)if(auto* Field=W->GetWidgetFromName(FName(*FString::Printf(TEXT("RecipeSourcePressure%d"),I))))Field->SetIsEnabled(Edit);

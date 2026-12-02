@@ -30,7 +30,7 @@ FString ProcessOperatingReadout::Valve(const FPlantSimulationSnapshot& S,int32 I
   if(!FMath::IsFinite(V.AngleDegrees))return TEXT("각도 미확인");
   const bool Request=I<6?S.RequestedSuppliers[I]:I==6?S.RequestedHopperOpen:S.RequestedReceiverOpen;
   const bool Closing=V.AngularSpeedDegrees<0||(V.AngularSpeedDegrees==0&&!Request);
-  return FString(Closing?TEXT("닫는 중"):TEXT("여는 중"))+TEXT(" · ")+ProcessDisplay::Number(V.AngleDegrees)+TEXT("°");
+  return FString(PlantMeteredClosing(S,I)?TEXT("계량을 위해 닫는 중"):Closing?TEXT("닫는 중"):TEXT("여는 중"))+TEXT(" · ")+ProcessDisplay::Number(V.AngleDegrees)+TEXT("°");
  }
  const bool Open=I<6?(S.AppliedSupplierMask&(1<<I))!=0:I==6?S.AppliedHopperOpen:S.AppliedReceiverOpen;
  return Open?TEXT("열림"):TEXT("닫힘");

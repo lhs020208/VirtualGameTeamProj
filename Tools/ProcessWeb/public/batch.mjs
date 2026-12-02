@@ -5,6 +5,23 @@ import {pending,statusLabels} from './commands.mjs';
 const $=id=>document.getElementById(id),make=(tag,text)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;return x;},fmt=v=>v===null||v===undefined?'확인 중':operatorNumber(v),mass=v=>{const m=displayMetric({unit:'kg',value:v,validity:Number.isFinite(v)?'valid':'unknown'},{mass:true});return m.text+' '+m.unit;};
 let original=emptyRecipe(),files=[],loaded=null,editing=false,feedback='',lastBatch='',identity='';const fields=new Map(),intents=new Map();
 const countBasis=new Set();let grainEdited=false;
+let lastDiameter,renderEpoch;
+function commonDiameter(){
+ const ctx=webContext(),p=ctx.packet;
+ if(ctx.unavailable||p?.data_stale||p?.connection?.status!=='connected'||p?.envelope?.snapshot?.validity!=='valid')return null;
+ const mm=p.envelope.control?.batch_workflow?.common_diameter_mm;
+ return validDiameter(mm)?mm:null;
+}
+function needsReview(mm){
+ return Object.values(original.particle_settings??{}).some(p=>Math.fround(p.diameter_mm*.0005)!==Math.fround(mm*.0005));
+}
+function refreshEquivalent(k){
+ const mm=commonDiameter(), grams=fields.get('target-'+k).input, n=fields.get('count-'+k).input;
+ if(!mm){(countBasis.has(k)?grams:n).value='';return;}
+ const one=grainKg(mm)*1000;
+ if(countBasis.has(k)){const count=value('count-'+k);grams.value=Number.isSafeInteger(count)&&count>0?String(count*grainKg(mm)*1000):'';}
+ else{const g=value('target-'+k);n.value=Number.isFinite(g)&&g>=0?String(Math.round(g/one)):'';}
+}
 function summary(text){try{const r=JSON.parse(text);return `${r.name||'이름 미입력'} · ${r.mode==='a_full'?'A 전량':r.materials.filter(m=>m.enabled!==false).map(m=>`${m.hopper_id.slice(-1).toUpperCase()} ${mass(m.target_kg)} ±${mass(m.tolerance_kg)}`).join(' / ')} · ${fmt(r.mixing.target_rpm)} RPM · ${fmt(r.mixing.duration_s)} 해석초 · 첨가제 ${!r.additive.enabled?'미사용':!r.additive.scheduled?'초기 투입':`예약 ON · ${fmt(r.additive.delay_s)}초`} · 이송 수취 ${fmt((r.hopper_pressure_targets?.weighing_to_receiver.receiver??-1000)/1000)} kPa(g)`;}catch{return '확인 대기';}}
 function field(id,label,{unit='',step=1,type='number',options=[]}={}){
  const box=make('div'),l=make('label',label),row=make('div'),input=make(options.length?'select':'input'),err=make('p');box.className='recipe-field';row.className='number-row';input.id='recipe-'+id;input.setAttribute('aria-label',label);l.htmlFor=input.id;
@@ -14,7 +31,7 @@ function field(id,label,{unit='',step=1,type='number',options=[]}={}){
  input.addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault();});input.addEventListener('wheel',e=>e.preventDefault(),{passive:false});input.addEventListener('input',()=>{editing=true;editDose(id);render();});input.addEventListener('change',()=>{editing=true;render();});err.className='field-error';box.append(l,row,err);$('recipe-fields').append(box);
 }
 field('name','레시피 이름',{type:'text'});field('mode','배치 모드',{type:'text',options:[['a_full','A 단독 전량'],['a_target','A 단독 목표량'],['sequential_ab','A → B 순차 계량'],['hopper_sequence','공급호퍼 선택 · 순차 계량']]});
-for(const k of 'abcdef'){field('name-'+k,`${k.toUpperCase()} 원료 표시명`,{type:'text'});field('diameter-'+k,k.toUpperCase()+' 새 장입 입자 지름',{unit:'mm',step:.1});field('count-'+k,k.toUpperCase()+' 목표 입자 수',{unit:'개',step:1});field('target-'+k,`${k.toUpperCase()} 목표량`,{unit:'g',step:1});field('tolerance-'+k,`${k.toUpperCase()} 계량 허용 오차`,{unit:'g',step:.1});}
+for(const k of 'abcdef'){field('name-'+k,`${k.toUpperCase()} 원료 표시명`,{type:'text'});field('count-'+k,k.toUpperCase()+' 목표 입자 수',{unit:'개',step:1});field('target-'+k,`${k.toUpperCase()} 목표량`,{unit:'g',step:1});field('tolerance-'+k,`${k.toUpperCase()} 계량 허용 오차`,{unit:'g',step:.1});}
 for(const k of 'abcdef'){
  const label=k.toUpperCase();
  field('role-'+k,label+' 투입 역할',{type:'text',options:[['','미지정'],['material','일반 원료'],['additive','첨가제'],['off-material','일반 원료 · 미사용'],['off-additive','첨가제 · 미사용']]});
@@ -35,18 +52,14 @@ function editDose(id){
  if(unit==='count')countBasis.add(k);
  if(unit==='target')countBasis.delete(k);
  grainEdited=true;
- const one=grainKg(value('diameter-'+k))*1000;
- const grams=fields.get('target-'+k).input,n=fields.get('count-'+k).input;
- if(!validDiameter(value('diameter-'+k)))return;
- if(countBasis.has(k)){const count=value('count-'+k);grams.value=Number.isSafeInteger(count)&&count>0?String(count*one):'';}
- else{const g=value('target-'+k);n.value=Number.isFinite(g)&&g>=0?String(Math.round(g/one)):'';}
+ refreshEquivalent(k);
 }
 function fill(r){countBasis.clear();grainEdited=false;original=structuredClone(r);const vals={name:r.name,mode:r.mode,'c-enabled':r.additive.enabled,'c-scheduled':r.additive.scheduled,delay:r.additive.delay_s,rpm:r.mixing.target_rpm,duration:r.mixing.duration_s,receiver:r.hopper_pressure_targets.weighing_to_receiver.receiver/1000};for(const [id,,phase,axis] of pressureFields)vals[id]=r.hopper_pressure_targets[phase][axis]/1000;for(const k of 'abcdef'){vals['pressure-'+k]=(r.hopper_pressure_targets.supplier_feed_pa?.['supply-'+k]??r.hopper_pressure_targets.supply_to_weighing['supply-common'])/1000;const m=r.materials.find(m=>m.hopper_id==='supply-'+k);
- const profile=r.particle_settings?.['supply-'+k],mm=profile?.diameter_mm??4;
- vals['diameter-'+k]=mm;vals['count-'+k]=profile?.target_count||Math.round((m?.target_kg??0)/grainKg(mm));
+ const profile=r.particle_settings?.['supply-'+k],mm=commonDiameter();
+ vals['count-'+k]=profile?.target_count||(mm?Math.round((m?.target_kg??0)/grainKg(mm)):'');
  if(profile?.target_basis==='count')countBasis.add(k);
  vals['role-'+k]=m?(m.enabled===false?'off-':'')+(m.role??(m.hopper_id===r.additive.hopper_id&&r.additive.enabled?'additive':'material')):'';
- vals['order-'+k]=m?r.materials.indexOf(m)+1:k.charCodeAt(0)-96;vals['name-'+k]=m?.display_name??(k==='c'?'첨가제 C':'원료 '+k.toUpperCase());vals['target-'+k]=(m?.target_kg??0)*1000;vals['tolerance-'+k]=(m?.tolerance_kg??0)*1000;}for(const [k,v]of Object.entries(vals)){const f=fields.get(k);if(f.type==='check')f.input.checked=v;else f.input.value=String(v);f.initial=f.input.value;f.value=v;}editing=false;}
+ vals['order-'+k]=m?r.materials.indexOf(m)+1:k.charCodeAt(0)-96;vals['name-'+k]=m?.display_name??(k==='c'?'첨가제 C':'원료 '+k.toUpperCase());vals['target-'+k]=(m?.target_kg??0)*1000;vals['tolerance-'+k]=(m?.tolerance_kg??0)*1000;}for(const [k,v]of Object.entries(vals)){const f=fields.get(k);if(f.type==='check')f.input.checked=v;else f.input.value=String(v);f.initial=f.input.value;f.value=v;}for(const k of 'abcdef')refreshEquivalent(k);$('diameter-review').checked=false;editing=false;}
 const value=k=>{const f=fields.get(k);return f.type==='check'?f.input.checked:f.type==='number'?f.input.value.trim()===''?NaN:Number(f.input.value):f.input.value;};
 // Unedited values use the exact decoded number, never a formatted display converted back to kg/Pa.
 const preserved=(k,raw,scale=1)=>fields.get(k).input.value===fields.get(k).initial&&raw!==undefined?raw:value(k)/scale;
@@ -77,7 +90,7 @@ function collect(){const r=emptyRecipe();r.name=value('name');r.mode=value('mode
  if(grainEdited||original.particle_settings){
   r.version=5;r.particle_settings={};
   for(const k of 'abcdef'){
-   const id='supply-'+k,mm=value('diameter-'+k),m=r.materials.find(x=>x.hopper_id===id);
+   const id='supply-'+k,mm=commonDiameter(),m=r.materials.find(x=>x.hopper_id===id);
    const counted=countBasis.has(k)&&m&&m.enabled!==false&&r.mode!=='a_full';
    const n=counted?value('count-'+k):0;
    r.particle_settings[id]={diameter_mm:mm,target_count:n,target_basis:counted?'count':'mass'};
@@ -86,8 +99,8 @@ function collect(){const r=emptyRecipe();r.name=value('name');r.mode=value('mode
  }
  return r;}
 function validation(){let first='';for(const f of fields.values())f.err.textContent='';const fail=(k,s)=>{fields.get(k).err.textContent=s;first ||=s;};const r=collect();for(const k of 'abcdef'){
-  const mm=value('diameter-'+k),n=value('count-'+k),m=r.materials.find(m=>m.hopper_id==='supply-'+k);
-  if(!validDiameter(mm))fail('diameter-'+k,'2 mm 이상 20 mm 미만');
+  const mm=commonDiameter(),n=value('count-'+k),m=r.materials.find(m=>m.hopper_id==='supply-'+k);
+  if((grainEdited||original.particle_settings)&&!mm)first||='모델 공통 지름 확인 대기';
   if(!m||m.enabled===false||r.mode==='a_full')continue;
   if(countBasis.has(k)&&(!Number.isSafeInteger(n)||n<1||n>1000000))fail('count-'+k,'1~1,000,000개 정수 입력');
   else fields.get('count-'+k).err.textContent=countBasis.has(k)?'확정 개수로 판정':Number.isFinite(n)?'질량 기준 · 예상 약 '+n+'개':'';
@@ -104,7 +117,7 @@ function validation(){let first='';for(const f of fields.values())f.err.textCont
  for(const [id,pa] of Object.entries(r.hopper_pressure_targets.supplier_feed_pa??{})){
   if(!Number.isFinite(pa)||Math.abs(pa)>1000)fail('pressure-'+id.slice(-1),'−1~+1 kPa(g) 범위');
  }
- const p=r.hopper_pressure_targets.weighing_to_receiver.receiver;if(!Number.isFinite(p)||p<-1000||p>0)fail('receiver','−1~0 kPa(g) 범위');if(!first)try{decodeRecipe(JSON.stringify(r));}catch(e){first=e.message;}return {r,error:first};}
+ const p=r.hopper_pressure_targets.weighing_to_receiver.receiver;if(!Number.isFinite(p)||p<-1000||p>0)fail('receiver','−1~0 kPa(g) 범위');if(!first)try{decodeRecipe(JSON.stringify(r));}catch(e){first=e.message;}if(needsReview(commonDiameter())&&!$('diameter-review').checked)first||='환산된 목표 개수와 g를 확인하고 확인란을 선택하세요.';return {r,error:first};}
 function operationReason(k){const ctx=webContext();const ownPending=ctx.records.some(r=>r.command?.kind===k&&pending(r.status));return ownPending?'현재 요청 처리 확인 중':reason('plant',k,0);}
 async function send(k,extra={},intent=k){feedback='요청 접수 · 처리 확인 중';render();const r=await sendCommand(k,'plant',0,'none',extra);if(r){intents.set(r.request_id,intent);consume();}render();}
 function consume(){const ctx=webContext();for(const r of ctx.records){if(!intents.has(r.request_id)||pending(r.status))continue;const intent=intents.get(r.request_id);intents.delete(r.request_id);feedback=`${statusLabels[r.status]??r.status} · ${r.message??''}`;
@@ -116,13 +129,18 @@ function consume(){const ctx=webContext();for(const r of ctx.records){if(!intent
 }}
 function render(){if(!$('recipe-panel'))return;consume();const ctx=webContext(),w=ctx.packet?.envelope?.control?.batch_workflow,b=ctx.packet?.envelope?.snapshot?.batch;const id=ctx.packet?.envelope?ctx.packet.envelope.run_id+'|'+ctx.packet.envelope.snapshot?.epoch:'';
  if(identity&&identity!==id){files=[];loaded=null;intents.clear();$('recipe-files').replaceChildren(make('option','실행 변경 · 목록 새로고침 필요'));$('recipe-files').firstChild.value='';}identity=id;
+ const mm=commonDiameter();
+ if(mm!==lastDiameter||identity!==renderEpoch){lastDiameter=mm;renderEpoch=identity;$('diameter-review').checked=false;for(const k of 'abcdef')refreshEquivalent(k);}
+ const review=needsReview(mm);
+ $('diameter-review-row').hidden=!review;
+ $('recipe-common-diameter').textContent=(mm?'모델 공통 지름 '+fmt(mm)+' mm':'모델 공통 지름 확인 대기')+(review?' · 저장 지름이 달라 아래 목표를 다시 환산했습니다.':'');
  if(lastBatch!==w?.batch_id){$('abandon-confirm').checked=false;lastBatch=w?.batch_id;}
  const active=!!b?.active,locked=active||['requested','closing','pausing'].includes(b?.stop_stage),v=validation(),ab=value('mode')==='sequential_ab',c=ab&&value('c-enabled');
  for(const [k,f]of fields){const relevant=!((k.endsWith('-b')&&!ab)||(k.endsWith('-c')&&!c)||(k==='c-enabled'&&!ab)||(k==='c-scheduled'&&!c)||(k==='delay'&&(!c||!value('c-scheduled')))||k.startsWith('target-')&&value('mode')==='a_full'||k.startsWith('tolerance-')&&value('mode')==='a_full');const custom=value('mode')==='hopper_sequence';
  const customOnly=/^(role|order)-/.test(k)||/-[def]$/.test(k);
- f.box.hidden=!k.startsWith('diameter-')&&(custom?k==='c-enabled':customOnly);
+ f.box.hidden=custom?k==='c-enabled':customOnly;
  const customAllowed=k!=='delay'||value('c-scheduled');
- f.input.disabled=locked||f.box.hidden||(!k.startsWith('diameter-')&&!(custom?customAllowed:relevant))||(k.startsWith('count-')&&value('mode')==='a_full')||(k.startsWith('tolerance-')&&countBasis.has(k.slice(-1)));for(const button of f.box.querySelectorAll('button'))button.disabled=f.input.disabled;}
+ f.input.disabled=locked||f.box.hidden||!(custom?customAllowed:relevant)||(k.startsWith('count-')&&value('mode')==='a_full')||(k.startsWith('tolerance-')&&countBasis.has(k.slice(-1)));for(const button of f.box.querySelectorAll('button'))button.disabled=f.input.disabled;}
  $('recipe-order').textContent=value('mode')==='hopper_sequence'?'선택 순서: '+v.r.feed_order.join(' → '):'지원 투입 순서: '+(ab?'A → B'+(c?' → C':''):'A')+' · C 예약 ON 0초는 혼합 적용 직후 투입, OFF는 초기 투입';
  $('applied-summary').textContent=w?`현재 적용 r${w.recipe_revision} · ${summary(w.applied_json)}`:'적용 레시피 확인 대기';$('recipe-applied-summary').textContent=$('applied-summary').textContent;
  $('execution-summary').textContent=w?.execution_json?summary(w.execution_json)+' · 배치 '+w.batch_id:'배치 시작 전 · 시작 시 실행값 확정';$('recipe-dirty').textContent=editing?'편집값 변경됨 · 적용값과 별도. 전체 적용을 눌러야 다음 실행 설정이 바뀝니다.':'편집값과 적용값은 별도입니다. 불러오기만으로 적용되지 않습니다.';
@@ -142,7 +160,7 @@ function render(){if(!$('recipe-panel'))return;consume();const ctx=webContext(),
  $('movement-summary').textContent=r?.movement_summary??'배치 상태 확인 후 남은 양이 표시됩니다.';$('recovery-materials').replaceChildren(...(r?.materials??[]).map(m=>{const tr=make('tr');for(const x of [m.label,mass(m.already_passed_kg),mass(m.transit_kg),mass(m.additional_supply_kg),mass(m.remaining_transfer_kg)])tr.append(make('td',x));return tr;}));$('abandon-description').textContent=`대상 배치: ${w?.batch_id||'없음'}. 기록과 이미 투입된 원료는 보존하고 이 배치의 재개를 종료합니다.`;
  const select=files.find(f=>f.file_id===$('recipe-files').value);$('overwrite-target').textContent='덮어쓸 대상: '+(select?.name??'목록에서 선택하세요.');
  $('recipe-list').disabled=!!operationReason('recipe_list');$('recipe-load').disabled=!!operationReason('recipe_load')||!select;$('recipe-copy').disabled=locked||!w;$('recipe-library-reason').textContent=operationReason('recipe_load')||select?.error||'불러오기는 편집값만 채웁니다.';
- $('charge-reason').textContent=editing?'편집한 지름을 사용하려면 먼저 레시피를 적용하세요.':'새 장입은 장입 설정에서 명시적으로 실행합니다.';
+ $('charge-reason').textContent='원료 준비에서 처음 담을 양을, 배치 목표에서 이번에 보낼 양을 정하세요.';
  const err=operationReason('recipe_apply')||v.error;$('recipe-apply').disabled=!!err;$('recipe-save-new').disabled=!!operationReason('recipe_save')||!!v.error;$('recipe-action-reason').textContent=err||'전체 검증 후 적용 · 재고와 입자 분해능은 시작 시 다시 확인';
  const overwriteWhy=operationReason('recipe_save')||v.error||(!loaded||loaded.file_id!==select?.file_id?'대상 레시피를 먼저 불러와 버전을 확인하세요.':!$('overwrite-confirm').checked?'대상 이름을 확인하고 덮어쓰기 확인란을 선택하세요.':'');$('recipe-overwrite').disabled=!!overwriteWhy;$('overwrite-reason').textContent=overwriteWhy;
  $('recipe-feedback').textContent=feedback;$('batch-feedback').textContent=!fresh?'현재 배치 상태 미확인 · 최신 작업자 응답을 기다리세요.':completed&&!['requested','closing','pausing','failed'].includes(b.stop_stage)?'배치 완료 · 최종 도착량과 계산 적용 RPM을 확인하세요. 이전 요청 결과는 명령 이력에 보존됩니다.':feedback;
@@ -155,4 +173,5 @@ const config=()=>{const w=webContext().packet?.envelope?.control?.batch_workflow
 $('recipe-charge').onclick=()=>{view(false);$('open-charge').click();};
 $('recipe-apply').onclick=()=>{const v=validation();if(!v.error)send('recipe_apply',{...config(),recipe_json:JSON.stringify(v.r)});};$('recipe-save-new').onclick=()=>{const v=validation();if(!v.error)send('recipe_save',{recipe_json:JSON.stringify(v.r)});};$('recipe-overwrite').onclick=()=>{const v=validation();if(!v.error&&loaded&&$('overwrite-confirm').checked)send('recipe_save',{recipe_json:JSON.stringify(v.r),...loaded,confirm:true});};
 $('batch-start').onclick=()=>send('batch_start',config());for(const [id,k]of [['batch-check','batch_check'],['batch-resume','batch_resume'],['batch-abandon','batch_abandon']])$(id).onclick=()=>{const w=webContext().packet?.envelope?.control?.batch_workflow;send(k,{batch_id:w?.batch_id,check_token:w?.recovery?.check_token,confirm:k==='batch_abandon'&&$('abandon-confirm').checked});};
+$('diameter-review').onchange=render;
 fill(emptyRecipe());document.addEventListener('process-control',render);render();

@@ -1,5 +1,5 @@
 import pathlib,subprocess,sys,json,hashlib
-root=pathlib.Path(__file__).resolve().parents[1];out=root/'Docs/Demo200kSetup'
+root=pathlib.Path(__file__).resolve().parents[1];out=root/'LocalArtifacts/Docs/Demo200kSetup'
 module=root/'Intermediate/Demo20261119/EditorHost/Binaries/Win64/UnrealEditor-VirtualGameTeamProj.dll'
 sha=hashlib.sha256(module.read_bytes()).hexdigest()
 for args in [('test','verify_staged','150'),('smoke','original_opencl'),('smoke','original_cuda','cuda')]:

@@ -3,8 +3,8 @@ import json,csv,math
 from pathlib import Path
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
-root=Path('D:/GitHub/VirtualGameTeamProj');out=root/'Docs/ProcessPlant_20261110_LowPoly/Followup_20261110';src=root/'Intermediate/PlantLowPoly20261110/Physics'
-manifest=json.loads((root/'Docs/ProcessPlant_20261110_LowPoly/runtime_manifest.json').read_text());names=manifest['selected_meshes'];meshes=[]
+root=Path('D:/GitHub/VirtualGameTeamProj');out=root/'LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/Followup_20261110';src=root/'Intermediate/PlantLowPoly20261110/Physics'
+manifest=json.loads((root/'LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/runtime_manifest.json').read_text());names=manifest['selected_meshes'];meshes=[]
 for name in names:
  f=src/(name+'.json')
  if not f.exists():continue

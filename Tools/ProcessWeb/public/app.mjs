@@ -4,7 +4,7 @@ import './charge.mjs';
 import {updateManual} from './manual.mjs';
 import {BrowserCursor,displayMetric} from './protocol.mjs';
 const $=id=>document.getElementById(id),cursor=new BrowserCursor();let packet=null,selected='receiver',unavailable='',controller=null,stopped=false,timer;
-const labels={target:'목표량',final:'확정 계량량',connector_mass:"선택 공급 연결부 잔량",connector_particles:"선택 공급 연결부 입자 수",valve_requested:'밸브 요청 상태',valve_applied:'밸브 실제 적용 상태',mass:'현재 모델 질량',particles:'현재 입자 수',initial_particles:'초기 장입 입자 수',pressure_requested:'호퍼 요청 압력',pressure_applied:'호퍼 적용 압력 설정',weigher_pressure_applied:'칭량호퍼 적용 압력 설정',valve_before:'밸브 직전 압력 · 모델 추정',valve_after:'밸브 직후 압력 · 모델 추정',valve_difference:'밸브 앞뒤 구간 차압 · 직전 − 직후',flow:'계산 이송 유량',purge_requested:'연결부 공기 요청',purge_applied:'연결부 공기 실제 적용',purge_pressure_requested:'연결부 공기 요청 압력',purge_pressure_applied:'연결부 공기 적용 압력',purge_flow:'하류 독립 공기 유량',rpm_target:'목표 RPM',rpm_applied:'계산 적용 RPM'};
+const labels={target:'목표량',final:'확정 계량량',connector_mass:"선택 공급 연결부 잔량",connector_particles:"선택 공급 연결부 입자 수",valve_requested:'밸브 요청 상태',valve_applied:'밸브 실제 적용 상태',mass:'현재 모델 질량',load_cell:'가상 로드셀',particles:'현재 입자 수',initial_particles:'초기 장입 입자 수',pressure_requested:'호퍼 요청 압력',pressure_applied:'호퍼 적용 압력 설정',weigher_pressure_applied:'칭량호퍼 적용 압력 설정',valve_before:'밸브 직전 압력 · 모델 추정',valve_after:'밸브 직후 압력 · 모델 추정',valve_difference:'밸브 앞뒤 구간 차압 · 직전 − 직후',flow:'계산 이송 유량',purge_requested:'연결부 공기 요청',purge_applied:'연결부 공기 실제 적용',purge_pressure_requested:'연결부 공기 요청 압력',purge_pressure_applied:'연결부 공기 적용 압력',purge_flow:'하류 독립 공기 유량',rpm_target:'목표 RPM',rpm_applied:'계산 적용 RPM'};
 const unknown={value:null,unit:'kg',validity:'unknown',source:'모델 계산값',reason:'확정 상태 수신 대기'};
 const blank=()=>[...Array.from({length:6},(_,i)=>({id:`supply-${String.fromCharCode(97+i)}`,kind:'supplier',label:`공급 ${String.fromCharCode(65+i)}`,metrics:{mass:unknown}})),...['weigher','receiver','mixer'].map((kind,i)=>({id:kind,kind,label:['칭량호퍼 WH101','수취호퍼 RH-201','혼합기 MX-301'][i],metrics:{mass:unknown}}))];
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;}
@@ -43,7 +43,7 @@ function valveCaption(e){
  if(m.valve_angle?.validity!=='valid')return show(m.valve_angle).text;
  const request=m.valve_requested;
  let motion='회전 중';
- if(position==='opening' || position==='closing')motion=position==='opening'?'여는 중':'닫는 중';
+ if(position==='opening' || position==='closing')motion=position==='opening'?'여는 중':e.metered_closing===true?'계량을 위해 닫는 중':'닫는 중';
  else if(request?.validity==='valid')motion=request.value?'여는 중':'닫는 중';
  return motion+' '+driveReading(m,'valve_angle');
 }
@@ -96,9 +96,9 @@ function renderDiagram(eq){
  const focused=document.activeElement?.dataset.equipment,existing=new Map([...$('equipment').children].map(n=>[n.dataset.equipment,n]));const nodes=eq.filter(e=>positions.has(e.id)).map(e=>{
  const p=positions.get(e.id),b=existing.get(e.id)??el('button','device');b.type='button';b.dataset.equipment=e.id;b.setAttribute('aria-pressed',String(e.id===selected));b.setAttribute('aria-label',`${e.label} 상태 상세`);Object.assign(b.style,{left:p.x+'px',top:p.y+'px',width:p.w+'px',height:p.h+'px'});
  const missing=unavailableReading();
- const v=missing?{text:missing,unit:''}:show(e.kind==='mixer'?e.metrics.rpm_applied:e.metrics.mass),value=el('div','device-data',v.text);value.append(el('small','',v.unit));const name=b.querySelector('.device-name')??el('div','device-name');name.textContent=e.label;const oldValue=b.querySelector('.device-data');if(oldValue)oldValue.replaceChildren(...value.childNodes);else b.append(value);if(!name.parentElement)b.prepend(name);
+ const v=missing?{text:missing,unit:''}:show(e.kind==='mixer'?e.metrics.rpm_applied:e.kind==='weigher'?e.metrics.load_cell:e.metrics.mass),value=el('div','device-data',(e.kind==='weigher'?'로드셀 ':'')+v.text);value.append(el('small','',v.unit));const name=b.querySelector('.device-name')??el('div','device-name');name.textContent=e.label;const oldValue=b.querySelector('.device-data');if(oldValue)oldValue.replaceChildren(...value.childNodes);else b.append(value);if(!name.parentElement)b.prepend(name);
  if(e.kind!=='mixer'){const caption=valveCaption(e),open=['열림','완전 열림'].includes(caption);
- const state=b.querySelector('.device-state')??el('div','device-state');state.className='device-state'+(open?' is-open':'');state.replaceChildren(el('i','dot '+(open?'live':caption==='닫힘'?'closed':'uncertain')),document.createTextNode(caption));if(!missing&&e.metrics.particles?.validity==='valid'&&e.metrics.particles.value>0&&e.metrics.mass?.value>0&&e.metrics.mass.value<.00001)state.append(document.createTextNode(` · ${e.metrics.particles.value}개 남음`));b.append(state);}
+ const state=b.querySelector('.device-state')??el('div','device-state');state.className='device-state'+(open?' is-open':'');state.replaceChildren(el('i','dot '+(open?'live':caption==='닫힘'?'closed':'uncertain')),document.createTextNode(caption));if(!missing&&e.kind==='weigher'&&e.metrics.particles?.validity==='valid')state.append(document.createTextNode(' · '+e.metrics.particles.value+'개'));else if(!missing&&e.metrics.particles?.validity==='valid'&&e.metrics.particles.value>0&&e.metrics.mass?.value>0&&e.metrics.mass.value<.00001)state.append(document.createTextNode(` · ${e.metrics.particles.value}개 남음`));b.append(state);}
  b.onclick=()=>{selected=e.id;render();};return b;});
  if(nodes.length!==$('equipment').children.length||nodes.some((n,i)=>n!==$('equipment').children[i]))$('equipment').replaceChildren(...nodes);if(focused)nodes.find(n=>n.dataset.equipment===focused)?.focus({preventScroll:true});
 }

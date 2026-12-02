@@ -30,11 +30,11 @@ for route in model['routes']:
     row['coarse_vs_16_relative']=abs(row['Q_m3_s_by_refinement']['1']/row['Q_m3_s_by_refinement']['16']-1)
     results.append(row)
 report={'drop_Pa':1000,'scope':'1D segment-radius discretization only; not 3D CFD convergence','routes':results}
-(root/'Docs/ProcessPlantPhysics/pressure_refinement.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
+(root/'LocalArtifacts/Docs/ProcessPlantPhysics/pressure_refinement.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
 print(json.dumps(report,indent=2))
 
 # Gauge pressures relative to each route's inlet. Ideal chamber boundary model.
-with (root/'Docs/ProcessPlantPhysics/pressure_cells.csv').open('w',newline='',encoding='utf-8') as f:
+with (root/'LocalArtifacts/Docs/ProcessPlantPhysics/pressure_cells.csv').open('w',newline='',encoding='utf-8') as f:
     writer=csv.writer(f);writer.writerow(['route','cell','phase','Q_m3_s','inlet_gauge_Pa','outlet_gauge_Pa','length_m','hydraulic_radius_m'])
     for route,row in zip(model['routes'],results):
         q=row['Q_m3_s_by_refinement']['1'];pressure=0.

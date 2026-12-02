@@ -42,7 +42,7 @@ def main():
  report['median_rate']=rates;report['relative_elapsed_overhead']=({'reuse':rates['off']/rates['reuse']-1} if 'off' in rates and 'reuse' in rates else {})
  report['limitation']='Two 12-second repetitions by default. Every contact iteration checks displacement; no physical parameters changed. Final geometry checks do not certify all intermediate states or real powder accuracy.'
  (root/'summary.json').write_text(json.dumps(report,indent=2))
- dest=ROOT/'Docs/DEM/additional_optimization04'/args.label;dest.mkdir(parents=True,exist_ok=True)
+ dest=ROOT/'LocalArtifacts/Docs/DEM/additional_optimization04'/args.label;dest.mkdir(parents=True,exist_ok=True)
  shutil.copy2(root/'summary.json',dest/'measurement.json')
  for run in report['runs']:
   source=Path(run['folder']);target=dest/source.name;target.mkdir(exist_ok=True)

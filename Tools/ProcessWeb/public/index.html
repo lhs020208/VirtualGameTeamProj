@@ -14,7 +14,9 @@
 <button type="button" id="transfer-pressure-apply">압력 적용</button><p id="transfer-pressure-reason" class="action-reason"></p><p id="transfer-pressure-status" role="status"></p><details class="transfer-scope-detail"><summary>요청 대상 상세</summary><p id="transfer-pressure-sample"></p><p id="transfer-pressure-scope"></p></details><p id="transfer-pressure-mock-note"></p></section>
 <p id="dose-detail" hidden></p><section id="manual-detail" aria-label="장비 수동 조작"></section><dl id="detail-values"></dl><details><summary>연결·스냅샷 정보</summary><dl id="identity"></dl></details></aside></div>
 <details id="charge-panel" class="panel"><summary>초기 장입 설정 · WH-101 사전 계량 확인</summary>
- <h2>공급호퍼 초기 장입</h2><div id="charge-rows"></div>
+ <h2>① 원료 준비 · 처음 담을 개수</h2>
+ <label>시뮬레이션 방식 <select id="charge-mode"><option value="formal">정식 · OpenCL</option><option value="simplified">간이 · GPU 공유</option></select></label>
+ <p id="charge-model"></p><div id="charge-rows"></div>
  <p id="charge-total"></p><button type="button" id="charge-clear">전체 0개 · 설비만 시험</button>
  <button type="button" id="charge-apply">초기 장입 적용·초기화</button><span> 적용하면 입자 위치와 해석 시간이 초기화됩니다</span><p id="charge-apply-reason" role="status"></p>
  <h2>WH-101 사전 계량 확인 (선택)</h2><p>가상 기준 하중 100 g · 실제 원료량은 유지됩니다.</p>
@@ -34,9 +36,9 @@
  <div class="panel-heading"><h2>레시피 설정 · 편집값</h2><button type="button" id="return-process">공정 화면으로 돌아가기</button></div>
  <div class="recipe-library"><button type="button" id="recipe-list">목록 새로고침</button><select id="recipe-files" aria-label="저장 레시피"><option value="">레시피 목록 확인 필요</option></select><button type="button" id="recipe-load">선택 레시피 불러오기</button><button type="button" id="recipe-copy">현재 적용값을 편집으로 복사</button></div>
  <p id="recipe-library-reason"></p><p id="recipe-feedback" role="status"></p><p>불러오기 → 전체 적용 → 공정 화면에서 시작은 각각 별도 조작입니다. 저장·불러오기·적용은 장비를 움직이지 않습니다.</p>
- <div id="recipe-fields" class="recipe-grid"></div>
+ <p id="recipe-common-diameter"></p><div id="recipe-fields" class="recipe-grid"></div>
  <p id="recipe-order"></p><p>공급 단계에는 선택된 공급원의 기준값을 사용합니다. 칭량→수취 단계의 공급 압력은 0입니다. 표시명은 호퍼·물성을 바꾸지 않습니다.</p>
- <div class="recipe-buttons"><button type="button" id="recipe-save-new">새 이름으로 저장</button><button type="button" id="recipe-apply">레시피 전체 적용</button><button type="button" id="recipe-charge">초기 장입 설정 열기</button><span id="charge-reason"></span><p id="recipe-action-reason"></p></div>
+ <label id="diameter-review-row" hidden><input type="checkbox" id="diameter-review">공통 지름으로 환산된 목표 개수와 g를 확인했습니다</label><div class="recipe-buttons"><button type="button" id="recipe-save-new">새 이름으로 저장</button><button type="button" id="recipe-apply">레시피 전체 적용</button><button type="button" id="recipe-charge">초기 장입 설정 열기</button><span id="charge-reason"></span><p id="recipe-action-reason"></p></div>
  <details><summary>선택 레시피 덮어쓰기</summary><p id="overwrite-target">대상 선택 필요</p><label><input type="checkbox" id="overwrite-confirm"> 표시된 대상의 저장 내용을 편집값으로 교체합니다.</label><button type="button" id="recipe-overwrite">선택 레시피 덮어쓰기</button><p id="overwrite-reason"></p></details>
  <h3>현재 적용값 · 다음 실행에 사용</h3><p id="recipe-applied-summary"></p><p id="recipe-dirty"></p>
 </section>

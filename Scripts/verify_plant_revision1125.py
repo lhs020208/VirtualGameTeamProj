@@ -1,7 +1,7 @@
 """Editor verification, including independent visibility modes and display-only background."""
 import unreal as u,json,hashlib
 from pathlib import Path
-p=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()));doc=p/'Docs/PlantRevision1125'
+p=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()));doc=p/'LocalArtifacts/Docs/PlantRevision1125'
 source=json.loads((doc/'visual_source.json').read_text(encoding='utf8'))
 records={o['name'].replace('.','_').replace(' ','_'):o for o in source['objects']}
 es=u.get_editor_subsystem(u.EditorActorSubsystem);actors=es.get_all_level_actors()

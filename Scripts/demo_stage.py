@@ -12,7 +12,7 @@ for tail in ['third_party/OpenCL','include']:
     s=s.replace('System.IO.Path.Combine(ModuleDirectory, "../../Physics/PowderCore/'+tail+'")','"'+(root/'Physics/PowderCore'/tail).as_posix()+'"')
 rules.write_text(s,encoding='utf-8')
 shutil.copy2(root/'VirtualGameTeamProj.uproject',host/'VirtualGameTeamProj.uproject')
-for name in ['Content','SourceAssets','Docs','Plugins','Physics']:
+for name in ['Content','SourceAssets','LocalArtifacts/Docs','Plugins','Physics']:
     link=host/name
     if not link.exists():subprocess.run(['cmd','/d','/c','mklink','/J',str(link),str(root/name)],check=True,capture_output=True)
 for relative in ['Intermediate/CUDA/powder_plant_cuda.lib','Intermediate/CUDAToolkit/lib/x64/cudart_static.lib','Intermediate/CUDAToolkit/lib/x64/cuda.lib']:

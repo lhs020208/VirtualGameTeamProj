@@ -43,6 +43,13 @@ namespace ProcessRecipe
  }
  inline bool ValidDiameter(double Mm){return FMath::IsFinite(Mm)&&Mm>=2&&Mm<20&&static_cast<float>(Mm*.0005)<.01f;}
 
+ inline bool NeedsDiameterReview(const FProcessRecipe& Recipe,double CommonMm)
+ {
+  return Recipe.DiameterMm.ContainsByPredicate([CommonMm](double Mm){
+   return static_cast<float>(Mm*.0005)!=static_cast<float>(CommonMm*.0005);
+  });
+ }
+
  FString ValidateEntries(const TArray<FProcessFeedEntry>& Entries,bool WithAdditive);
  FString Validate(const FProcessRecipe& R);
  FString Encode(const FProcessRecipe& R);

@@ -250,6 +250,42 @@ bool FProcessPoweredValveTest::RunTest(const FString&){
  return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProcessValveReversalTest,"ProcessUI.Control.PoweredValveReversal",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FProcessValveReversalTest::RunTest(const FString&)
+{
+    const TCHAR* Ids[]={TEXT("supply-a"),TEXT("supply-b"),TEXT("supply-c"),TEXT("supply-d"),TEXT("supply-e"),TEXT("supply-f"),TEXT("weigher"),TEXT("receiver")};
+    for(int32 I=0;I<UE_ARRAY_COUNT(Ids);++I)
+    {
+        FControlFixture F;F.Manual();
+        auto& S=F.M.Snapshot;S.RequestedSuppliers.Init(false,6);S.ValveActuators.SetNum(8);
+        const auto Valve=EProcessCommand::Valve;
+        const auto First=F.Request(Ids[I],Valve,1);
+        // The worker still reports 0 degrees. Closing must replace the unobserved opening.
+        const auto Close=F.Request(Ids[I],Valve,0);
+        TestTrue(Ids[I],Close.IsPending()&&Close.Revision>First.Revision&&!F.M.History[First.RequestId].IsPending());
+        auto& V=S.ValveActuators[I];V.Closed=false;V.AngleDegrees=35;
+        if(I<6)S.AppliedSupplierMask=1<<I;
+        else if(I==6)S.AppliedHopperOpen=true;
+        else S.AppliedReceiverOpen=true;
+        F.Publish();
+        const auto Failed=F.M.Submit(FGuid::NewGuid(),S.Epoch,Ids[I],Valve,1,F.Now,
+            [](EProcessCommand,const FString&,double,int64,int64&,FString&){return false;});
+        TestTrue(TEXT("failed replacement leaves the close pending"),Failed.Status==EProcessCommandStatus::Failed&&F.M.History[Close.RequestId].IsPending());
+        const auto Reopen=F.Request(Ids[I],Valve,1);
+        TestTrue(TEXT("mid-close can reverse"),Reopen.IsPending()&&Reopen.Revision>Close.Revision&&!F.M.History[Close.RequestId].IsPending());
+        F.Publish();
+        TestTrue(TEXT("partial stroke is not complete"),F.M.History[Reopen.RequestId].IsPending());
+        const auto Last=F.Request(Ids[I],Valve,0);
+        F.Request(Ids[I],Valve,1,Reopen.RequestId);
+        TestEqual(TEXT("replaying superseded opening cannot reverse again"),F.Sent.Num(),4);
+        V.AngleDegrees=0;V.Closed=true;S.AppliedSupplierMask=0;S.AppliedHopperOpen=S.AppliedReceiverOpen=false;F.Publish();
+        TestTrue(TEXT("newest stroke confirmed at closed limit"),F.M.History[Last.RequestId].Status==EProcessCommandStatus::Applied);
+        F.Request(TEXT("plant"),EProcessCommand::StopAll);
+        TestTrue(TEXT("whole stop still prevents reopening"),F.Request(Ids[I],Valve,1).Status==EProcessCommandStatus::Rejected);
+    }
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProcessPoweredMixerTest,"ProcessUI.Control.PoweredMixer",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FProcessPoweredMixerTest::RunTest(const FString&){
  FControlFixture F;F.Manual();auto& S=F.M.Snapshot;auto& D=S.MixerDrive;D.Supported=true;D.PowerFraction=1;D.Stopped=true;

@@ -3,7 +3,7 @@ import unreal as u
 import csv,json,time,math,datetime,traceback,uuid
 from pathlib import Path
 ROOT=Path('D:/GitHub/VirtualGameTeamProj')
-OUT=ROOT/'Docs/ProcessPlant_20261110_LowPoly/FullProcess'/datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+OUT=ROOT/'LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/FullProcess'/datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
 OUT.mkdir(parents=True)
 levels=u.get_editor_subsystem(u.LevelEditorSubsystem)
 launch=time.monotonic();assert levels.load_level('/Game/ProcessPlant_20261110_LowPoly/L_ProcessPlant_LowPoly')

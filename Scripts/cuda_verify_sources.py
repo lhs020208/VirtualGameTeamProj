@@ -5,7 +5,7 @@ import pathlib
 import subprocess
 
 root=pathlib.Path(__file__).resolve().parents[1]
-out=root/'Docs/CUDA20261118'
+out=root/'LocalArtifacts/Docs/CUDA20261118'
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 contract=json.loads((out/'contract.json').read_text(encoding='utf-8'))
 hashes=json.loads((out/'source_hashes.json').read_text())

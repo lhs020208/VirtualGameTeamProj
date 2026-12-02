@@ -3,7 +3,7 @@ import json,csv,math,shutil
 import numpy as np
 from scipy.spatial import cKDTree
 root=Path(__file__).resolve().parents[1]
-out=root/'Docs/DEM/emitter_integration06';out.mkdir(exist_ok=True)
+out=root/'LocalArtifacts/Docs/DEM/emitter_integration06';out.mkdir(exist_ok=True)
 geometry=json.loads((root/'SourceAssets/Granular/MX301_convex.json').read_text())
 def boxpenetration(p,h,r):
  q=np.abs(p)-h;d=np.linalg.norm(np.maximum(q,0),axis=1)+np.minimum(q.max(axis=1),0)
@@ -35,7 +35,7 @@ def geometry_audit(p,r,angle,gate,mx):
  return vessel,rotor
 
 report={'physical_accuracy_validated':False,'results':{}}
-reference=(root/'Docs/DEM/emitter_integration05/reference_initial/initial.bin').read_bytes()
+reference=(root/'LocalArtifacts/Docs/DEM/emitter_integration05/reference_initial/initial.bin').read_bytes()
 for label in ['baseline12','integrated12','integrated30']:
  source=root/'Saved'/('Emitter06_'+label)
  if not (source/'result.json').exists():continue

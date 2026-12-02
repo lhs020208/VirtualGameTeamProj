@@ -19,7 +19,7 @@ for name, value in settings.items():
 actor.call_method('ResetSimulation')
 assert not str(actor.get_editor_property('error'))
 assert levels.save_current_level()
-out = Path(u.Paths.project_dir()) / 'Docs/PoweredMixer1128/level_settings.json'
+out = Path(u.Paths.project_dir()) / 'LocalArtifacts/Docs/PoweredMixer1128/level_settings.json'
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(dict(level=world.get_path_name(), actor=actor.get_actor_label(),
                               particle_count=actor.get_editor_property('particle_count'),

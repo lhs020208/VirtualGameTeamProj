@@ -1,7 +1,7 @@
 """Collect reproducible hardware diagnostics; do not treat occupancy as FLOP utilization."""
 from pathlib import Path
 import json,hashlib,statistics,shutil
-ROOT=Path(__file__).resolve().parents[1];src=ROOT/'Saved/HardwareDiagnosis';out=ROOT/'Docs/DEM/hardware_diagnosis';out.mkdir(parents=True,exist_ok=True)
+ROOT=Path(__file__).resolve().parents[1];src=ROOT/'Saved/HardwareDiagnosis';out=ROOT/'LocalArtifacts/Docs/DEM/hardware_diagnosis';out.mkdir(parents=True,exist_ok=True)
 report={'scope':'Current virtual binary 50000 fixture only; fixed dt/contact iterations; editor left open in background. Core timing is not a frame-exact UE replay. GPU samples are whole adapter, not SM occupancy or per-process GPU counters.','runs':{}}
 for suite in ['screen','long','unreal']:
  for folder in (src/suite).iterdir():

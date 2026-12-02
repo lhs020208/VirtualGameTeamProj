@@ -83,7 +83,7 @@ RTX 4060 Ti 16GB, 동일 50,000개/64.8kg MX301 테스트 장면, dt=0.000375s, 
 - 최종 겹침/반지름 최대 0.05995(기준 ≤0.1), 벽·날개 침투는 각각 0.0001m 이하.
 - 마지막 위치 기록 시각이 약 11.87–12.00초로 다르므로 최종 입자별 좌표나 혼합 지표가 같은 시각에 정확히 일치한다고 주장하지 않는다.
 
-원본과 실행 명령: [comparison/measurement.json](comparison/measurement.json). 최종 위치·trace·타이밍 JSON도 각 실행 폴더에 보존했다.
+원본과 실행 명령: [comparison/measurement.json](../../../LocalArtifacts/Docs/DEM/additional_optimization04/comparison/measurement.json). 최종 위치·trace·타이밍 JSON도 각 실행 폴더에 보존했다.
 ## 30초 연장 실행
 
 재사용 경로 1회에서 **30.00075초 시뮬레이션 / 평균 0.29101배속**을 기록했다. 현재 5만 개 테스트 장면에 대한 결과이며 수십 kg의 실제 미세입자 전부 또는 전체 공정에 대한 성능 인증은 아니다.
@@ -94,8 +94,8 @@ RTX 4060 Ti 16GB, 동일 50,000개/64.8kg MX301 테스트 장면, dt=0.000375s, 
 - 마지막 저장 위치는 시뮬레이션 29.79675초에 해당한다. 이 위치의 최대 겹침/반지름 0.08776(기준 ≤0.1), 벽 침투 약 4.92e-8m, 날개 침투 약 4.37e-8m(각 기준 ≤0.0001m).
 - 모든 중간 시점과 30.00075초 종료 순간의 입자 간 겹침을 전수 검사한 결과는 아니다.
 
-자료: [extended30/measurement.json](extended30/measurement.json).
+자료: [extended30/measurement.json](../../../LocalArtifacts/Docs/DEM/additional_optimization04/extended30/measurement.json).
 
 기본 실행 경로는 유지했다. 새 경로는 `-GrainCandidateReuse`로 사용할 수 있으며, 계획대로 작업 08에서 조합 검증 후 기본값을 확정한다. 현재 저장된 레벨의 목표 배속 제한도 변경하지 않았다.
 
-언리얼 Development 빌드 성공(기존 색상 double→float 경고 유지). 관련 코어 시험 **3/3**, 언리얼 자동화 **19/19** 통과. [코어 기록](core_tests.log), [언리얼 기록](tests/index.json), [보존 자산 검사](frozen_check.json).
+언리얼 Development 빌드 성공(기존 색상 double→float 경고 유지). 관련 코어 시험 **3/3**, 언리얼 자동화 **19/19** 통과. [코어 기록](../../../LocalArtifacts/Docs/DEM/additional_optimization04/core_tests.log), [언리얼 기록](../../../LocalArtifacts/Docs/DEM/additional_optimization04/tests/index.json), [보존 자산 검사](../../../LocalArtifacts/Docs/DEM/additional_optimization04/frozen_check.json).

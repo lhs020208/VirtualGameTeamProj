@@ -1,6 +1,6 @@
 """Serial two-minute complete-cycle rendered trials. Never overlap GPU trials."""
 import pathlib,subprocess,sys,json,hashlib
-root=pathlib.Path(__file__).resolve().parents[1];out=root/'Docs/Demo20261119'
+root=pathlib.Path(__file__).resolve().parents[1];out=root/'LocalArtifacts/Docs/Demo20261119'
 module=root/'Intermediate/Demo20261119/EditorHost/Binaries/Win64/UnrealEditor-VirtualGameTeamProj.dll'
 records=[]
 for i in range(3):

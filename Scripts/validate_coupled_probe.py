@@ -1,7 +1,7 @@
 from pathlib import Path
 import subprocess,time,json,sys
 ROOT=Path(__file__).resolve().parents[1]
-OUT=ROOT/(sys.argv[1] if len(sys.argv)>1 else 'Docs/DEM/coupled_minimum/followup_probe')
+OUT=ROOT/(sys.argv[1] if len(sys.argv)>1 else 'LocalArtifacts/Docs/DEM/coupled_minimum/followup_probe')
 OUT.mkdir(exist_ok=True)
 for batch in [1,4,8]:
  dest=OUT/f'batch{batch}'

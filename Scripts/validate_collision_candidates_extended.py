@@ -2,7 +2,7 @@
 from pathlib import Path
 import subprocess,json
 import numpy as np
-r=Path(__file__).resolve().parents[1];out=r/'Docs/ProcessPlantPhysics/CollisionCandidates';temp=r/'Intermediate/CollisionCandidates'
+r=Path(__file__).resolve().parents[1];out=r/'LocalArtifacts/Docs/ProcessPlantPhysics/CollisionCandidates';temp=r/'Intermediate/CollisionCandidates'
 raw=np.fromfile(temp/'stall_30.bin',dtype='<f4',offset=4).reshape(2,30,4);raw[1,:,:3]=[2,0,0]
 (temp/'fast30.bin').write_bytes(np.uint32(30).tobytes()+raw.tobytes())
 summary={}

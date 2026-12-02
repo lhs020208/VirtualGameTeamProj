@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "ProcessControlTypes.h"
 #include "ProcessRecipe.h"
+#include "PlantSimulationMode.h"
 #include "Types/SlateEnums.h"
 #include "ProcessControlUI.generated.h"
 class UUserWidget;
@@ -29,6 +30,8 @@ public:
     UFUNCTION() void ClearParticleDraft();
     UFUNCTION() void AdvanceScaleCheck();
     UFUNCTION() void CancelScaleCheck();
+    UFUNCTION() void SelectFormalSimulation();
+    UFUNCTION() void SelectSimplifiedSimulation();
     UFUNCTION() void ToggleOperatorDetails();
     UFUNCTION() void ToggleIndividualSettings();
     UFUNCTION() void ToggleRecipes();
@@ -41,8 +44,9 @@ public:
     UFUNCTION() void CopyAppliedRecipe();
     UFUNCTION() void RecipeModeChanged(FString Value,ESelectInfo::Type Type);
     UFUNCTION() void RecipeSelectionChanged(FString Value,ESelectInfo::Type Type);
-    TMap<FString,FString> GrainEditText;
     TSet<FString> CountBasedFields;
+    double LastRecipeDiameterMm=-1;
+    int64 LastRecipeEpoch=-1;
     bool DiameterEdited=false;
     void SyncGrainTargets(const FProcessRecipe* Loading=nullptr);
     UFUNCTION() void NewParticleCharge();
@@ -75,6 +79,7 @@ public:
 private:
     bool OperatorLayoutBuilt=false,OperatorDetailsOpen=false,IndividualSettingsOpen=false;
     bool ParticleSettingsOpen=false;
+    EPlantSimulationMode ParticleModeDraft=EPlantSimulationMode::Formal;
     FString ParticleSettingsMessage;
     UPROPERTY(Transient) TObjectPtr<UBorder> ParticleSettingsPanel;
     UPROPERTY(Transient) TArray<TObjectPtr<UProcessNumericField>> ParticleCountFields;

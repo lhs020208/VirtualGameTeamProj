@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import numpy as np
 from scipy.spatial import cKDTree
-out=Path(__file__).resolve().parents[1]/'Docs/ProcessPlant_20261029'
+out=Path(__file__).resolve().parents[1]/'LocalArtifacts/Docs/ProcessPlant_20261029'
 source=json.loads((out/'source_fbx_inventory.json').read_text(encoding='utf-8'))
 reload=json.loads((out/'reload_validation.json').read_text(encoding='utf-8'))
 imported=json.loads((out/'import_report.json').read_text(encoding='utf-8'))

@@ -18,9 +18,9 @@ FString Validity(EPlantValueValidity V)
 {
  switch(V){case EPlantValueValidity::Valid:return TEXT("valid");case EPlantValueValidity::Initializing:return TEXT("initializing");case EPlantValueValidity::Stale:return TEXT("stale");case EPlantValueValidity::SourceMissing:return TEXT("source_missing");case EPlantValueValidity::Unsupported:return TEXT("unsupported");case EPlantValueValidity::Error:return TEXT("error");default:return TEXT("unknown");}
 }
-J Metric(double V,const TCHAR* Unit,const FString& Status,const FString& Reason=FString(),const TCHAR* Source=TEXT("모델 계산값"))
+J Metric(double V,const TCHAR* Unit,const FString& Status,const FString& Reason=FString(),const TCHAR* Source=TEXT("모델 계산값"),bool SignedLoad=false)
 {
- auto O=Obj();const bool Valid=Status==TEXT("valid")&&FMath::IsFinite(V)&&(!(FCString::Strcmp(Unit,TEXT("kg"))==0||FCString::Strcmp(Unit,TEXT("particles"))==0)||V>=0);
+ auto O=Obj();const bool Valid=Status==TEXT("valid")&&FMath::IsFinite(V)&&(!((!SignedLoad&&FCString::Strcmp(Unit,TEXT("kg"))==0)||FCString::Strcmp(Unit,TEXT("particles"))==0)||V>=0);
  if(Valid)Num(O,TEXT("value"),V);else O->SetField(TEXT("value"),MakeShared<FJsonValueNull>());
  Text(O,TEXT("unit"),Unit);Text(O,TEXT("validity"),Status==TEXT("valid")&&!Valid?TEXT("error"):Status);Text(O,TEXT("reason"),Reason);Text(O,TEXT("source"),Source);return O;
 }
@@ -77,6 +77,7 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
    }
    if(E.MixerDrive.Supported){const auto& Drive=E.MixerDrive;Child(M,TEXT("motor_power"),Metric(Drive.ElectricalWatts,TEXT("W"),Status));Child(M,TEXT("motor_torque"),Metric(Drive.MotorTorqueNm,TEXT("Nm"),Status));Child(M,TEXT("contact_torque"),Metric(Drive.ContactTorqueNm,TEXT("Nm"),Status));Child(M,TEXT("motor_energy"),Metric(Drive.EnergyJoules,TEXT("J"),Status));Child(M,TEXT("motor_trip"),Metric(Drive.Tripped?1:0,TEXT("bool"),Status));}
    Child(M,TEXT("particles"),Metric(E.RegionParticleCount,TEXT("particles")));Child(M,TEXT("mass"),Metric(E.CurrentMass.Kg,TEXT("kg"),Validity(E.CurrentMass.Validity)));
+   if(Id==TEXT("weigher"))Child(M,TEXT("load_cell"),Metric(E.WeighingLoadCell.Kg,TEXT("kg"),Validity(E.WeighingLoadCell.Validity),FString(),TEXT("칭량호퍼 접촉 반력"),true));
    Child(M,TEXT("pressure_requested"),Metric(E.RequestedPressurePa.Value,TEXT("Pa(g)"),Validity(E.RequestedPressurePa.Validity),E.PressureScope,TEXT("호퍼 목표 압력")));
    Child(M,TEXT("pressure_applied"),Metric(E.AppliedPressurePa.Value,TEXT("Pa(g)"),Validity(E.AppliedPressurePa.Validity),E.PressureScope,TEXT("적용 압력 설정 · 센서값 아님")));
    if(Supply)
@@ -112,6 +113,7 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
    else Child(M,TEXT("flow"),Metric(S->Transfer.CalculatedCarrierFlowM3s,TEXT("m3/s"),S->Transfer.CarrierFlowValid?Status:TEXT("not_computed"),S->Transfer.Reason,TEXT("계산 이송 유량")));
    auto Q=Entry(Id,Label,M);
    if(!ValvePosition.IsEmpty())Text(Q,TEXT("valve_position"),ValvePosition);
+   if(E.MeteredClosing&&ValvePosition==TEXT("closing"))Q->SetBoolField(TEXT("metered_closing"),true);
    if(Material)Text(Q,TEXT("role"),Material->Additive?TEXT("첨가제"):TEXT("일반 원료"));Text(Q,TEXT("kind"),Supply?TEXT("supplier"):Id);Equipment.Add(Val(Q));
   }
   Snap->SetArrayField(TEXT("equipment"),Equipment);TArray<TSharedPtr<FJsonValue>> Regions;

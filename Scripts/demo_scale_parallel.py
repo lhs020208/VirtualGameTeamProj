@@ -1,6 +1,6 @@
 """Temporary unchanged-equation contact-loop parallelism experiment, never installed."""
 import pathlib,subprocess,os,sys,json
-root=pathlib.Path(__file__).resolve().parents[1];tmp=root/'Intermediate/DemoScale200k';out=root/'Docs/DemoScale200k'
+root=pathlib.Path(__file__).resolve().parents[1];tmp=root/'Intermediate/DemoScale200k';out=root/'LocalArtifacts/Docs/DemoScale200k'
 include=tmp/'parallel_include/powder';include.mkdir(parents=True,exist_ok=True)
 header=(root/'Physics/PowderCore/include/powder/demo_plant.hpp').read_text()
 needle='for(unsigned i=0;i<pos.size();++i){correction[i]={};'

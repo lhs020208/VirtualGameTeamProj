@@ -57,4 +57,4 @@ world.get_world_settings().set_editor_property('default_game_mode',u.load_class(
 for a in actors.get_all_level_actors():
  if a.get_actor_label() in ['Initial_Powder_A','Initial_Powder_B']:actors.destroy_actor(a)
 assert levels.save_current_level()
-(project/'Docs/ProcessPlant_20261103/level_integration.json').write_text(json.dumps(dict(level=level,parts=len(parts),frames=frames,cutaway=cuts,particles=test.get_editor_property('particle_count'),valves=[n for n in inventory if re.match(r'V101[A-F]_Disc$',n)],paddles=[n for n in inventory if n.startswith('MX-301_') and 'Paddle' in n]),indent=2))
+(project/'LocalArtifacts/Docs/ProcessPlant_20261103/level_integration.json').write_text(json.dumps(dict(level=level,parts=len(parts),frames=frames,cutaway=cuts,particles=test.get_editor_property('particle_count'),valves=[n for n in inventory if re.match(r'V101[A-F]_Disc$',n)],paddles=[n for n in inventory if n.startswith('MX-301_') and 'Paddle' in n]),indent=2))

@@ -1,7 +1,7 @@
 import hashlib,json,pathlib,subprocess
-root=pathlib.Path(__file__).resolve().parents[1];out=root/'Docs/Demo200kSetup'
+root=pathlib.Path(__file__).resolve().parents[1];out=root/'LocalArtifacts/Docs/Demo200kSetup'
 def read(name):return json.loads((out/name).read_text(encoding='utf-8-sig'))
-originals=json.loads((root/'Docs/Demo20261119/original_hashes.json').read_text())
+originals=json.loads((root/'LocalArtifacts/Docs/Demo20261119/original_hashes.json').read_text())
 preserved={p:hashlib.sha256((root/p).read_bytes()).hexdigest()==h for p,h in originals.items()}
 assert all(preserved.values())
 installed=read('verify_installed.json')

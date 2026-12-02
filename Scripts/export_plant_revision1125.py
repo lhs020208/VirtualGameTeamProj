@@ -3,7 +3,7 @@ import bpy,json,hashlib,re
 from pathlib import Path
 from mathutils import Vector
 ROOT=Path(__file__).resolve().parents[1]
-OUT=ROOT/'SourceAssets/PlantRevision1125';DOC=ROOT/'Docs/PlantRevision1125'
+OUT=ROOT/'SourceAssets/PlantRevision1125';DOC=ROOT/'LocalArtifacts/Docs/PlantRevision1125'
 OUT.mkdir(parents=True,exist_ok=True);DOC.mkdir(parents=True,exist_ok=True)
 assert bpy.context.scene.unit_settings.scale_length==1
 def family(o):return {o}|{v for c in o.children for v in family(c)}

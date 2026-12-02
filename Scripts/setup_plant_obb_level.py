@@ -37,5 +37,5 @@ for path in sorted(candidates):
     if file.exists(): file.unlink() # Some commandlet builds remove the registry asset only.
     assert not file.exists()
     report['deleted'].append(path)
-(ROOT/'Docs/ProcessPlantPhysics/obb/levels.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+(ROOT/'LocalArtifacts/Docs/ProcessPlantPhysics/obb/levels.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
 u.log('OBB_LEVEL_READY '+json.dumps(report,ensure_ascii=False))

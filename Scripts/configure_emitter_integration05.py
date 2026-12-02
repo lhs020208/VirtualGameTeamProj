@@ -17,7 +17,7 @@ settings=u.load_asset('/Game/DEM/Settings/DA_DEMParticle_GPU_Default')
 settings.set_editor_property('sphere_mesh',u.load_asset('/Game/DEM/SM_DEMSphere'))
 settings.set_editor_property('material_override',None)
 assert u.EditorAssetLibrary.save_loaded_asset(settings)
-initial=list(struct.iter_unpack('ffff',(root/'Docs/DEM/emitter_integration05/reference_initial/initial.bin').read_bytes()))
+initial=list(struct.iter_unpack('ffff',(root/'LocalArtifacts/Docs/DEM/emitter_integration05/reference_initial/initial.bin').read_bytes()))
 cls=u.load_class(None,'/Game/DEM/Emitters/BP_DEMEmitter.BP_DEMEmitter_C')
 emitters=[]
 for group,label in [(0,'Powder_Red_Lower_25000'),(1,'Powder_Blue_Upper_25000')]:
@@ -39,5 +39,5 @@ m.set_editor_property('particle_settings',settings)
 m.set_editor_property('particle_count',50000)
 assert m.validate_simulation_settings()
 assert editor.save_current_level()
-(root/'Docs/DEM/emitter_integration05/level.json').write_text(json.dumps({'level':'L_MX301_Test','baseline':backup,'groups':[25000,25000],'layout':'exact legacy initial positions, bottom red/top blue','mass_kg':m.get_editor_property('charge_mass_kg'),'preview_per_emitter':2048},indent=2))
+(root/'LocalArtifacts/Docs/DEM/emitter_integration05/level.json').write_text(json.dumps({'level':'L_MX301_Test','baseline':backup,'groups':[25000,25000],'layout':'exact legacy initial positions, bottom red/top blue','mass_kg':m.get_editor_property('charge_mass_kg'),'preview_per_emitter':2048},indent=2))
 

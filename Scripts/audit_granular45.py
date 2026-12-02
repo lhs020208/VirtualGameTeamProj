@@ -1,7 +1,7 @@
 from pathlib import Path
 import numpy as np
 import csv,json,math
-root=Path('D:/GitHub/VirtualGameTeamProj');out=root/'Docs/DEM/optimization45'
+root=Path('D:/GitHub/VirtualGameTeamProj');out=root/'LocalArtifacts/Docs/DEM/optimization45'
 geometry=json.loads((root/'SourceAssets/Granular/MX301_convex.json').read_text())
 def boxpenetration(p,h,r):
  q=np.abs(p)-h;d=np.linalg.norm(np.maximum(q,0),axis=1)+np.minimum(q.max(axis=1),0)

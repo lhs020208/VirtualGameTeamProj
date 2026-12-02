@@ -43,6 +43,11 @@ FString ProcessDisplay::Mass(double Kg,bool Valid,int32 Count)
  if(Count>0&&Kg<.00001)T+=FString::Printf(TEXT(" · %d개 남음"),Count);
  return T;
 }
+FString ProcessDisplay::LoadCell(double Kg,bool Valid)
+{
+ if(!Valid||!FMath::IsFinite(Kg))return TEXT("미확인");
+ return FMath::Abs(Kg)>=1?Number(Kg,4)+TEXT(" kg"):Number(Kg*1000,4)+TEXT(" g");
+}
 FString ProcessDisplay::CompactText(const FString& T)
 {
  // Only decimal tokens in operator prose. IDs, integers, original diagnostics and inputs are untouched.

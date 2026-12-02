@@ -26,5 +26,5 @@ report=dict(level=path, actor=actor.get_actor_label(),
             iterations=actor.get_editor_property('contact_iterations'),
             original_sha256=before,
             level_sha256=hashlib.sha256((root/'Content/ProcessPlant_CUDA_20261118/L_ProcessPlant_CUDA_1118.umap').read_bytes()).hexdigest())
-(root/'Docs/CUDA20261118/level_configuration.json').write_text(json.dumps(report,indent=2))
+(root/'LocalArtifacts/Docs/CUDA20261118/level_configuration.json').write_text(json.dumps(report,indent=2))
 unreal.log('CUDA_LEVEL_CONFIGURED '+json.dumps(report))

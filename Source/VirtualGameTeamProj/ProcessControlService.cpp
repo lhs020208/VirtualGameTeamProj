@@ -11,16 +11,21 @@
 #include "Serialization/JsonWriter.h"
 namespace {
 FString ParticleSettingsFile(){return FPaths::ProjectSavedDir()/TEXT("ProcessUI/ParticleCounts.json");}
-bool SaveParticleCounts(const FString& Directory,const TArray<int32>& Counts){
- auto Json=MakeShared<FJsonObject>();Json->SetNumberField(TEXT("version"),1);Json->SetStringField(TEXT("data_directory"),Directory);TArray<TSharedPtr<FJsonValue>> Values;for(int32 N:Counts)Values.Add(MakeShared<FJsonValueNumber>(N));Json->SetArrayField(TEXT("counts"),Values);FString Text;FJsonSerializer::Serialize(Json,TJsonWriterFactory<>::Create(&Text));
+bool SaveParticleSettings(const FString& Directory,const TArray<int32>& Counts,EPlantSimulationMode Mode){
+ auto Json=MakeShared<FJsonObject>();Json->SetNumberField(TEXT("version"),2);Json->SetStringField(TEXT("simulation_mode"),Mode==EPlantSimulationMode::Simplified?TEXT("simplified"):TEXT("formal"));Json->SetStringField(TEXT("data_directory"),Directory);TArray<TSharedPtr<FJsonValue>> Values;for(int32 N:Counts)Values.Add(MakeShared<FJsonValueNumber>(N));Json->SetArrayField(TEXT("counts"),Values);FString Text;FJsonSerializer::Serialize(Json,TJsonWriterFactory<>::Create(&Text));
  const FString Path=ParticleSettingsFile(),Temp=Path+TEXT(".tmp");IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path),true);
  return FFileHelper::SaveStringToFile(Text,*Temp,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)&&IFileManager::Get().Move(*Path,*Temp,true,true);
 }
 }
 bool UProcessControlService::LoadParticleCounts(const FString& Directory,TArray<int32>& Counts){
+ EPlantSimulationMode Mode;return LoadParticleSettings(Directory,Counts,Mode);
+}
+bool UProcessControlService::LoadParticleSettings(const FString& Directory,TArray<int32>& Counts,EPlantSimulationMode& Mode){
  FString Text,Stored;TSharedPtr<FJsonObject> Json;double Version=0;const TArray<TSharedPtr<FJsonValue>>* Values=nullptr;
- if(!FFileHelper::LoadFileToString(Text,*ParticleSettingsFile())||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Json)||!Json.IsValid()||!Json->TryGetNumberField(TEXT("version"),Version)||Version!=1||!Json->TryGetStringField(TEXT("data_directory"),Stored)||Stored!=Directory||!Json->TryGetArrayField(TEXT("counts"),Values)||!ProcessPlantBinding::SupportedCount(Values->Num()))return false;
- TArray<int32> Parsed;for(const auto& Value:*Values){double N=0;if(!Value.IsValid()||!Value->TryGetNumber(N)||!FMath::IsFinite(N)||N<0||N>100000||N!=FMath::FloorToDouble(N))return false;Parsed.Add(int32(N));}Counts=MoveTemp(Parsed);return true;
+ if(!FFileHelper::LoadFileToString(Text,*ParticleSettingsFile())||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Json)||!Json.IsValid()||!Json->TryGetNumberField(TEXT("version"),Version)||(Version!=1&&Version!=2)||!Json->TryGetStringField(TEXT("data_directory"),Stored)||Stored!=Directory||!Json->TryGetArrayField(TEXT("counts"),Values)||!ProcessPlantBinding::SupportedCount(Values->Num()))return false;
+ EPlantSimulationMode ParsedMode=EPlantSimulationMode::Formal;
+ if(Version==2){FString Name;if(!Json->TryGetStringField(TEXT("simulation_mode"),Name)||(Name!=TEXT("formal")&&Name!=TEXT("simplified")))return false;ParsedMode=Name==TEXT("simplified")?EPlantSimulationMode::Simplified:EPlantSimulationMode::Formal;}
+ TArray<int32> Parsed;for(const auto& Value:*Values){double N=0;if(!Value.IsValid()||!Value->TryGetNumber(N)||!FMath::IsFinite(N)||N<0||N>100000||N!=FMath::FloorToDouble(N))return false;Parsed.Add(int32(N));}Counts=MoveTemp(Parsed);Mode=ParsedMode;return true;
 }
 
 bool UProcessControlService::Attach(APowderPlantTest* Actor)
@@ -387,6 +392,9 @@ FProcessCommandRecord UProcessControlService::RequestStagePressure(FGuid Id,int6
 }
 
 bool UProcessControlService::ApplyParticleCounts(const TArray<int32>& Counts,FString& Reason){
+ return ApplyParticleSettings(Counts,Source.IsValid()?Source->SimulationMode:EPlantSimulationMode::Formal,Reason);
+}
+bool UProcessControlService::ApplyParticleSettings(const TArray<int32>& Counts,EPlantSimulationMode Mode,FString& Reason){
  check(IsInGameThread());auto* Actor=Source.Get();
  if(!Actor){Reason=TEXT("연결된 설비가 없습니다.");return false;}
  if(WebOwnsControl()&&!WebDispatch){Reason=LocalOperatorReason();return false;}
@@ -394,10 +402,10 @@ bool UProcessControlService::ApplyParticleCounts(const TArray<int32>& Counts,FSt
  if(Counts.Num()!=Actor->GetInitialParticleCounts().Num()||Counts.ContainsByPredicate([](int32 N){return N<0||N>100000;})){
   Reason=TEXT("호퍼별 0~100,000개 정수가 필요합니다.");return false;
  }
- if(!Actor->SetInitialParticleCounts(Counts,Reason))return false;
+ if(!Actor->SetParticleSimulationSettings(Counts,Mode,Reason))return false;
  // The actor reset changes the epoch and cancels old pending/automatic operations.
- AutoRun.Cancel(TEXT("입자 수 변경으로 초기화했습니다."));State.AutomationActive=false;
+ AutoRun.Cancel(TEXT("입자·시뮬레이션 설정 변경으로 초기화했습니다."));State.AutomationActive=false;
  Tick();
- if(!SaveParticleCounts(Actor->DataDirectory,Counts)){Reason=TEXT("입자 수는 적용했지만 설정 파일 저장에 실패했습니다.");return true;}
- Reason=TEXT("입자 수 적용·초기화 완료. 레시피는 유지됩니다.");return true;
+ if(!SaveParticleSettings(Actor->DataDirectory,Counts,Mode)){Reason=TEXT("입자·시뮬레이션 설정은 적용했지만 설정 파일 저장에 실패했습니다.");return true;}
+ Reason=TEXT("입자·시뮬레이션 설정 적용·초기화 완료. 레시피는 유지됩니다.");return true;
 }

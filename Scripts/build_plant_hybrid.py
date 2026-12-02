@@ -9,7 +9,7 @@ import json,math,struct,shutil,argparse
 import numpy as np
 from scipy.spatial import ConvexHull
 ROOT=Path(__file__).resolve().parents[1];SRC=ROOT/'SourceAssets/ProcessPlantPhysics'
-parser=argparse.ArgumentParser();parser.add_argument('--output',type=Path,default=ROOT/'SourceAssets/ProcessPlantHybrid');parser.add_argument('--spatial',action='store_true',help='REJECTED experiment: changes contact order; diagnostic output only');parser.add_argument('--linear-edges',action='store_true',help='Reference polygon scan for regression');parser.add_argument('--analytic-necks',action='store_true',help='Experimental finite annular cylinders for supply outlet necks');parser.add_argument('--source',type=Path,default=SRC);parser.add_argument('--retain-mesh',action='append',default=[],help='Retain original triangles at validated complex junctions');args=parser.parse_args();SRC=args.source;OUT=args.output;OUT.mkdir(exist_ok=True,parents=True)
+parser=argparse.ArgumentParser();parser.add_argument('--output',type=Path,default=ROOT/'SourceAssets/ProcessPlantHybrid');parser.add_argument('--spatial',action='store_true',help='REJECTED experiment: changes contact order; diagnostic output only');parser.add_argument('--linear-edges',action='store_true',help='Reference polygon scan for regression');parser.add_argument('--analytic-necks',action='store_true',help='Experimental finite annular cylinders for supply outlet necks');parser.add_argument('--source',type=Path,default=SRC);parser.add_argument('--retain-mesh',action='append',default=[],help='Retain original triangles at validated complex junctions');parser.add_argument('--weighing-load-cell',action='store_true',help='Tag WH101 load-bearing contact surfaces');args=parser.parse_args();SRC=args.source;OUT=args.output;OUT.mkdir(exist_ok=True,parents=True)
 if args.spatial and OUT.resolve()==(ROOT/'SourceAssets/ProcessPlantHybrid').resolve():parser.error('Rejected spatial experiment must use a separate --output directory')
 manifest=json.loads((SRC/'runtime_manifest.json').read_text(encoding='utf-8'))
 if args.analytic_necks and OUT.resolve()==(ROOT/'SourceAssets/ProcessPlantHybrid').resolve():parser.error('Analytic experiment must use a separate --output directory')
@@ -152,6 +152,10 @@ def build(shapes,original_root):
    if s['type']==3:
     metadata=len(packed);packed.append([metadata+1,len(s['edges']),0,0]);packed.extend(s['edges'])
     if len(s['edges'])>=32 and not args.linear_edges:packed[metadata][2:]=edge_tree(s['edges'])
+  # The first shape record only uses xyz for geometry. Its w marks the
+  # hopper-supported surface; supplier sleeves and the P201 pipe are independent.
+  if args.weighing_load_cell and s['source'].startswith(('Collision_WH101_', 'CollisionPreview_ASSUMED_VT_')):
+   packed[at][3]=1.
   refs.append([at,s['type'],0,0]);bounds.append([lo-.000002,hi+.000002])
  bounds=np.array(bounds);centres=bounds.mean(1);leafs=[]
  def node(ids):
@@ -169,6 +173,7 @@ def build(shapes,original_root):
 sr,se=build(static,raw[0,0]);rr,re=build(rotor,raw[0,1])
 # Copy and relocate all original gas/gate data, retaining the complete pressure network.
 begin=int(raw[5,0]);shift=len(packed)-begin;packed.extend(raw[begin:].tolist());packed[0]=[*reference_roots,float(raw[0,2]+shift),float(raw[0,3])];packed[5]=[float(raw[5,0]+shift),float(raw[5,1]),0,0];packed[6]=[float(raw[6,0]+shift),*map(float,raw[6,1:])];packed[8]=[0]*4;packed[9]=[0]*4;packed[10]=[2,0,0,0];packed[11]=[0]*4;packed[12]=[sr,rr,len(static),len(rotor)];packed[13]=[se,re,0,0];packed[14]=[2.23,2.28,1.32,.46];packed[15]=[3.72,3.77,0,0]
+if args.weighing_load_cell:packed[11][3]=1.  # WH101 surface ownership present
 for i in range(int(raw[6,0]),int(raw[6,0]+np.prod(raw[6,1:]))):
  count=int(raw[i,1])
  if count:

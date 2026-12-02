@@ -284,7 +284,7 @@ WH101/RH-201/MX-301은 표시 참고값이며 Actor 매핑은 비어 있습니�
 - 저장소 `ProcessUIV2/Data/equipment.json`: 장비 ID·표시 이름·설명·연결 관계. Blueprint에도 장비 메타데이터 배열을 저장했습니다.
 - 이번 버전의 장비 수와 이벤트는 정의 데이터로 제작한 에셋에 반영되어 있습니다. JSON 수정만으로 런타임 장비가 자동 증감하지는 않습니다. 공급 호퍼 증설 시 위젯과 이벤트 재생성이 필요합니다.
 - `ProcessUIV2/Tools/audit_mcp.py`: MCP ProgrammaticToolset 환경에서 실행하는 구조 검증 스크립트
-- `ProcessUIV2/Diagnostics/widget_graph_snapshot.json`: 그래프·위젯·속성 검증 스냅샷
+- `LocalArtifacts/ProcessUIV2/Diagnostics/widget_graph_snapshot.json`: 그래프·위젯·속성 검증 스냅샷
 - 검증 결과: 장비 9개, 연결된 버튼 이벤트 31개, 단일 호버 타이머 2.5초, 비활성 명령 버튼 8개, 초기 팝업 숨김, 미연결 값 확인. 위젯·Host 컴파일 및 명시적 에셋 저장 성공
 
 ## 도구 제약

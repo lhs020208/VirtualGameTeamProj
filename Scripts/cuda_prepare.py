@@ -2,7 +2,7 @@
 import hashlib, json, pathlib, shutil, urllib.request, zipfile, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-OUT = ROOT / 'Docs/CUDA20261118'
+OUT = ROOT / 'LocalArtifacts/Docs/CUDA20261118'
 OUT.mkdir(parents=True, exist_ok=True)
 toolkit_only='--toolkit-only' in sys.argv
 if (OUT/'source_hashes.json').exists() and not toolkit_only:

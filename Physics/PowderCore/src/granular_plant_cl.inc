@@ -1,7 +1,19 @@
 R"CLC(
 #if GRANULAR_PLANT
 // Full world coordinates, collision buckets with exact cell-key filtering.
+#if PLANT_IMPLICIT_CONTACT
+#ifndef PLANT_HASH_TILES
+#define PLANT_HASH_TILES 32768
+#endif
+// Reserve three low bits for parity: every cell in a 2x2x2 query has a distinct bucket.
+int plant_hash(int3 c){
+ uint3 u=as_uint3(c),tile=u>>1;
+ uint h=(tile.x*73856093u)^(tile.y*19349663u)^(tile.z*83492791u);
+ return ((h&(PLANT_HASH_TILES-1u))<<3)|(u.x&1u)|((u.y&1u)<<1)|((u.z&1u)<<2);
+}
+#else
 int plant_hash(int3 c){uint h=(uint)c.x*73856093u^(uint)c.y*19349663u^(uint)c.z*83492791u;return h&262143u;}
+#endif
 float3 plant_rotate(float3 p,float a){float s=sin(a),c=cos(a);return (float3)(p.x,c*p.y-s*p.z,s*p.y+c*p.z);}
 float3 plant_closest(float3 p,float3 a,float3 b,float3 c){
  float3 ab=b-a,ac=c-a,ap=p-a;float d1=dot(ab,ap),d2=dot(ac,ap);if(d1<=0&&d2<=0)return a;
@@ -123,18 +135,28 @@ float3 plant_hybrid_shape(float3 p,float r,int k,int type,__global const float4*
 }
 )CLC"
 R"CLC(
-float3 plant_hybrid_ref(float3 p,float r,float4 ref,__global const float4* d,float3* correction){
+float3 plant_hybrid_ref(float3 p,float r,float4 ref,__global const float4* d,float3* correction,float3* load){
 #if PLANT_WALL_MODE >= 4
  int k=(int)ref.z;
  if(k>0&&(any(p<d[k].xyz-r)||any(p>d[k+1].xyz+r)))return p;
 #endif
- return plant_hybrid_shape(p,r,(int)ref.x,(int)ref.y,d,correction);
+ float3 result=plant_hybrid_shape(p,r,(int)ref.x,(int)ref.y,d,correction);
+#if PLANT_WEIGHING
+ // x = signed vertical projection on weighed surfaces; y/z = weighed/all contact lengths.
+ float3 move=result-p;
+ if(any(move!=0.f)){
+  float distance=length(move);
+  load->z+=distance;
+  if(d[(int)ref.x].w==1.f){load->x+=move.z;load->y+=distance;}
+ }
+#endif
+ return result;
 }
-float3 plant_hybrid_linear(float3 p,float r,int at,int end,__global const float4* d,float3* correction){
+float3 plant_hybrid_linear(float3 p,float r,int at,int end,__global const float4* d,float3* correction,float3* load){
  while(at<end){float4 lo=d[at],hi=d[at+1];int next=lo.w>=0?(int)hi.w:at+2;
   if(any(p<lo.xyz-r)||any(p>hi.xyz+r)){at=next;continue;}
   if(lo.w>=0){at=(int)lo.w;continue;}
-  for(int j=0;j<(int)(-lo.w);++j){float4 ref=d[(int)hi.w+j];p=plant_hybrid_ref(p,r,ref,d,correction);}
+  for(int j=0;j<(int)(-lo.w);++j){float4 ref=d[(int)hi.w+j];p=plant_hybrid_ref(p,r,ref,d,correction,load);}
   at=next;
  }return p;
 }
@@ -161,7 +183,7 @@ void plant_cache_count(__global const float4* d,int counter){
  int base=plant_cache_base(d);if(base<0)return;
  __global uint* counts=(__global uint*)(d+base+138);if(counts[counter]!=0xffffffffu)++counts[counter];
 }
-float3 plant_hybrid_cached(float3 p,float r,int root,int end,int header,__global const float4* d,float3* correction){
+float3 plant_hybrid_cached(float3 p,float r,int root,int end,int header,__global const float4* d,float3* correction,float3* load){
  int base=plant_cache_base(d)+(root==(int)d[12].x?0:PLANT_CACHE_TREE_STRIDE);
  __global float4* cache=(__global float4*)(d+base);float4 anchor=cache[0],meta=cache[1];
  int valid=meta.w==1.f&&meta.y==header&&all(fabs(p-anchor.xyz)+r<=anchor.w-1.e-6f);
@@ -179,7 +201,7 @@ float3 plant_hybrid_cached(float3 p,float r,int root,int end,int header,__global
     int original=(int)ref.x;if(any(p<d[original].xyz-reach)||any(p>d[original+1].xyz+reach))continue;
     int dest=0;while(dest<count&&cache[2+dest].y<ref.y)++dest;
     if(dest<count&&cache[2+dest].y==ref.y){cache[2+dest].z=(float)(((uint)cache[2+dest].z)|((uint)ref.z));continue;}
-    if(count==PLANT_CACHE_CAPACITY){plant_cache_count(d,2);return plant_hybrid_linear(p,r,root,end,d,correction);}
+    if(count==PLANT_CACHE_CAPACITY){plant_cache_count(d,2);return plant_hybrid_linear(p,r,root,end,d,correction,load);}
     for(int move=count;move>dest;--move)cache[2+move]=cache[2+move-1];cache[2+dest]=ref;++count;
    }at=next;
   }
@@ -196,7 +218,7 @@ float3 plant_hybrid_cached(float3 p,float r,int root,int end,int header,__global
     }
     if(mask==0)continue;ref.z=(float)mask;
 #endif
-    if(count==PLANT_CACHE_CAPACITY){plant_cache_count(d,2);return plant_hybrid_linear(p,r,root,end,d,correction);}
+    if(count==PLANT_CACHE_CAPACITY){plant_cache_count(d,2);return plant_hybrid_linear(p,r,root,end,d,correction,load);}
     int dest=count;while(dest>0&&cache[2+dest-1].y>ref.y){cache[2+dest]=cache[2+dest-1];--dest;}cache[2+dest]=ref;++count;
    }at=next;
   }
@@ -204,44 +226,44 @@ float3 plant_hybrid_cached(float3 p,float r,int root,int end,int header,__global
   cache[1].x=count;anchor=cache[0];meta=cache[1];
  }else plant_cache_count(d,1);
  // An overflowing list is never used. Keep the exact original traversal.
- if(meta.x<0)return plant_hybrid_linear(p,r,root,end,d,correction);
+ if(meta.x<0)return plant_hybrid_linear(p,r,root,end,d,correction,load);
  for(int i=0;i<(int)meta.x;++i){int at=(int)cache[2+i].x;
   if(any(p<d[at].xyz-r)||any(p>d[at+1].xyz+r))continue;
   for(int j=0;j<(int)(-d[at].w);++j){
 #if PLANT_WALL_MODE >= 5
    if(!(((uint)cache[2+i].z)&(1u<<j)))continue;
 #endif
-   float4 ref=d[(int)d[at+1].w+j];p=plant_hybrid_ref(p,r,ref,d,correction);
+   float4 ref=d[(int)d[at+1].w+j];p=plant_hybrid_ref(p,r,ref,d,correction,load);
 #if PLANT_WALL_MODE >= 5
    // The original leaf is already admitted. Finish all remaining shapes if a
    // correction escapes the envelope, then resume at the NEXT original leaf.
    if(any(fabs(p-anchor.xyz)+r>anchor.w-1.e-6f)){
-    cache[1].w=0;for(int rest=j+1;rest<(int)(-d[at].w);++rest)p=plant_hybrid_ref(p,r,d[(int)d[at+1].w+rest],d,correction);
-    return plant_hybrid_linear(p,r,at+2,end,d,correction);
+    cache[1].w=0;for(int rest=j+1;rest<(int)(-d[at].w);++rest)p=plant_hybrid_ref(p,r,d[(int)d[at+1].w+rest],d,correction,load);
+    return plant_hybrid_linear(p,r,at+2,end,d,correction,load);
    }
 #endif
   }
   // A correction can leave the cached envelope mid-query. Continue after the
   // fully processed original leaf; never restart/replay earlier contacts.
-  if(any(fabs(p-anchor.xyz)+r>anchor.w-1.e-6f)){cache[1].w=0;return plant_hybrid_linear(p,r,at+2,end,d,correction);}
+  if(any(fabs(p-anchor.xyz)+r>anchor.w-1.e-6f)){cache[1].w=0;return plant_hybrid_linear(p,r,at+2,end,d,correction,load);}
  }return p;
 }
-float3 plant_hybrid_accelerated(float3 p,float r,int root,int end,__global const float4* d,float3* correction){
+float3 plant_hybrid_accelerated(float3 p,float r,int root,int end,__global const float4* d,float3* correction,float3* load){
 #if PLANT_WALL_MODE >= 1
  int header=root==(int)d[12].x?(int)d[13].z:(int)d[13].w;
 #if PLANT_WALL_MODE >= 2
- if(header>0&&plant_cache_base(d)>=0)return plant_hybrid_cached(p,r,root,end,header,d,correction);
+ if(header>0&&plant_cache_base(d)>=0)return plant_hybrid_cached(p,r,root,end,header,d,correction,load);
 #endif
  if(header>0){int cursor=0;
   while(cursor<(int)d[header].z){int2 next=plant_next_leaf(p,r,header,cursor,d);if(next.x<0)break;
-   int at=next.x;for(int j=0;j<(int)(-d[at].w);++j){float4 ref=d[(int)d[at+1].w+j];p=plant_hybrid_ref(p,r,ref,d,correction);}cursor=next.y+1;
+   int at=next.x;for(int j=0;j<(int)(-d[at].w);++j){float4 ref=d[(int)d[at+1].w+j];p=plant_hybrid_ref(p,r,ref,d,correction,load);}cursor=next.y+1;
   }return p;
  }
 #endif
- return plant_hybrid_linear(p,r,root,end,d,correction);
+ return plant_hybrid_linear(p,r,root,end,d,correction,load);
 }
-float3 plant_hybrid(float3 p,float r,int root,int end,__global const float4* d,float3* correction){
- float3 result=plant_hybrid_accelerated(p,r,root,end,d,correction);
+float3 plant_hybrid(float3 p,float r,int root,int end,__global const float4* d,float3* correction,float3* load){
+ float3 result=plant_hybrid_accelerated(p,r,root,end,d,correction,load);
 #if PLANT_BOUNDARY_AUDIT
  // Diagnostic same-input oracle: exact original leaf admission and shape order,
  // without new bounds/masks/cache. Any difference poisons the step, never hides it.
@@ -260,10 +282,10 @@ int plant_hybrid_reference_zone(float3 p,float r,__global const float4* d){
  float pad=2*r+.0001f;
  return p.z<d[14].z+pad&&fabs(p.y)<d[14].w+pad&&((p.x>d[14].x-pad&&p.x<d[14].y+pad)||(p.x>d[15].x-pad&&p.x<d[15].y+pad));
 }
-float3 plant_boundary_ref_uncached(float3 p,float r,float angle,__global const float4* d,float3* wn,float3* wv,float3 reference){
+float3 plant_boundary_ref_uncached(float3 p,float r,float angle,__global const float4* d,float3* wn,float3* wv,float3 reference,float3* load){
  // Sum geometric projections before rounding them into world positions.
  float3 displacement=(float3)(0);float3* correction=&displacement;
- float3 initial=p;int referenceZone=d[10].x==2.f&&plant_hybrid_reference_zone(p,r,d);p=d[10].x==2.f&&!referenceZone?plant_hybrid(p,r,(int)d[12].x,(int)d[13].x,d,correction):(d[10].x==1.f?plant_obb_walls(p,r,d,correction):plant_mesh(p,r,(int)d[0].x,d,correction));if(d[10].x==2.f&&!referenceZone&&plant_hybrid_reference_zone(p,r,d)){referenceZone=1;displacement=(float3)(0);p=plant_mesh(initial,r,(int)d[0].x,d,correction);}int phase=(int)d[4].x;
+ *load=(float3)(0);float3 initial=p;int referenceZone=d[10].x==2.f&&plant_hybrid_reference_zone(p,r,d);p=d[10].x==2.f&&!referenceZone?plant_hybrid(p,r,(int)d[12].x,(int)d[13].x,d,correction,load):(d[10].x==1.f?plant_obb_walls(p,r,d,correction):plant_mesh(p,r,(int)d[0].x,d,correction));if(d[10].x==2.f&&!referenceZone&&plant_hybrid_reference_zone(p,r,d)){referenceZone=1;*load=(float3)(0);displacement=(float3)(0);p=plant_mesh(initial,r,(int)d[0].x,d,correction);}int phase=(int)d[4].x;
  if(d[10].x==1.f)displacement=p-initial;
  // Configurable horizontal valve disks: xyz/radius plus open phase.
  int gates=(int)d[5].x,gatecount=(int)d[5].y;
@@ -278,7 +300,13 @@ float3 plant_boundary_ref_uncached(float3 p,float r,float angle,__global const f
     if(dr>0.f&&dz>0.f)normal=(float3)(axis.x*outside.x,axis.y*outside.x,copysign(outside.y,z))/length(outside);
     else if(dr>dz)normal=(float3)(axis.x,axis.y,0);
     else normal=(float3)(0,0,copysign(1.f,z));
-    float3 move=normal*(r-distance);displacement+=move;p+=move;
+    float3 move=normal*(r-distance);displacement+=move;
+#if PLANT_WEIGHING
+    float3 applied=(p+move)-p;
+    load->z+=length(applied);
+    if(d[k+1].x==1.f){load->x+=applied.z;load->y+=length(applied);}
+#endif
+    p+=move;
    }
   }
  }
@@ -286,24 +314,27 @@ float3 plant_boundary_ref_uncached(float3 p,float r,float angle,__global const f
  #if !PLANT_POWERED_MIXER
  float3 pivot=d[1].xyz,rotated=plant_rotate(p-pivot,-angle)+pivot;
  displacement=(float3)(0);
- float3 moved=d[10].x==2.f&&!referenceZone?plant_hybrid(rotated,r,(int)d[12].y,(int)d[13].y,d,correction):plant_mesh(rotated,r,(int)d[0].y,d,correction),shift=plant_rotate(moved-rotated,angle);
+ float3 moved=d[10].x==2.f&&!referenceZone?plant_hybrid(rotated,r,(int)d[12].y,(int)d[13].y,d,correction,load):plant_mesh(rotated,r,(int)d[0].y,d,correction),shift=plant_rotate(moved-rotated,angle);
  if(length(displacement)>1.e-9f){p+=shift;*wn=plant_rotate(normalize(displacement),angle);*wv=(float3)(0,-(p.z-pivot.z),p.y-pivot.y);}
  #endif
  return p;
 }
-float3 plant_boundary_ref(float3 p,float r,float angle,__global const float4* d,float3* wn,float3* wv,float3 reference){
+float3 plant_boundary_measured(float3 p,float r,float angle,__global const float4* d,float3* wn,float3* wv,float3 reference,float3* load){
 #if PLANT_WALL_MODE >= 3
  int base=plant_cache_base(d);
  if(base>=0){__global float4* memo=(__global float4*)(d+base+132);
   float4 input=(float4)(p,r),key=(float4)(reference,angle);
   if(memo[5].w==1.f&&memo[5].x==d[4].x&&all(memo[0]==input)&&all(memo[1]==key)){
-   plant_cache_count(d,3);*wn=memo[3].xyz;*wv=memo[4].xyz;return memo[2].xyz;
+   plant_cache_count(d,3);*wn=memo[3].xyz;*wv=memo[4].xyz;*load=(float3)(memo[2].w,memo[3].w,memo[4].w);return memo[2].xyz;
   }
-  float3 result=plant_boundary_ref_uncached(p,r,angle,d,wn,wv,reference);
-  memo[0]=input;memo[1]=key;memo[2]=(float4)(result,0);memo[3]=(float4)(*wn,0);memo[4]=(float4)(*wv,0);memo[5]=(float4)(d[4].x,0,0,1);return result;
+  float3 result=plant_boundary_ref_uncached(p,r,angle,d,wn,wv,reference,load);
+  memo[0]=input;memo[1]=key;memo[2]=(float4)(result,load->x);memo[3]=(float4)(*wn,load->y);memo[4]=(float4)(*wv,load->z);memo[5]=(float4)(d[4].x,0,0,1);return result;
  }
 #endif
- return plant_boundary_ref_uncached(p,r,angle,d,wn,wv,reference);
+ return plant_boundary_ref_uncached(p,r,angle,d,wn,wv,reference,load);
+}
+float3 plant_boundary_ref(float3 p,float r,float angle,__global const float4* d,float3* wn,float3* wv,float3 reference){
+ float3 load;return plant_boundary_measured(p,r,angle,d,wn,wv,reference,&load);
 }
 float3 plant_boundary(float3 p,float r,float angle,__global const float4* d,float3* wn,float3* wv){return plant_boundary_ref(p,r,angle,d,wn,wv,p);}
 float3 plant_air(float3 p,__global const float4* d){

@@ -4,7 +4,7 @@ import json, math, time, traceback
 from pathlib import Path
 
 root = Path(u.Paths.project_dir()).resolve()
-out = root / 'Docs/MixerObstacle1128/play_validation.json'
+out = root / 'LocalArtifacts/Docs/MixerObstacle1128/play_validation.json'
 out.parent.mkdir(parents=True, exist_ok=True)
 levels = u.get_editor_subsystem(u.LevelEditorSubsystem)
 assert not levels.is_in_play_in_editor()

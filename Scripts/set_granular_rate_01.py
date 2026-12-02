@@ -17,5 +17,5 @@ for level in ['/Game/L_MX301_Test','/Game/DEM/Tests/L_MX301_BinaryMaterials']:
  assert m.get_editor_property('target_rate')==.1
  assert before=={k:m.get_editor_property(k) for k in names}
  records.append(dict(level=level,previous_target=old,target=.1,unchanged_physics=before))
-folder=Path('D:/GitHub/VirtualGameTeamProj/Docs/DEM/rate01_recheck');folder.mkdir(exist_ok=True)
+folder=Path('D:/GitHub/VirtualGameTeamProj/LocalArtifacts/Docs/DEM/rate01_recheck');folder.mkdir(exist_ok=True)
 (folder/'settings.json').write_text(json.dumps(records,indent=2),encoding='utf-8')

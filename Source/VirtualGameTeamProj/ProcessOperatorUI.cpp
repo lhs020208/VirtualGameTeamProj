@@ -96,6 +96,7 @@ void UProcessControlUI::BuildOperatorLayout(UCanvasPanel* Root)
  Move(PressureControls,Right);
  for(const TCHAR* N:{TEXT("RPMLabel"),TEXT("RPMInput"),TEXT("SetRPM")})Move(Get(N),Right);
  Right->AddChildToVerticalBox(Panel);
+ Right->AddChildToVerticalBox(Text(TEXT("WeighingComparison"),TEXT("칭량값 확인 중"),25))->SetPadding(FMargin(0,0,0,12));
  Right->AddChildToVerticalBox(Text(TEXT("OperatorSummary"),TEXT("질량 확인 중"),25))->SetPadding(FMargin(0,0,0,16));
  auto* CalcRow=Tree->ConstructWidget<UHorizontalBox>();Right->AddChildToVerticalBox(CalcRow)->SetPadding(FMargin(0,5));
  Right->AddChildToVerticalBox(Text(TEXT("CalculationResumeHelp"),TEXT("계산을 다시 시작합니다. 중단된 자동 투입은 대기합니다."),17));
@@ -225,6 +226,11 @@ void UProcessControlUI::RefreshOperatorLayout()
  Put(W,TEXT("OperatorStage"),Title);Put(W,TEXT("OperatorReason"),ProcessDisplay::CompactText(Why));
  if(auto* P=Cast<UBorder>(W->GetWidgetFromName(TEXT("OperatorStatePanel"))))P->SetBrushColor(Error?FLinearColor(1,.86f,.85f):Complete?FLinearColor(.80f,.94f,.85f):FLinearColor(.86f,.93f,.98f));
  if(auto* T=Cast<UTextBlock>(W->GetWidgetFromName(TEXT("OperatorStage"))))T->SetColorAndOpacity(Error?Red:Complete?FLinearColor(.02f,.32f,.14f):Blue);
+ FString Comparison=TEXT("칭량호퍼 입자 집계  ")+ProcessDisplay::Mass(Snap.WeighingMass.Kg,Fresh&&Snap.WeighingMass.Validity==EPlantValueValidity::Valid);
+ if(Fresh&&Snap.WeighingMass.Validity==EPlantValueValidity::Valid)
+  Comparison+=FString::Printf(TEXT(" · %d개"),Snap.InWeighingHopper);
+ Comparison+=TEXT("\n가상 로드셀  ")+ProcessDisplay::LoadCell(Snap.WeighingLoadCell.Kg,Fresh&&Snap.WeighingLoadCell.Validity==EPlantValueValidity::Valid);
+ Put(W,TEXT("WeighingComparison"),Comparison);
  FString Summary;
  if(Complete&&!A.Entries.IsEmpty())Summary=TEXT("배치 완료\n최종 혼합기 도착량\n")+ProcessDisplay::CompactText(A.FinalSummary());
  else if(Complete){
@@ -245,6 +251,8 @@ void UProcessControlUI::RefreshOperatorLayout()
  // Retain unrounded diagnostic evidence in a separate explicit view.
  FString Exact=FString::Printf(TEXT("정밀 수치 · 스냅샷 %lld / 초기화 %lld\n해석 시간 %.17g초\n칭량 %.17g kg / 배관 %.17g kg / 수취 %.17g kg\n요청 압력 [%.17g, %.17g, %.17g] Pa(g)\n적용 압력 [%.17g, %.17g, %.17g] Pa(g)\n목표 RPM %.17g / 계산 적용 RPM %.17g\n\n현재 진단: %s\n작업자: %s\n\n"),Snap.Sequence,Snap.Epoch,Snap.PhysicalSeconds,Snap.WeighingMass.Kg,Snap.PipeMass.Kg,Snap.ReceiverMass.Kg,Snap.RequestedGaugePressurePa.X,Snap.RequestedGaugePressurePa.Y,Snap.RequestedGaugePressurePa.Z,Snap.AppliedGaugePressurePa.X,Snap.AppliedGaugePressurePa.Y,Snap.AppliedGaugePressurePa.Z,Snap.RequestedRPM,Snap.AppliedRPM,*Why,*Snap.Error);
  if(!Metering.Detail.IsEmpty())Exact+=Metering.Detail+TEXT("\n");
+ if(Fresh&&Snap.WeighingLoadCell.Validity==EPlantValueValidity::Valid)
+  Exact+=TEXT("칭량 로드셀 (접촉 하중)  ")+ProcessDisplay::Exact(Snap.WeighingLoadCell.Kg)+TEXT(" kg\n");
  Exact+=TEXT("적용 레시피 원본 설정\n")+ProcessRecipe::Encode(R)+TEXT("\n\n단계별 진단 / 이력\n");
  if(auto* T=Cast<UTextBlock>(W->GetWidgetFromName(TEXT("PurgeSummary"))))Exact+=TEXT("\n선택 공급 공기 정밀 수치\n")+T->GetText().ToString();
  Put(W,TEXT("OperatorExactValues"),Exact);
@@ -285,12 +293,17 @@ void UProcessControlUI::RefreshOperatorLayout()
   if(Fresh&&I<8){
    const auto Position=ProcessOperatingReadout::Valve(Snap,I);
    if(I<6)Caption=Position;
-   else{
+   else if(I==6){
+    const auto& Cell=Snap.WeighingLoadCell;
+    const bool CountKnown=Snap.WeighingMass.Validity==EPlantValueValidity::Valid;
+    Caption=TEXT("로드셀 ")+ProcessDisplay::LoadCell(Cell.Kg,Cell.Validity==EPlantValueValidity::Valid)+TEXT("\n")+
+     (CountKnown?FString::Printf(TEXT("%d개 · "),Snap.InWeighingHopper):FString())+ProcessDisplay::Mass(Snap.WeighingMass.Kg,CountKnown)+TEXT("\n출구 ")+Position;
+   }else{
     const auto& V=I==6?Snap.WeighingMass:Snap.ReceiverMass;
     Caption=TEXT("현재량 ")+ProcessDisplay::Mass(V.Kg,V.Validity==EPlantValueValidity::Valid)+TEXT("\n출구 ")+Position;
    }
   }
-  T->SetText(FText::FromString(Caption));Font(T,18);T->SetAutoWrapText(false);
+  T->SetText(FText::FromString(Caption));Font(T,I==6?15:18);T->SetAutoWrapText(false);
   if(auto* B=Cast<UButton>(T->GetParent())){auto Style=B->GetStyle();Style.NormalPadding=Style.PressedPadding=FMargin(4);B->SetStyle(Style);}
  }
  Font(Cast<UTextBlock>(W->GetWidgetFromName(TEXT("SupplyValvePressureSummary"))),21);

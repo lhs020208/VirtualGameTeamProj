@@ -2,7 +2,7 @@
 from pathlib import Path
 import json,csv,datetime,collections
 import numpy as np
-P=Path('Docs/ProcessPlant_20261110_LowPoly/FullProcess/20261110_182948')
+P=Path('LocalArtifacts/Docs/ProcessPlant_20261110_LowPoly/FullProcess/20261110_182948')
 s=json.loads((P/'status.json').read_text());assert 'finished_utc' in s
 change=json.loads((P/'protocol_change_start_mixing.json').read_text());start=json.loads((P/'mix_applied_start.json').read_text());cohort=set(json.loads((P/'cohort_stage_4_ids.json').read_text()))
 def read(name):return {int(r['id']):r for r in csv.DictReader((P/name).open(encoding='utf-8-sig'))}

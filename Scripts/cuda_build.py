@@ -34,7 +34,7 @@ if mode in ('configure','baseline'):
     if mode=='configure': args+=['-DPOWDER_ENABLE_CUDA=ON','-DCUDAToolkit_ROOT='+str(kit),'-DCMAKE_CUDA_COMPILER='+str(kit/'bin/nvcc.exe')]
 else: args=[str(cmake),'--build',str(build),'--parallel','2',*(['--clean-first'] if mode=='rebuild' else []),*(['--target',*sys.argv[2:]] if len(sys.argv)>2 else [])]
 print('Building/configuring',mode,sys.argv[2:],flush=True)
-log=root/'Docs/CUDA20261118'/('build_'+mode+'.log')
+log=root/'LocalArtifacts/Docs/CUDA20261118'/('build_'+mode+'.log')
 with log.open('w',encoding='utf-8') as f:
     proc=subprocess.Popen(args,env=env,cwd=root,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     lines=[]
