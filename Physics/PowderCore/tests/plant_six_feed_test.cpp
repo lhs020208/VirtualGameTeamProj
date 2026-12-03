@@ -8,7 +8,8 @@ int main(int argc, char** argv) {
         auto data = powder::read_plant_data(dir + "/runtime.plant");
         auto routes = powder::read_plant_routes(dir + "/runtime.routes");
         const auto gates = powder::plant_supplier_gates(data);
-        if (gates.size() != 6 || routes.size() != 7) throw std::runtime_error("six feed routes expected");
+        const bool has_discharge_air = routes.size() == 8 && routes.back().phase == 2;
+        if (gates.size() != 6 || (routes.size() != 7 && !has_discharge_air)) throw std::runtime_error("six feed routes expected");
         std::vector<powder::Grain> points;
         for (int index : gates) {
             auto gate = data[index];

@@ -9,7 +9,7 @@ hybrid=root/'Intermediate/Plant1125/Hybrid'
 out=root/'SourceAssets/PlantRevision1125/Simulation'
 doc=root/'LocalArtifacts/Docs/PlantRevision1125'
 def run(*args):subprocess.run([sys.executable,*map(str,args)],cwd=root,check=True)
-run('Scripts/build_plant_runtime.py','--source',raw,'--mixer-pivot',3,0,.9)
+run('Scripts/build_plant_runtime.py','--source',raw,'--receiver-discharge-air','--mixer-pivot',3,0,.9)
 shutil.copyfile(out/'test_charge.csv',raw/'test_charge.csv')
 run('Scripts/build_plant_hybrid.py','--source',raw,'--output',hybrid,
     '--weighing-load-cell','--retain-mesh','MX-301_Collision_Vessel','--retain-mesh','MX-301_Collision_Rotor')

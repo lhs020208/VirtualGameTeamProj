@@ -12,6 +12,8 @@ ROOT=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser()
 parser.add_argument('--source', type=Path, default=ROOT/'SourceAssets/ProcessPlantPhysics')
 parser.add_argument('--mixer-pivot', type=float, nargs=3, default=[3,0,.9], help='Source-world shaft axis point in metres')
+parser.add_argument('--receiver-discharge-air', action='store_true',
+                    help='Fit the RH201 downstream air ring to the surveyed discharge spool')
 args=parser.parse_args();DIR=args.source
 manifest=json.loads((DIR/'manifest.json').read_text(encoding='utf-8'))
 packed=[[0.,0.,0.,0.] for _ in range(16)]
@@ -110,6 +112,24 @@ for supplier in manifest['suppliers']:
     routes.append(entry)
 transfer=join([[0,0,1.8,.35],[0,0,.95,.35],[0,0,.7,.022],[0,0,.54,.022]],rings('P201_LowRoute_ID44',96),rings('P201_Expansion_44_to_122',96),[[.7,0,1.812,.065]],rings('FH122S_110_Smooth_liner',128,True),[[.7,0,2.282,.061]],rings('PL_130_Long_radius_elbow_R400',128,True),[[1.9,0,2.682,.061],[2.14,0,2.682,.061],[2.2,0,2.682,.061],[2.445,0,2.682,.061],[2.77,0,2.682,.061]])
 routes.append(dict(id='WH101->RH201',phase=1,points=transfer))
+if args.receiver_discharge_air:
+    # The ring is flush with the straight spool below BV272; take the changing
+    # bore from the same continuous wall used for grain contacts.
+    assert continuous_discharge
+    ports={p['id']:p['position_m'] for p in manifest['ports']}
+    x,y,spool_top=ports['RH201_PORT_POWDER_OUT']
+    inlet=ports['PORT_MX-301.IN']
+    assert math.dist([x,y],inlet[:2]) < .001
+    vertices=np.asarray(mesh('COLLISION_RH201_DischargePath_Static')['vertices'])
+    heights=np.round(vertices[:,2],5)
+    z_axis=np.unique(heights)
+    radii=[min(np.linalg.norm(vertices[heights==z,:2]-[x,y],axis=1)) for z in z_axis]
+    nozzle_z=round(spool_top-.08,5)
+    levels=[nozzle_z,*[z for z in reversed(z_axis) if z_axis[0]<z<nozzle_z],z_axis[0]]
+    discharge=[[x,y,float(z),float(np.interp(z,z_axis,radii))] for z in levels]
+    assert abs(discharge[0][3]-.136)<.001 and abs(discharge[-1][3]-.022)<.001
+    assert abs(discharge[-1][2]-inlet[2])<.005
+    routes.append(dict(id='RH201-DISCHARGE-AIR->MX301',phase=2,points=discharge))
 # Gate data is independent of the number of suppliers.
 gates=[]
 for supplier in manifest['suppliers']:

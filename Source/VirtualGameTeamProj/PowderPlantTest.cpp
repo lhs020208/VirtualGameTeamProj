@@ -144,6 +144,7 @@ struct FPlantRuntime {
     int HopperGate=powder::plant_weighing_gate(C.plant_data),ReceiverGate=powder::plant_receiver_gate(C.plant_data);bool OpenHopper=false,PreviousHopper=false,OpenReceiver=false,PreviousReceiver=false;
     uint32 Open=0,PreviousRequest=0,All=Gates.size()==32?~uint32(0):(uint32(1)<<Gates.size())-1;
     powder::PlantPressureState PressureState;
+    powder::PlantReceiverAirSelector VacuumIsolation;
     TArray<double> AppliedSources=Control.SupplierPa;FVector AppliedTargets=Control.GaugePressurePa;int64 PressureRevision=Control.Revision;
     auto SuppliesAtAtmosphere=[&](){
      for(double Pa:AppliedSources)if(Pa!=0)return false;
@@ -158,7 +159,7 @@ struct FPlantRuntime {
     double SupplyResidualKg[6]{};int32 SupplyResidual[6]={-1,-1,-1,-1,-1,-1};
     auto ObserveResidual=[&](const std::vector<powder::Grain>& Current){if(C.count==0){for(int32& N:SupplyResidual)N=0;}else if(PurgeSupported)Preparation.CountSupplyConnectors(Current,SupplyResidual,SupplyResidualKg);};
     if(Regulated)PressureState=powder::plant_set_regulated_pressures(C.plant_data,Routes,
-        Reservoirs(Control),0,0,false,false,false);
+        Reservoirs(Control),0,0,false,false,false,{},nullptr,{Control.Running,true,&VacuumIsolation});
     else {powder::plant_set_manual_valves(C.plant_data,Routes,AppliedPressure,0,0,false,false);powder::plant_set_receiver_valve(C.plant_data,false);}
     FPlantSupplyPressureTelemetry ValvePressure(C.plant_data,Routes);
     int64 ValvePressureRevision=-1;TArray<FPlantSupplyValvePressure> ValvePressureValues;
@@ -169,6 +170,10 @@ struct FPlantRuntime {
     auto PhysicalAngle=[&](){return C.plant_powered_mixer?MixerState.angle_rad:double(GPU.angle());};
     auto MixerTargetReady=[&](double Target){return C.plant_powered_mixer?(!MixerState.tripped&&std::abs(MixerState.target_rad_s/0.10471975511965977-Target)<.001&&MixerState.rpm()>0):true;};
     auto ValveStates=GPU.plant_valve_states();std::vector<double> ValveApertures(ValveStates.size(),0),LastValveAngles(ValveStates.size(),0);
+    auto ReceiverPermit=[&](){
+     const bool Healthy=!C.plant_powered_valves||(!ValveStates.back().tripped&&!ValveStates[Gates.size()].tripped);
+     return powder::PlantReceiverAirPermit{Control.Running,Healthy,&VacuumIsolation};
+    };
     Preparation.TrackPoweredGates(P,SupplierById,ValveStates,0);
     Batch.Observe(P,0);
     ObserveResidual(P);
@@ -248,6 +253,10 @@ struct FPlantRuntime {
      Published.AppliedRPM=LastAppliedRPM;Published.AppliedRPMValid=HasAppliedRPM;
      Published.AppliedRPMRevision=LastRPMRevision;Published.AppliedRPMSimulationSeconds=LastRPMApplicationTime;
      Published.Transfer.CarrierRegulated=Regulated;
+     Published.ReceiverAssistFitted=PressureState.discharge_air_fitted;
+     Published.ReceiverDischargeFlowM3s=PressureState.discharge_m3s;
+     Published.ReceiverVacuumActive=PressureState.vacuum_active;
+     Published.ReceiverVacuumIsolated=PressureState.vacuum_isolated;
      Published.PressureControlEnabled=Regulated;Published.AppliedPressureValid=Regulated;
      Published.AppliedSupplierPa.SetNum(6);for(int I=0;I<6;++I)Published.AppliedSupplierPa[I]=PressureState.applied.source(I);
      Published.AppliedGaugePressurePa=FVector(PressureState.applied.supply,PressureState.applied.weighing,PressureState.applied.receiver);
@@ -361,9 +370,9 @@ struct FPlantRuntime {
      }
      Preparation.SyncIntent(Control,GPU.time(),FPlatformTime::Seconds());
      // Even a paused worker removes a revoked gas boundary before acknowledging the pause.
-     if(!Control.Running&&(PressureState.purge.enabled||PressureState.purge.gauge_pa!=0)){
+     if(!Control.Running&&(PressureState.purge.enabled||PressureState.purge.gauge_pa!=0||PressureState.discharge_m3s>0||PressureState.vacuum_active)){
       auto Cleared=powder::plant_set_regulated_pressures(C.plant_data,Routes,
-          PressureState.applied,Open,PreviousRequest,OpenHopper,PreviousHopper,OpenReceiver,{},C.plant_powered_valves?&ValveApertures:nullptr);
+          Reservoirs(Control),Open,PreviousRequest,OpenHopper,PreviousHopper,OpenReceiver,{},C.plant_powered_valves?&ValveApertures:nullptr,ReceiverPermit());
       if(C.plant_powered_valves)GPU.update_plant_controls(C.plant_data);else GPU.update_plant_field(C.plant_data);PressureState=Cleared;ValvePressureRevision=-1;PurgeAppliedRevision=Control.Revision;
      }
      if(Control.ObservationConnection!=ObservationConnection){ObservationConnection=Control.ObservationConnection;Batch.InvalidateCapture();LastBatchCaptureAttempt=LastDoseAttempt=LastTransitionAttempt=0;AuthorizedMixerRevision=0;Telemetry.ResetConnection(ObservationConnection);Telemetry.Observe(ReadParticles(),GPU.time(),PhysicalHopperOpen(),PhysicalReceiverOpen());}
@@ -377,6 +386,7 @@ struct FPlantRuntime {
       }
       EmptyDeadline=std::chrono::steady_clock::now();WasPaused=true;std::this_thread::sleep_for(std::chrono::milliseconds(5));continue;
      }
+     const bool ResumeReceiverAir=WasPaused&&PressureState.discharge_air_fitted;
      if(WasPaused)EmptyDeadline=std::chrono::steady_clock::now();WasPaused=false;
      auto Begin=std::chrono::steady_clock::now();double S=Control.MixerEnabled?Control.RPM:0,D=Control.Pressure;
      if(!std::isfinite(Control.RPM)||Control.RPM<PlantControl::MinRPM||Control.RPM>PlantControl::MaxRPM)throw std::runtime_error("invalid live RPM");
@@ -407,7 +417,7 @@ struct FPlantRuntime {
       Batch.SupplyCloseRequested(ReadParticles(),GPU.time(),Control.Revision);const auto& B=Batch.Snapshot();
       UE_LOG(LogTemp,Display,TEXT("A_CLOSE_REQUEST_WORKER revision=%lld time=%.9f weighing_kg=%.12g connector_kg=%.12g passed_kg=%.12g"),Control.Revision,GPU.time(),B.CloseRequestedWeighingKg,B.CloseRequestedConnectorKg,B.CloseRequestedPassedKg);
      }
-     if(PurgeChanged||PressureChanged||Request!=PreviousRequest||(!Preparing&&WantHopper!=PreviousHopper)||(Preparing&&Control.WeighingOpenRevision!=LastPreparationRevision)||WantReceiver!=PreviousReceiver||((Preparing||Open!=Request||OpenHopper!=WantHopper||OpenReceiver!=WantReceiver)&&std::chrono::duration<double>(Begin-LastControl).count()>.1)){
+     if(ResumeReceiverAir||PurgeChanged||PressureChanged||Request!=PreviousRequest||(!Preparing&&WantHopper!=PreviousHopper)||(Preparing&&Control.WeighingOpenRevision!=LastPreparationRevision)||WantReceiver!=PreviousReceiver||((Preparing||Open!=Request||OpenHopper!=WantHopper||OpenReceiver!=WantReceiver)&&std::chrono::duration<double>(Begin-LastControl).count()>.1)){
       std::vector<powder::Grain> BeforePreparedOpen;
       bool ResumingStroke=false;
       double CapturedBaselineTime=GPU.time();
@@ -467,7 +477,7 @@ struct FPlantRuntime {
        if(Clear)NextOpen&=~(uint32(1)<<i);
       }}
       if(C.plant_powered_valves){NextOpen=Request;NextHopper=WantHopper;NextReceiver=WantReceiver;}
-      if(PurgeChanged||NextOpen!=Open||Request!=PreviousRequest||PressureChanged||NextHopper!=OpenHopper||WantHopper!=PreviousHopper||NextReceiver!=OpenReceiver||WantReceiver!=PreviousReceiver){
+      if(ResumeReceiverAir||PurgeChanged||NextOpen!=Open||Request!=PreviousRequest||PressureChanged||NextHopper!=OpenHopper||WantHopper!=PreviousHopper||NextReceiver!=OpenReceiver||WantReceiver!=PreviousReceiver){
        if(PurgeChanged&&(DesiredPurge.enabled||DesiredPurge.gauge_pa!=0)){
         if(!OpeningCommit.owns_lock())OpeningCommit.lock();
         if(Quit||Mailbox.Revision!=Control.Revision||Mailbox.ObservationConnection!=Control.ObservationConnection||
@@ -491,7 +501,7 @@ struct FPlantRuntime {
        const bool LiveUpload=Control.TransferPressureRevision>PressureRevision&&Control.TransferPressureRevision>RejectedTransferPressure;
        if(Regulated){
         try{
-         NextPressure=powder::plant_set_regulated_pressures(C.plant_data,Routes,Reservoirs(Control),NextOpen,Request,NextHopper,WantHopper,NextReceiver,DesiredPurge,C.plant_powered_valves?&ValveApertures:nullptr);
+         NextPressure=powder::plant_set_regulated_pressures(C.plant_data,Routes,Reservoirs(Control),NextOpen,Request,NextHopper,WantHopper,NextReceiver,DesiredPurge,C.plant_powered_valves?&ValveApertures:nullptr,ReceiverPermit());
         }catch(const std::invalid_argument& Error){
          if(!LiveUpload)throw;
          // The solver validates all branches before changing the field. Keep the last field on rejection.
@@ -560,23 +570,38 @@ struct FPlantRuntime {
       else SpeedRejected=Control.SpeedRevision;
      }
      const auto SolveStart=std::chrono::steady_clock::now();
+     const double BeforeGasStep=GPU.time();
      GPU.advance(16,float(S),false);
      const auto NewLoad=GPU.plant_weighing_load();
      if(NewLoad.sample_seconds!=LoadCell.sample_seconds)LoadSampleUtc=FDateTime::UtcNow();
      LoadCell=NewLoad;
      const auto SolveTime=std::chrono::steady_clock::now()-SolveStart;MixerState=GPU.plant_mixer_state();
      const double ActualRPM=C.plant_powered_mixer?(MixerState.stopped()?0.:MixerState.rpm()):double(float(S));
+     bool RefreshGas=false;
      if(C.plant_powered_valves){
-      auto PreviousValves=ValveStates;ValveStates=GPU.plant_valve_states();bool Refresh=false;
+      auto PreviousValves=ValveStates;ValveStates=GPU.plant_valve_states();
+      const auto wh=Gates.size();
+      RefreshGas=PreviousValves[wh].tripped!=ValveStates[wh].tripped||PreviousValves.back().tripped!=ValveStates.back().tripped;
       for(size_t I=0;I<Gates.size();++I){
        if(!ValveStates[I].tripped&&!ValveStates[I].closed()&&(Open&(1u<<I)))DoseCutoff.Opened(int(I),GPU.time());
        if(!PreviousValves[I].closed()&&ValveStates[I].closed()&&!ValveStates[I].tripped){DoseCutoff.Closed(int(I),GPU.time());if(Batch.ActiveSupplier()==int(I))Batch.SupplyClosed(ReadParticles(),GPU.time(),Control.Revision);}
       }
       if(!PreviousValves.back().closed()&&ValveStates.back().closed())Batch.ReceiverClosed(GPU.time(),Control.Revision);
-      for(size_t I=0;I<ValveStates.size();++I){const auto& V=ValveStates[I];if(std::abs(V.angle_rad-LastValveAngles[I])>.002||(V.closed()&&LastValveAngles[I]!=0)||(V.open()&&LastValveAngles[I]!=V.angle_rad)){Refresh=true;}}
-      if(Refresh){for(size_t I=0;I<ValveStates.size();++I){ValveApertures[I]=ValveStates[I].aperture();LastValveAngles[I]=ValveStates[I].angle_rad;}
-       if(Regulated){PressureState=powder::plant_set_regulated_pressures(C.plant_data,Routes,Reservoirs(Control),Open,Open,OpenHopper,OpenHopper,OpenReceiver,PressureState.purge,&ValveApertures);if(C.plant_powered_valves)GPU.update_plant_controls(C.plant_data);else GPU.update_plant_field(C.plant_data);ValvePressureRevision=-1;}
+      for(size_t I=0;I<ValveStates.size();++I){const auto& V=ValveStates[I];if(std::abs(V.angle_rad-LastValveAngles[I])>.002||(V.closed()&&LastValveAngles[I]!=0)||(V.open()&&LastValveAngles[I]!=V.angle_rad)){RefreshGas=true;}}
+      if(RefreshGas){for(size_t I=0;I<ValveStates.size();++I){ValveApertures[I]=ValveStates[I].aperture();LastValveAngles[I]=ValveStates[I].angle_rad;}
       }
+     }
+     if(PressureState.discharge_air_fitted){
+      const bool WantVacuum=AppliedTargets.Z<0&&!OpenReceiver&&!PhysicalReceiverOpen()&&ReceiverPermit().healthy;
+      RefreshGas|=VacuumIsolation.advance(GPU.time()-BeforeGasStep,WantVacuum);
+     }
+     if(Regulated&&RefreshGas){
+      auto LastReceiverPa=PressureState.applied.receiver;
+      PressureState=powder::plant_set_regulated_pressures(C.plant_data,Routes,Reservoirs(Control),Open,Open,OpenHopper,OpenHopper,
+         OpenReceiver,PressureState.purge,C.plant_powered_valves?&ValveApertures:nullptr,ReceiverPermit());
+      if(C.plant_powered_valves)GPU.update_plant_controls(C.plant_data);else GPU.update_plant_field(C.plant_data);
+      if(LastReceiverPa!=PressureState.applied.receiver)PressureAppliedTime=GPU.time();
+      ValvePressureRevision=-1;
      }
      if(ApplySpeed){SpeedRPM=Control.RPM=Control.SpeedRPM;SpeedRun=Control.MixRun;SpeedApplied=Control.SpeedRevision;}
      Batch.ObserveMix(GPU.time(),Control.AutomaticMixClock&&!MixerState.tripped,ActualRPM);

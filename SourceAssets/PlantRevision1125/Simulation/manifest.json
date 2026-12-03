@@ -129,6 +129,7 @@
     "MX-301_Collision_Vessel",
     "MX-301_Collision_Rotor"
   ],
+  "receiver_discharge_air": "Normally closed downward air ring below BV272; separate vacuum isolation at AIR_PORT_VAC_RECEIVER",
   "source_sha256": "cf69881fcc17a834a663ff51654a97c579dace0863c7e7b6d83d1ef0ddaaf16d",
   "fixed_open_inlet_discs": [
     "V102A_Disc",
@@ -138,7 +139,7 @@
     "V102E_Disc",
     "V102F_Disc"
   ],
-  "flow_cells": 849,
+  "flow_cells": 858,
   "ordered_leaf_index": [
     {
       "original_leaves": 32768,

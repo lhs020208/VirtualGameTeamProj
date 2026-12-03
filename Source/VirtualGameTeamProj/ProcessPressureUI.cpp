@@ -41,6 +41,7 @@ void UProcessControlUI::BuildPressureControls(UVerticalBox* Panel)
     Row->AddChildToHorizontalBox(Apply)->SetPadding(FMargin(8,0));Apply->OnClicked.AddDynamic(this,&UProcessControlUI::ApplyPressure);
     // Text edits, Enter, selection, refresh and 2D/3D changes have no command delegate.
     PressureControls->AddChildToVerticalBox(Text(TEXT("PressureAvailability")))->SetPadding(FMargin(0,4));
+    PressureControls->AddChildToVerticalBox(Text(TEXT("ReceiverAirStatus")));
     PressureControls->AddChildToVerticalBox(Text(TEXT("TransferPressureSummary")));
     PressureControls->AddChildToVerticalBox(Text(TEXT("PressureSummary")));
     PressureControls->AddChildToVerticalBox(Text(TEXT("PressureHelp")));
@@ -80,6 +81,15 @@ void UProcessControlUI::RefreshPressureControls()
         switch(V.Validity){case EPlantValueValidity::Stale:return FString(TEXT("갱신 중단"));case EPlantValueValidity::Error:return FString(TEXT("오류"));
         case EPlantValueValidity::SourceMissing:return FString(TEXT("미연결"));default:return FString(TEXT("확인 대기"));}
     };
+    if(auto* Air=Cast<UTextBlock>(W->GetWidgetFromName(TEXT("ReceiverAirStatus")))){
+        const bool Receiver=Id==TEXT("receiver")&&Snapshot.ReceiverAssistFitted;
+        Air->SetVisibility(Receiver?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+        if(Receiver){
+            const bool Fresh=M.Connected&&Snapshot.Error.IsEmpty()&&Snapshot.Validity==EPlantValueValidity::Valid&&Now>=Snapshot.PublishedWallSeconds&&Now-Snapshot.PublishedWallSeconds<=2.;
+            Air->SetText(FText::FromString(Fresh?FString::Printf(TEXT("진공 이젝터 %s · 상부 진공관 %s · 배출 보조 공기 %.2f L/s"),
+                Snapshot.ReceiverVacuumActive?TEXT("작동"):TEXT("정지"),Snapshot.ReceiverVacuumIsolated?TEXT("차단"):TEXT("미차단"),1000*Snapshot.ReceiverDischargeFlowM3s):TEXT("배출 공압 상태 확인 대기")));
+        }
+    }
     const int32 Supplier=ProcessPlantBinding::SupplierIndex(Id);
     if(auto* T=W->GetWidgetFromName(TEXT("SupplyValvePressureSummary")))T->SetVisibility(Supplier!=INDEX_NONE?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
     if(Supplier!=INDEX_NONE){

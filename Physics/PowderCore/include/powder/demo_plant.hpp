@@ -75,7 +75,7 @@ public:
  DemoPlant(const GranularConfig&c,const std::vector<Grain>&p,const std::vector<PlantRoute>&rs,const std::string&boxfile):field(c.plant_data),radius(c.radius*2),dt(c.dt),iterations(c.iterations),displayRadius(c.radius),pivot(demo::xyz(field[1])){
   if(p.empty()||!std::isfinite(dt)||dt<=0||dt>1.f/60||iterations>4||!std::isfinite(radius)||radius<=0)throw std::invalid_argument("invalid demo configuration");
   gates=plant_supplier_gates(field);whgate=plant_weighing_gate(field);rhgate=plant_receiver_gate(field);
-  if(gates.size()!=6||rs.size()!=7)throw std::invalid_argument("demo requires current six-supplier plant topology");
+  if(gates.size()!=6||(rs.size()!=7&&!(rs.size()==8&&rs.back().phase==2)))throw std::invalid_argument("demo requires current six-supplier plant topology");
   for(unsigned j=0;j<rs.size();++j){demo::Route r;for(int k:rs[j].cells){V a=demo::xyz(field[k]),b=demo::xyz(field[k+1]);float l=demo::length(b-a);r.cells.push_back({a,b,(b-a)*(1/l),std::min(field[k].w,field[k+1].w),l,r.length,k});r.length+=l;}routes.push_back(r);routes.back().gate=closest_distance(j,demo::xyz(field[j<6?gates[j]:whgate]));}
   std::ifstream f(boxfile);int n;if(!(f>>n)||n<1||n>1000)throw std::runtime_error("demo rotor proxies missing");for(int i=0;i<n;++i){demo::Box b;f>>b.center.x>>b.center.y>>b.center.z;for(auto&a:b.axis)f>>a.x>>a.y>>a.z;f>>b.half.x>>b.half.y>>b.half.z;if(!f)throw std::runtime_error("invalid demo rotor proxy");boxes.push_back(b);}
   if(!(f>>rotorRadius)||rotorRadius<=0||rotorRadius>.15f)throw std::runtime_error("invalid demo rotor swept radius");

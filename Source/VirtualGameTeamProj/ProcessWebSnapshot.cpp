@@ -111,6 +111,11 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
     Child(M,TEXT("mass"),Metric(S->MixerMassKg,TEXT("kg"),S->ModelParticleMassKg>0?Status:TEXT("unknown"),FString(),TEXT("현재 모델 입자 질량 합계")));
    }
    else Child(M,TEXT("flow"),Metric(S->Transfer.CalculatedCarrierFlowM3s,TEXT("m3/s"),S->Transfer.CarrierFlowValid?Status:TEXT("not_computed"),S->Transfer.Reason,TEXT("계산 이송 유량")));
+   if(Id==TEXT("receiver")&&S->ReceiverAssistFitted){
+    Child(M,TEXT("discharge_air"),Metric(S->ReceiverDischargeFlowM3s*1000,TEXT("L/s"),Status,FString(),TEXT("혼합기 배출 보조 공기")));
+    Child(M,TEXT("vacuum_isolated"),Metric(S->ReceiverVacuumIsolated?1.:0.,TEXT("bool"),Status,FString(),TEXT("상부 진공관 차단")));
+    Child(M,TEXT("vacuum_active"),Metric(S->ReceiverVacuumActive?1.:0.,TEXT("bool"),Status,FString(),TEXT("진공 이젝터 작동")));
+   }
    auto Q=Entry(Id,Label,M);
    if(!ValvePosition.IsEmpty())Text(Q,TEXT("valve_position"),ValvePosition);
    if(Material)Text(Q,TEXT("role"),Material->Additive?TEXT("첨가제"):TEXT("일반 원료"));Text(Q,TEXT("kind"),Supply?TEXT("supplier"):Id);Equipment.Add(Val(Q));
