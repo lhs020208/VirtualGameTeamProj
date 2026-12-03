@@ -59,7 +59,7 @@ FProcessControlTransport UProcessControlService::Transport()
         if(!A || A->ControlOwner.Get()!=this){Error=TEXT("제어 대상 연결이 끊겼습니다.");return false;}
         switch(C){
         case EProcessCommand::Valve:
-            if(Id==TEXT("weigher"))return A->SetWeighingValve(V!=0,Epoch,Revision,Error,State.DispatchDeadline,State.AutomationDispatch?AutoRun.State.BatchRevision:0);
+            if(Id==TEXT("weigher"))return A->SetWeighingValve(V!=0,Epoch,Revision,Error,!State.AutomationDispatch,State.DispatchDeadline,State.AutomationDispatch?AutoRun.State.BatchRevision:0);
             if(Id==TEXT("receiver"))return A->SetReceiverValve(V!=0,Epoch,Revision,Error,State.AutomationDispatch?AutoRun.State.BatchRevision:0,State.DispatchDeadline);
             if(ProcessPlantBinding::SupplierIndex(Id)!=INDEX_NONE){
                 const bool Dose=State.AutomationDispatch&&V!=0&&AutoRun.State.BatchMode!=EProcessBatchMode::Full;

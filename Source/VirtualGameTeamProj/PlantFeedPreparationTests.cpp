@@ -116,10 +116,24 @@ bool FPlantFeedReadyProtocol::RunTest(const FString&)
     S.RequestedRunning=true;S.RequestedSuppliers.Init(false,6);S.AppliedRPMValid=true;S.FeedPreparation.Enabled=true;
     M.Connect(S);M.ManualGranted=true;M.TimeoutPolicy=EProcessTimeoutPolicy::Freeze;M.PausePolicy=EProcessPausePolicy::CloseThenPause;
     FProcessControlTransport Send=[&](EProcessCommand,const FString&,double,int64,int64& R,FString&){R=++Sent;return true;};
+    // The same plant supports both direct operation and guarded automatic admission.
+    S.RequestedSuppliers[0]=true;S.AppliedSupplierMask=1;
+    M.Observe(S,Now,Send);
+    const auto Manual=M.Submit(FGuid::NewGuid(),1,TEXT("weigher"),EProcessCommand::Valve,1,Now,Send);
+    TestTrue(TEXT("manual open while supplying uses the motor command deadline"),Manual.IsPending()&&!Manual.PreparedOpening&&Manual.Deadline==Now+M.CommandTimeoutSeconds);
+    S.RequestedHopperOpen=S.AppliedHopperOpen=true;S.ProcessedControlRevision=S.RequestedControlRevision=Manual.Revision;
+    S.Sequence++;M.Observe(S,Now,Send);
+    TestTrue(TEXT("manual valve confirms from the actual opening without a preparation token"),M.History[Manual.RequestId].Status==EProcessCommandStatus::Applied);
+    const auto Close=M.Submit(FGuid::NewGuid(),1,TEXT("weigher"),EProcessCommand::Valve,0,Now,Send);
+    S.RequestedHopperOpen=S.AppliedHopperOpen=false;S.ProcessedControlRevision=S.RequestedControlRevision=Close.Revision;
+    S.Sequence++;M.Observe(S,Now,Send);
+    TestTrue(TEXT("manual closure while supplying"),M.History[Close.RequestId].Status==EProcessCommandStatus::Applied);
+    S.RequestedSuppliers[0]=false;S.AppliedSupplierMask=0;S.Sequence++;M.Observe(S,Now,Send);
+    M.AutomationDispatch=true;
     auto R=M.Submit(FGuid::NewGuid(),1,TEXT("weigher"),EProcessCommand::Valve,1,Now,Send);
     TestTrue(TEXT("opening uses a preparation deadline instead of 10-second ordinary response limit"),R.PreparedOpening&&R.Deadline==Now+1800&&M.DispatchDeadline==R.Deadline);
     M.Submit(R.RequestId,1,TEXT("weigher"),EProcessCommand::Valve,1,Now,Send);
-    TestEqual(TEXT("duplicate opening sends exactly one token"),Sent,int64(1));
+    TestEqual(TEXT("duplicate opening sends exactly one token"),Sent,R.Revision);
     S.RequestedHopperOpen=true;S.ProcessedControlRevision=S.RequestedControlRevision=R.Revision;S.FeedPreparation.RequestRevision=R.Revision;
     S.FeedPreparation.State=EPlantFeedPreparationState::WaitingSupplyResidual;S.FeedPreparation.Reason=TEXT("공급 잔류 대기");
     Now+=11;S.Sequence++;S.PublishedWallSeconds=Now;M.Observe(S,Now,Send);

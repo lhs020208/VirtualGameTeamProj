@@ -74,6 +74,7 @@ struct FPlantControlTargets
     bool Running = true;
     uint32 Suppliers = 0;
     bool WeighingOpen = false, ReceiverOpen = false, MixerEnabled = false;
+    bool ManualWeighingOpen = false; // Direct operator command for the WH outlet motor.
     // Immutable opening token across unrelated mailbox revisions. Clearing it revokes a waiting opening.
     int64 WeighingOpenRevision = 0;
     double WeighingOpenDeadline = 0, WeighingOpenLeaseUntil = 0;

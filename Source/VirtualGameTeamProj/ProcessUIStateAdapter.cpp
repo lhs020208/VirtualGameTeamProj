@@ -288,7 +288,7 @@ FString UProcessUIStateAdapter::FormatTransfer(const FPlantTransferSnapshot& T)
 FString UProcessUIStateAdapter::FormatPreparation(const FPlantFeedPreparationSnapshot& P)
 {
     if(!P.Enabled)return FString();
-    if(P.State==EPlantFeedPreparationState::Idle)return TEXT("공급 완료 확인 후 개방\n닫힘 적용·공급 연결부 비움·칭량 구성 안정 확인 후 기준량을 확정합니다.\n");
+    if(P.State==EPlantFeedPreparationState::Idle)return TEXT("자동 배치에서는 공급 완료 후 칭량 기준량을 확정합니다.\n");
     if(P.State==EPlantFeedPreparationState::Opened)return FString::Printf(
         TEXT("개방 시 공급 연결부 %d개 · 안정 %.3f초 확인\n기준량 확정 %.6f초 / 출구 열림 %.6f초\n"),
         P.SupplyResidualCount,P.StableSeconds,P.BaselineCapturedSimulationSeconds,P.OutletAppliedSimulationSeconds);

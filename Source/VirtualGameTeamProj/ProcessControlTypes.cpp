@@ -88,10 +88,10 @@ FString FProcessControlMachine::UnavailableReason(const FString& Id, EProcessCom
         const bool Want=C==EProcessCommand::PurgePressure?Purge.RequestedEnabled:V==1;
         const double Pa=C==EProcessCommand::PurgePressure?V:Purge.RequestedGaugePa;
         bool SupplierRequested=false;for(bool Open:Snapshot.RequestedSuppliers)SupplierRequested|=Open;
-        if(Want&&(!Purge.Valid||SupplierRequested||Snapshot.AppliedSupplierMask||Snapshot.AppliedHopperOpen||Pa<=Snapshot.RequestedGaugePressurePa.Y))
+        if(Want&&(!Purge.Valid||SupplierRequested||Snapshot.AppliedSupplierMask||Snapshot.RequestedHopperOpen||Snapshot.AppliedHopperOpen||Pa<=Snapshot.RequestedGaugePressurePa.Y))
             return TEXT("공급 밸브·칭량 출구의 실제 닫힘과 칭량보다 높은 연결부 공기 압력을 확인하세요.");
     }
-    if(C==EProcessCommand::Valve&&V==1&&Id!=TEXT("weigher")&&(AnyPlantPurge(Snapshot,[](const auto& P){return P.RequestedEnabled||P.AppliedEnabled;})))
+    if(C==EProcessCommand::Valve&&V==1&&(Id!=TEXT("weigher")||!AutomationDispatch)&&(AnyPlantPurge(Snapshot,[](const auto& P){return P.RequestedEnabled||P.AppliedEnabled;})))
         return TEXT("연결부 공기 정지 확인 후 다른 밸브를 여세요.");
     if(C==EProcessCommand::Pressure&&Id==TEXT("weigher")&&(AnyPlantPurge(Snapshot,[V](const auto& P){return P.RequestedEnabled&&V>=P.RequestedGaugePa;})))
         return TEXT("연결부 공기 압력이 칭량 압력보다 높아야 합니다. 공기 정지 후 변경하세요.");
@@ -140,7 +140,7 @@ FString FProcessControlMachine::UnavailableReason(const FString& Id, EProcessCom
     // Manual pause has the same priority as full stop, including over pending openings/RPM changes.
     if (C == EProcessCommand::Pause && UsesStopSequence(C,V)) return FString();
     if(!FMath::IsFinite(CommandTimeoutSeconds)||CommandTimeoutSeconds<=0)return TEXT("명령 제한 시간은 유한한 양수여야 합니다.");
-    if(C==EProcessCommand::Valve&&Id==TEXT("weigher")&&V==1&&Snapshot.FeedPreparation.Enabled&&
+    if(AutomationDispatch&&C==EProcessCommand::Valve&&Id==TEXT("weigher")&&V==1&&Snapshot.FeedPreparation.Enabled&&
         (!FMath::IsFinite(TransferPreparationTimeoutSeconds)||TransferPreparationTimeoutSeconds<=0))
         return TEXT("공급 준비 제한 시간은 유한한 양수여야 합니다.");
     if (C == EProcessCommand::Pause && PausePolicy == EProcessPausePolicy::Unspecified) return TEXT("계산 일시정지 정책 설정이 필요합니다.");
@@ -257,7 +257,7 @@ FProcessCommandRecord FProcessControlMachine::Submit(FGuid Id, int64 Epoch, cons
     R.RequestId=Id; R.Epoch=Epoch; R.Connection=Connection; R.EquipmentId=Equipment; R.Command=Command; R.Value=Value;
     R.SpeedRun=DispatchMixRun;
     R.AcceptedAt=Now; R.MotionStartSeconds=Snapshot.PhysicalSeconds; R.Deadline=Now+FMath::Max(0.1,CommandTimeoutSeconds); R.BaselineSequence=Snapshot.Sequence;
-    R.PreparedOpening=Command==EProcessCommand::Valve&&Equipment==TEXT("weigher")&&Value==1&&Snapshot.FeedPreparation.Enabled&&(!Snapshot.AppliedHopperOpen||Snapshot.ValveActuators.IsValidIndex(ValveIndex(Snapshot,Equipment)));
+    R.PreparedOpening=AutomationDispatch&&Command==EProcessCommand::Valve&&Equipment==TEXT("weigher")&&Value==1&&Snapshot.FeedPreparation.Enabled&&(!Snapshot.AppliedHopperOpen||Snapshot.ValveActuators.IsValidIndex(ValveIndex(Snapshot,Equipment)));
     if(R.PreparedOpening)R.Deadline=Now+TransferPreparationTimeoutSeconds;
     // Mechanical protected closure includes upstream isolation and gravity clearing.
     // Bound it by the existing whole-stop closure budget, not the generic 10s mailbox budget.

@@ -392,7 +392,7 @@ struct FPlantRuntime {
      if(!std::isfinite(Control.RPM)||Control.RPM<PlantControl::MinRPM||Control.RPM>PlantControl::MaxRPM)throw std::runtime_error("invalid live RPM");
      bool WantHopper=Control.WeighingOpen,WantReceiver=Control.ReceiverOpen;
      const bool NewPoweredOpening=C.plant_powered_valves&&Control.WeighingOpenRevision>0&&Control.WeighingOpenRevision!=LastPreparationRevision;
-     const bool Preparing=GuardOpening&&C.count>0&&WantHopper&&(!OpenHopper||NewPoweredOpening);
+     const bool Preparing=GuardOpening&&!Control.ManualWeighingOpen&&C.count>0&&WantHopper&&(!OpenHopper||NewPoweredOpening);
      const bool PurgeChanged=DesiredPurge.enabled!=PressureState.purge.enabled||DesiredPurge.gauge_pa!=PressureState.purge.gauge_pa||DesiredPurge.supplier!=PressureState.purge.supplier;
      if(Control.TransferPressureRevision>0&&(Control.TransferPressureRevision>PressureRevision||Control.TransferPressureRevision<=RejectedTransferPressure)){
       FPlantSimulationSnapshot Current;Telemetry.Publish(Current);
@@ -980,7 +980,7 @@ void APowderPlantTest::ReleaseControl(UProcessControlService* ServiceOwner)
  if(ControlTargets.AutomaticAction==2)MixerEnabled=ControlTargets.MixerEnabled=false;
  ControlTargets.DoseFinalizeRevision=ControlTargets.DoseCaptureRevision=0;ControlTargets.DoseDeadline=0;
  ControlTargets.BatchTransitionRevision=ControlTargets.BatchTransitionCapture=0;ControlTargets.AutomaticAction=0;ControlTargets.AutomaticActionRevision=ControlTargets.AutomaticBatchRevision=0;
- ControlOwner.Reset();++ControlTargets.ObservationConnection;PublishControls();
+ ControlTargets.ManualWeighingOpen=false;ControlOwner.Reset();++ControlTargets.ObservationConnection;PublishControls();
 }
 
 bool APowderPlantTest::ValidateControl(int64 Epoch,FString& Reason) const
@@ -1039,13 +1039,17 @@ bool APowderPlantTest::SetSupplierValve(int32 Index,bool Open,int64 Epoch,int64&
  }
  PublishControls();return true;
 }
-bool APowderPlantTest::SetWeighingValve(bool Open,int64 Epoch,int64& Revision,FString& Reason,double PreparationDeadline,int64 RequiredBatchRevision)
+bool APowderPlantTest::SetWeighingValve(bool Open,int64 Epoch,int64& Revision,FString& Reason,bool Manual,double PreparationDeadline,int64 RequiredBatchRevision)
 {
  if(!ValidateControl(Epoch,Reason))return false;
  const auto S=GetSimulationSnapshot();
- const bool Prepare=Open&&S.FeedPreparation.Enabled&&(!S.AppliedHopperOpen||S.ValveActuators.IsValidIndex(S.RequestedSuppliers.Num()));
+ if(Manual&&Open&&(ControlTargets.SupplyAPurgeEnabled||AnyPlantPurge(S,[](const auto& P){return P.AppliedEnabled;}))){
+  Reason=TEXT("공급 연결부 공기 정지 확인 후 칭량 밸브를 여세요.");return false;
+ }
+ const bool Prepare=!Manual&&Open&&S.FeedPreparation.Enabled&&(!S.AppliedHopperOpen||S.ValveActuators.IsValidIndex(S.RequestedSuppliers.Num()));
  if(Prepare&&(!FMath::IsFinite(PreparationDeadline)||PreparationDeadline<=FPlatformTime::Seconds())){Reason=TEXT("공급 준비 요청의 유효한 제한 시간이 필요합니다.");return false;}
  WeighingHopperOpen=ControlTargets.WeighingOpen=Open;Revision=++ControlTargets.Revision;
+ ControlTargets.ManualWeighingOpen=Manual&&Open;
  ControlTargets.WeighingOpenRevision=Prepare?Revision:0;
  ControlTargets.RequiredABatchRevision=Prepare?RequiredBatchRevision:0;
  ControlTargets.WeighingOpenDeadline=Prepare?PreparationDeadline:0;
@@ -1201,7 +1205,7 @@ bool APowderPlantTest::RequestAllClosed(int64 Epoch,int64& Revision,FString& Rea
  ControlTargets.DoseFinalizeRevision=ControlTargets.DoseCaptureRevision=0;ControlTargets.DoseDeadline=0;
  ControlTargets.BatchTransitionRevision=ControlTargets.BatchTransitionCapture=0;ControlTargets.AutomaticAction=0;ControlTargets.AutomaticActionRevision=ControlTargets.AutomaticBatchRevision=0;ControlTargets.AutomaticDeadline=0;
  for(int32 I=0;I<SupplierOpen.Num();++I)SupplierOpen[I]=false;
- ControlTargets.Suppliers=0;WeighingHopperOpen=ControlTargets.WeighingOpen=false;
+ ControlTargets.ManualWeighingOpen=false;ControlTargets.Suppliers=0;WeighingHopperOpen=ControlTargets.WeighingOpen=false;
  ControlTargets.TransferPressureId=ControlTargets.TransferPressureRevision=0;ControlTargets.TransferPressureDeadline=0;
  // Cancel every previous pressure target in the same mailbox as closing/stop/resume.
  // The source pressure model already cuts requested-closed flow before the occupied disk can close.
@@ -1223,7 +1227,7 @@ bool APowderPlantTest::SetSupplyAPurge(bool PressureCommand,double Value,int64 E
  if(Supplier!=ControlTargets.SupplyPurgeSupplier&&(ControlTargets.SupplyAPurgeEnabled||ControlTargets.SupplyAPurgeGaugePa!=0||AnyPlantPurge(S,[](const auto& P){return P.AppliedEnabled||P.AppliedGaugePa!=0;}))){Reason=TEXT("기존 연결부 공기 차단 확인 후 다른 공급기를 선택하세요.");return false;}
  const bool Enable=PressureCommand?ControlTargets.SupplyAPurgeEnabled:Value!=0;
  const double Pa=PressureCommand?Value:(Enable?ControlTargets.SupplyAPurgeGaugePa:0);
- if(Enable&&(ControlTargets.Suppliers||S.AppliedSupplierMask||S.AppliedHopperOpen||Pa<=ControlTargets.GaugePressurePa.Y))
+ if(Enable&&(ControlTargets.Suppliers||S.AppliedSupplierMask||ControlTargets.WeighingOpen||S.AppliedHopperOpen||Pa<=ControlTargets.GaugePressurePa.Y))
  {Reason=TEXT("모든 공급 밸브와 칭량 출구 닫힘, 칭량보다 높은 공기 압력 설정을 확인하세요.");return false;}
  ControlTargets.SupplyPurgeSupplier=Supplier;ControlTargets.SupplyAPurgeEnabled=Enable;ControlTargets.SupplyAPurgeGaugePa=Pa;Revision=++ControlTargets.Revision;
  ControlTargets.SupplyAPurgeRevision=(!PressureCommand&&!Enable)?0:Revision;

@@ -136,7 +136,7 @@ private:
  bool ValidateControl(int64 Epoch, FString& Reason) const;
  bool SetSupplierValve(int32 Index, bool Open, int64 Epoch, int64& Revision, FString& Reason, double TargetKg=-1, double ToleranceKg=0, int64 BatchRevision=0, FGuid RequestId=FGuid(), double Deadline=0);
  void RevokeDoseCutoff();
- bool SetWeighingValve(bool Open, int64 Epoch, int64& Revision, FString& Reason, double PreparationDeadline=0, int64 RequiredBatchRevision=0);
+ bool SetWeighingValve(bool Open, int64 Epoch, int64& Revision, FString& Reason, bool Manual, double PreparationDeadline=0, int64 RequiredBatchRevision=0);
  void MaintainPreparedOpening(int64 Revision, bool KeepAlive);
  void RevokePreparedOpening();
  bool SetReceiverValve(bool Open, int64 Epoch, int64& Revision, FString& Reason, int64 RequiredBatchRevision=0, double Deadline=0);
