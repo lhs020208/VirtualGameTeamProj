@@ -10,10 +10,11 @@ constexpr double MinRPM = 0.0, MaxRPM = 30.0;
 constexpr double MinGaugePa = -1000.0, MaxGaugePa = 1000.0, AtmosphericPa = 101325.0;
 constexpr double PaPerKPa = 1000.0;
 int32 PressureTarget(const FString& EquipmentId); // 0 common supply, 1 WH, 2 RH, INDEX_NONE unsupported
+FString ReceiverAirStartReason(const FPlantSimulationSnapshot& Snapshot);
 bool SamePressureTarget(const FString& A, const FString& B);
 }
 
-enum class EProcessCommand : uint8 { Valve, MixerEnabled, MixerRPM, StopAll, Resume, Pause, Pressure, PurgePressure, PurgeEnabled, CaptureABatch, FinalizeADose, BeginB, CombineAB, BeginAdditive, RecoverBatch };
+enum class EProcessCommand : uint8 { Valve, MixerEnabled, MixerRPM, StopAll, Resume, Pause, Pressure, PurgePressure, PurgeEnabled, CaptureABatch, FinalizeADose, BeginB, CombineAB, BeginAdditive, RecoverBatch, ReceiverDischargeAir };
 enum class EProcessCommandStatus : uint8 { Accepted, Processing, Applied, Rejected, Failed, Unknown };
 enum class EProcessStopStage : uint8 { None, Requested, Closing, Pausing, Complete, Failed };
 enum class EProcessFreezeState : uint8 { None, Awaiting, Confirmed, Unconfirmed };
@@ -74,6 +75,7 @@ struct FPlantControlTargets
     bool Running = true;
     uint32 Suppliers = 0;
     bool WeighingOpen = false, ReceiverOpen = false, MixerEnabled = false;
+    bool ReceiverAirRequested = false;
     bool ManualWeighingOpen = false; // Direct operator command for the WH outlet motor.
     // Immutable opening token across unrelated mailbox revisions. Clearing it revokes a waiting opening.
     int64 WeighingOpenRevision = 0;

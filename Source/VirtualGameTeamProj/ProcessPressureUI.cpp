@@ -42,12 +42,27 @@ void UProcessControlUI::BuildPressureControls(UVerticalBox* Panel)
     // Text edits, Enter, selection, refresh and 2D/3D changes have no command delegate.
     PressureControls->AddChildToVerticalBox(Text(TEXT("PressureAvailability")))->SetPadding(FMargin(0,4));
     PressureControls->AddChildToVerticalBox(Text(TEXT("ReceiverAirStatus")));
+    auto* AirRow=W->WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),TEXT("ReceiverAirRow"));
+    PressureControls->AddChildToVerticalBox(AirRow)->SetPadding(FMargin(0,4));
+    for(bool Start:{true,false}){
+        auto* Button=W->WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),Start?TEXT("ReceiverAirOn"):TEXT("ReceiverAirOff"));
+        Button->SetStyle(ButtonStyle);
+        auto* Title=Text(Start?TEXT("ReceiverAirOnText"):TEXT("ReceiverAirOffText"));
+        Title->SetText(FText::FromString(Start?TEXT("배출 공압 시작"):TEXT("배출 공압 정지")));
+        Button->AddChild(Title);AirRow->AddChildToHorizontalBox(Button)->SetPadding(FMargin(0,0,4,0));
+        if(Start)Button->OnClicked.AddDynamic(this,&UProcessControlUI::StartReceiverAir);
+        else Button->OnClicked.AddDynamic(this,&UProcessControlUI::StopReceiverAir);
+    }
+    PressureControls->AddChildToVerticalBox(Text(TEXT("ReceiverAirHelp")));
     PressureControls->AddChildToVerticalBox(Text(TEXT("TransferPressureSummary")));
     PressureControls->AddChildToVerticalBox(Text(TEXT("PressureSummary")));
     PressureControls->AddChildToVerticalBox(Text(TEXT("PressureHelp")));
     PressureControls->AddChildToVerticalBox(Text(TEXT("PressureCommandStatus")));
     PressureControls->AddChildToVerticalBox(Text(TEXT("SupplyValvePressureSummary")))->SetPadding(FMargin(0,0,0,12));
 }
+
+void UProcessControlUI::StartReceiverAir(){if(!Is3D()&&Selected()==TEXT("receiver"))Send(EProcessCommand::ReceiverDischargeAir,1);}
+void UProcessControlUI::StopReceiverAir(){if(!Is3D()&&Selected()==TEXT("receiver"))Send(EProcessCommand::ReceiverDischargeAir,0);}
 
 void UProcessControlUI::ApplyPressure()
 {
@@ -84,7 +99,15 @@ void UProcessControlUI::RefreshPressureControls()
     if(auto* Air=Cast<UTextBlock>(W->GetWidgetFromName(TEXT("ReceiverAirStatus")))){
         const bool Receiver=Id==TEXT("receiver")&&Snapshot.ReceiverAssistFitted;
         Air->SetVisibility(Receiver?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+        auto* Help=CastChecked<UTextBlock>(W->GetWidgetFromName(TEXT("ReceiverAirHelp")));
+        W->GetWidgetFromName(TEXT("ReceiverAirRow"))->SetVisibility(Air->GetVisibility());
+        Help->SetVisibility(Air->GetVisibility());
         if(Receiver){
+            const auto Cmd=EProcessCommand::ReceiverDischargeAir;
+            const FString StartReason=M.UnavailableReason(Id,Cmd,1,Now);
+            W->GetWidgetFromName(TEXT("ReceiverAirOn"))->SetIsEnabled(StartReason.IsEmpty()&&!Snapshot.RequestedReceiverDischargeAir);
+            W->GetWidgetFromName(TEXT("ReceiverAirOff"))->SetIsEnabled(M.UnavailableReason(Id,Cmd,0,Now).IsEmpty()&&(Snapshot.RequestedReceiverDischargeAir||Snapshot.ReceiverDischargeFlowM3s>0));
+            Help->SetText(FText::FromString(StartReason));
             const bool Fresh=M.Connected&&Snapshot.Error.IsEmpty()&&Snapshot.Validity==EPlantValueValidity::Valid&&Now>=Snapshot.PublishedWallSeconds&&Now-Snapshot.PublishedWallSeconds<=2.;
             Air->SetText(FText::FromString(Fresh?FString::Printf(TEXT("진공 이젝터 %s · 상부 진공관 %s · 배출 보조 공기 %.2f L/s"),
                 Snapshot.ReceiverVacuumActive?TEXT("작동"):TEXT("정지"),Snapshot.ReceiverVacuumIsolated?TEXT("차단"):TEXT("미차단"),1000*Snapshot.ReceiverDischargeFlowM3s):TEXT("배출 공압 상태 확인 대기")));

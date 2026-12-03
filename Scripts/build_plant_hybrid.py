@@ -188,7 +188,7 @@ report['explicit_retained_meshes']=args.retain_mesh
 if args.analytic_necks:report['pipe_geometry']='experimental analytic supplier outlet necks; other pipe triangles unchanged'
 open_discs=sorted(name for name in manifest['selected_meshes'] if name.startswith('V102') and name.endswith('_Disc'))
 if any(r['id']=='RH201-DISCHARGE-AIR->MX301' for r in routes):
-    report['receiver_discharge_air']='Normally closed downward air ring below BV272; separate vacuum isolation at AIR_PORT_VAC_RECEIVER'
+    report['receiver_discharge_air']='Normally closed downward air ring on the receiver cone above BV272; separate vacuum isolation at AIR_PORT_VAC_RECEIVER'
 if open_discs:
     report.update(source_sha256=manifest['source_sha256'],fixed_open_inlet_discs=open_discs,flow_cells=len(manifest['flow_cells']),
                   pressure='source-aligned inlet cells in the full pressure network')

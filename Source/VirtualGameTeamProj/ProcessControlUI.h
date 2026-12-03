@@ -57,6 +57,8 @@ public:
     UFUNCTION() void StopMixer();
     UFUNCTION() void SetRPM();
     UFUNCTION() void ApplyPressure();
+    UFUNCTION() void StartReceiverAir();
+    UFUNCTION() void StopReceiverAir();
     UFUNCTION() void ApplyPurgePressure();
     UFUNCTION() void StartPurge();
     UFUNCTION() void StopPurge();

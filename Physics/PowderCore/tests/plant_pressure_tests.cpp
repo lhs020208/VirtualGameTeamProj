@@ -25,7 +25,7 @@ int main(int argc,char**argv){try{
  for(int i=0;i<30;++i){auto p=powder::plant_pressure_preset(i%6);powder::plant_set_regulated_pressures(d,routes,p,3,3,i%2!=0,i%2!=0,i%3==0);gpu.update_plant_field(d);gpu.set_state(seed,zero);gpu.advance(16,0,false);auto a=gpu.snapshot()[0];if(!std::isfinite(a.x+a.y+a.z))throw std::runtime_error("repeated GPU update");}
  if(routes.back().phase==2){
   const auto& jet=routes.back();std::vector<double> angles(8,0);
-  powder::PlantReceiverAirSelector selector;powder::PlantReceiverAirPermit permit{true,true,&selector};
+  powder::PlantReceiverAirSelector selector;powder::PlantReceiverAirPermit permit{true,true,&selector,true};
   auto apply=[&](double vacuum,bool wh,bool rh){
    auto s=powder::plant_set_regulated_pressures(d,routes,{0,0,vacuum},0,0,wh,wh,rh,{},&angles,permit);
    if(!s.discharge_air_fitted||(s.vacuum_active&&s.discharge_m3s>0))throw std::runtime_error("simultaneous air sources");
@@ -44,13 +44,15 @@ int main(int argc,char**argv){try{
   angles[6]=0;if(apply(0,true,true).discharge_m3s!=0)throw std::runtime_error("upstream opening");
   permit.healthy=false;if(apply(0,false,true).discharge_m3s!=0)throw std::runtime_error("actuator fault");
   permit.healthy=true;permit.run=false;if(apply(0,false,true).discharge_m3s!=0)throw std::runtime_error("paused assist");
-  permit.run=true;const auto blowing=apply(0,false,true);
+  permit.run=true;permit.discharge_requested=false;
+  if(apply(0,false,true).discharge_m3s!=0)throw std::runtime_error("open valve with solenoid off");
+  permit.discharge_requested=true;const auto blowing=apply(0,false,true);
   if(!(blowing.discharge_m3s>0&&blowing.vacuum_isolated&&blowing.applied.receiver==0&&blowing.transfer_m3s==0))
    throw std::runtime_error("discharge boundary");
   gpu.update_plant_field(d);
-  for(auto probe:{powder::Grain{3,0,1.33f,0},powder::Grain{3,0,2.06f,0},powder::Grain{3.31f,0,3.537f,0}}){
+  for(auto probe:{powder::Grain{3,0,1.33f,0},powder::Grain{3,0,2.06f,0},powder::Grain{3,0,2.33f,0},powder::Grain{3,0,2.42f,0},powder::Grain{3.31f,0,3.537f,0}}){
    gpu.set_state({probe},zero);auto gas=gpu.plant_air_snapshot().front();
-   if(probe.z<2 ? !(gas.z<0&&std::abs(gas.x)+std::abs(gas.y)<1e-6) : (gas.x!=0||gas.y!=0||gas.z!=0))
+   if(probe.z<2.36 ? !(gas.z<0&&std::abs(gas.x)+std::abs(gas.y)<1e-6) : (gas.x!=0||gas.y!=0||gas.z!=0))
     throw std::runtime_error("wrong gas velocity at neck, above ring or vacuum spool");
   }
   // Same particle and position in the mixer neck, with and without motive air.
@@ -72,6 +74,8 @@ int main(int argc,char**argv){try{
   if(!std::isfinite(grain_z)||grain_z>1.29)throw std::runtime_error("grain did not cross the mixer inlet");
   std::cout<<"RH reducer to mixer, grain z="<<grain_z<<" m in "<<gpu.time()-start<<" s\n";
   if(apply(0,false,false).discharge_m3s!=0)throw std::runtime_error("closing command failed to cut motive air");
+  permit.discharge_requested=false;
+  if(apply(0,false,true).discharge_m3s!=0)throw std::runtime_error("manual stop with valve still open");
   const double gravity_vz=neck_velocity();
   if(!(assisted_vz<gravity_vz && gravity_vz<0))throw std::runtime_error("downward air did not accelerate the grain");
   std::cout<<"RH neck grain vz (m/s) assisted="<<assisted_vz<<" gravity="<<gravity_vz<<'\n';

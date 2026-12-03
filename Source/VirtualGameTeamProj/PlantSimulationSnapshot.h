@@ -417,6 +417,7 @@ struct FPlantSimulationSnapshot
     UPROPERTY(BlueprintReadOnly) int64 RequestedControlRevision = 0;
     UPROPERTY(BlueprintReadOnly) double WorkerTargetRPM = 15;
     UPROPERTY(BlueprintReadOnly) bool WorkerMixerEnabled = false;
+    UPROPERTY(BlueprintReadOnly) bool RequestedReceiverDischargeAir=false;
     UPROPERTY(BlueprintReadOnly) bool ReceiverAssistFitted=false;
     UPROPERTY(BlueprintReadOnly) bool ReceiverVacuumIsolated=false;
     UPROPERTY(BlueprintReadOnly) bool ReceiverVacuumActive=false;

@@ -45,16 +45,17 @@ box(g,(3.366,.31,2.174),(.043,.039,.046),'black')
 g='RH201_DA_NonReturn'
 tube(g,(3.34,.31,2.145),(3.285,.31,2.145),.018,'bronze',6)
 tube(g,(3.285,.31,2.145),(3.245,.31,2.145),.009,'blue')
-tube(g,(3.245,.31,2.145),(3.245,.31,2.03),.009,'blue')
-tube(g,(3.245,.31,2.03),(3.116,.147,2.03),.009,'blue')
-tube(g,(3.116,.147,2.03),(3.092,.119,2.03),.016,'bronze',6)
+# Rise outside the valve actuator and enter the receiver cone above the disc sweep.
+tube(g,(3.245,.31,2.145),(3.245,.31,2.370),.009,'blue')
+tube(g,(3.245,.31,2.370),(3.141,.179,2.370),.009,'blue')
+tube(g,(3.141,.179,2.370),(3.117,.149,2.370),.016,'bronze',6)
 # Annular exterior manifold. The flush jets never obstruct the product bore.
 g='RH201_DA_DownwardAirRing'
-torus(g,(3,0,2.03),.151,.012)
+torus(g,(3,0,2.370),.190,.012)
 for j in range(12):
     angle=j*math.tau/12
     def at(r,z):return (3+r*math.cos(angle),r*math.sin(angle),z)
-    tube(g,at(.152,2.034),at(.14,2.019),.004,'bronze')
+    tube(g,at(.191,2.374),at(.172,2.360),.004,'bronze')
 # Normally closed pilot-operated shutoff installed in the existing ID54 clean
 # suction spool. The operator bonnet and end collars are outside the air bore.
 g='RH201_DA_VacuumIsolation'

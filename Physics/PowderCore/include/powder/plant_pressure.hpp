@@ -60,6 +60,7 @@ struct PlantReceiverAirSelector {
 struct PlantReceiverAirPermit {
  bool run=true,healthy=true;
  const PlantReceiverAirSelector* selector=nullptr; // null for steady-state network calculations
+ bool discharge_requested=false;
 };
 struct PlantPressureState {
  bool discharge_air_fitted=false,vacuum_active=false,vacuum_isolated=true;
@@ -86,9 +87,9 @@ inline PlantPressureState plant_set_regulated_pressures(std::vector<Grain>&d,con
   state.vacuum_active=suction&&(!permit.selector||permit.selector->open());
   state.vacuum_isolated=permit.selector?permit.selector->closed():!suction;
   state.applied.receiver=state.vacuum_active?target.receiver:0.;
-  // The isolated motive line injects downstream of BV272. Never energize on
+  // The isolated motive line injects into the receiver cone above BV272. Never energize on
   // a partial/jammed discharge stroke, upstream transfer or pending suction.
-  blow=permit.run&&permit.healthy&&state.vacuum_isolated&&target.receiver==0&&receiver_open&&
+  blow=permit.discharge_requested&&permit.run&&permit.healthy&&state.vacuum_isolated&&target.receiver==0&&receiver_open&&
        outlet>=.9998&&!hopper&&!hopper_air&&wh_open==0&&!purge.enabled;
  }else state.applied.receiver*=1-outlet;
  PlantSupplyAPurgePath purge_path;

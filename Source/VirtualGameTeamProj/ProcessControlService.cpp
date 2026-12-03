@@ -82,6 +82,7 @@ FProcessControlTransport UProcessControlService::Transport()
         case EProcessCommand::RecoverBatch:return A->RecoverBatch(AutoRun.State.BatchRevision,Epoch,State.DispatchRequestId,Revision,Error,State.DispatchDeadline);
         case EProcessCommand::CaptureABatch:return A->CaptureInitialABatch(Epoch,Revision,Error,AutoRun.State.ActiveSupplier);
         case EProcessCommand::PurgePressure:return A->SetSupplyAPurge(true,V,Epoch,Revision,Error,ProcessPlantBinding::SupplierIndex(Id));
+        case EProcessCommand::ReceiverDischargeAir:return A->SetReceiverDischargeAir(V!=0,Epoch,Revision,Error);
         case EProcessCommand::PurgeEnabled:return A->SetSupplyAPurge(false,V,Epoch,Revision,Error,ProcessPlantBinding::SupplierIndex(Id));
         case EProcessCommand::StopAll:return A->RequestAllClosed(Epoch,Revision,Error);
         case EProcessCommand::Resume:return A->SetSimulationRunning(true,Epoch,Revision,Error);

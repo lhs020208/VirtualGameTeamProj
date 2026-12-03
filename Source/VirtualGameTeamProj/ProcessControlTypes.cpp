@@ -8,6 +8,20 @@ int32 PlantControl::PressureTarget(const FString& Id)
     if(Id==TEXT("receiver"))return 2;
     return INDEX_NONE;
 }
+FString PlantControl::ReceiverAirStartReason(const FPlantSimulationSnapshot& S)
+{
+    if(!S.ReceiverAssistFitted||!S.AppliedPressureValid)return TEXT("수취부 배출 공압의 적용 상태를 확인하세요.");
+    if(!S.RequestedRunning||S.Execution!=EPlantExecutionState::Running)return TEXT("수동 운전을 시작한 뒤 분사할 수 있습니다.");
+    if(S.RequestedGaugePressurePa.Z!=0||S.AppliedGaugePressurePa.Z!=0||S.ReceiverVacuumActive||!S.ReceiverVacuumIsolated)
+        return TEXT("수취 흡입 압력을 0 kPa(g)로 설정하고 상부 진공관 차단을 확인하세요.");
+    const int32 WH=S.RequestedSuppliers.Num(), RH=WH+1;
+    if(!S.ValveActuators.IsValidIndex(RH)||S.ValveActuators[RH].Tripped||!S.ValveActuators[RH].Open||!S.RequestedReceiverOpen||!S.AppliedReceiverOpen)
+        return TEXT("수취 출구 밸브를 완전히 여세요.");
+    if(S.ValveActuators[WH].Tripped||!S.ValveActuators[WH].Closed||S.RequestedHopperOpen||S.AppliedHopperOpen)
+        return TEXT("칭량호퍼 출구 밸브를 완전히 닫으세요.");
+    if(AnyPlantPurge(S,[](const auto& P){return P.RequestedEnabled||P.AppliedEnabled;}))return TEXT("공급 연결부 공기를 먼저 정지하세요.");
+    return {};
+}
 bool PlantControl::SamePressureTarget(const FString& A,const FString& B)
 {
     return PressureTarget(A)!=INDEX_NONE&&PressureTarget(A)==PressureTarget(B);
@@ -28,7 +42,7 @@ bool OppositeValveRequest(const FProcessCommandRecord& Pending, const FString& I
     return Pending.IsPending() && !Pending.UsesStopSequence && Pending.Command == EProcessCommand::Valve &&
         Pending.EquipmentId == Id && Pending.Value != Value;
 }
-bool IsSafety(EProcessCommand C, double V) { return C == EProcessCommand::StopAll || ((C == EProcessCommand::Valve || C == EProcessCommand::MixerEnabled || C == EProcessCommand::PurgeEnabled) && V == 0); }
+bool IsSafety(EProcessCommand C, double V) { return C == EProcessCommand::StopAll || ((C == EProcessCommand::Valve || C == EProcessCommand::MixerEnabled || C == EProcessCommand::PurgeEnabled || C == EProcessCommand::ReceiverDischargeAir) && V == 0); }
 }
 
 void FProcessControlMachine::InvalidatePending(const FString& Reason, EProcessCommandStatus Status)
@@ -62,7 +76,7 @@ bool FProcessControlMachine::Fresh(double Now) const
 bool FProcessControlMachine::UsesStopSequence(EProcessCommand C, double V) const
 {
     return C == EProcessCommand::StopAll || (C == EProcessCommand::Pause && PausePolicy == EProcessPausePolicy::CloseThenPause) ||
-        (IsSafety(C,V) && Snapshot.Execution == EPlantExecutionState::Paused && PausedClosePolicy == EProcessPausedClosePolicy::StopAll);
+        (C!=EProcessCommand::ReceiverDischargeAir && IsSafety(C,V) && Snapshot.Execution == EPlantExecutionState::Paused && PausedClosePolicy == EProcessPausedClosePolicy::StopAll);
 }
 
 FString FProcessControlMachine::UnavailableReason(const FString& Id, EProcessCommand C, double V, double Now) const
@@ -77,6 +91,10 @@ FString FProcessControlMachine::UnavailableReason(const FString& Id, EProcessCom
         ((C == EProcessCommand::MixerEnabled || C == EProcessCommand::MixerRPM) && Id != TEXT("mixer")) ||
         ((C == EProcessCommand::StopAll || C == EProcessCommand::Resume || C == EProcessCommand::Pause) && Id != TEXT("plant")))
         return TEXT("이 장비에서 지원하지 않는 명령입니다.");
+    if(C==EProcessCommand::ReceiverDischargeAir){
+        if(Id!=TEXT("receiver")||!Snapshot.ReceiverAssistFitted||(V!=0&&V!=1))return TEXT("수취부의 배출 공압 시작·정지만 지원합니다.");
+        if(V!=0){auto Reason=PlantControl::ReceiverAirStartReason(Snapshot);if(!Reason.IsEmpty())return Reason;}
+    }
     if(C==EProcessCommand::PurgePressure||C==EProcessCommand::PurgeEnabled)
     {
         if(ProcessPlantBinding::SupplierIndex(Id)<0)return TEXT("공급호퍼를 선택하세요.");
@@ -165,6 +183,9 @@ FString FProcessControlMachine::UnavailableReason(const FString& Id, EProcessCom
 
 bool FProcessControlMachine::Matches(const FProcessCommandRecord& R) const
 {
+    if(R.Command==EProcessCommand::ReceiverDischargeAir)
+        return Snapshot.ReceiverAssistFitted&&Snapshot.RequestedReceiverDischargeAir==(R.Value!=0)&&
+            (R.Value!=0?Snapshot.ReceiverDischargeFlowM3s>0:Snapshot.ReceiverDischargeFlowM3s==0);
     if(R.Command==EProcessCommand::RecoverBatch)return R.Revision>0&&Snapshot.Recovery.Ticket==R.Revision&&Snapshot.Recovery.AcceptedRevision==R.Revision&&Snapshot.Recovery.RequestId==R.RequestId&&Snapshot.Recovery.Valid&&Snapshot.Recovery.ForeignIds.IsEmpty();
     if(R.Command==EProcessCommand::BeginB||R.Command==EProcessCommand::CombineAB||R.Command==EProcessCommand::BeginAdditive)return R.Revision>0&&Snapshot.SupplyABatch.Valid&&Snapshot.SequentialBatch.TransitionRevision==R.Revision&&Snapshot.SupplyABatch.CaptureRevision==R.Revision;
     if(R.Command==EProcessCommand::FinalizeADose)return R.Revision>0&&Snapshot.SupplyABatch.Valid&&Snapshot.SupplyABatch.DoseFinalized&&Snapshot.SupplyABatch.DoseFinalizeRevision==R.Revision;
@@ -232,6 +253,7 @@ bool FProcessControlMachine::Matches(const FProcessCommandRecord& R) const
 
 bool FProcessControlMachine::AllClosed() const
 {
+    if(Snapshot.RequestedReceiverDischargeAir||Snapshot.ReceiverDischargeFlowM3s!=0)return false;
     for(const auto& V:Snapshot.ValveActuators)if(!V.Closed||V.Tripped)return false;
     if (!ProcessPlantBinding::SupportedCount(Snapshot.RequestedSuppliers.Num()) || Snapshot.AppliedSupplierMask!=0 || Snapshot.AppliedHopperOpen || Snapshot.AppliedReceiverOpen ||
         Snapshot.RequestedHopperOpen || Snapshot.RequestedReceiverOpen || Snapshot.RequestedMixerEnabled || Snapshot.WorkerMixerEnabled ||
@@ -315,7 +337,7 @@ FProcessCommandRecord FProcessControlMachine::Submit(FGuid Id, int64 Epoch, cons
             if (!Old.IsPending() || Old.UsesStopSequence || Old.EquipmentId!=Equipment) continue;
             if (Command==EProcessCommand::Valve && OppositeValveRequest(Old,Equipment,Value))
                 Old.Message=TEXT("반대 방향 명령을 접수하여 이전 밸브 이동을 중단했습니다.");
-            else if (IsSafety(Command,Value))
+            else if (IsSafety(Command,Value) && (Command!=EProcessCommand::ReceiverDischargeAir||Old.Command==Command))
                 Old.Message=TEXT("닫기·정지 요청이 우선 처리되어 이전 요청 결과는 미확인입니다.");
             else continue;
             Old.Status=EProcessCommandStatus::Unknown;
