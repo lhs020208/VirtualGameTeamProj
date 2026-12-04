@@ -9,6 +9,12 @@
 
 class APowderPlantTest;
 
+struct FProcessOperatorWarning
+{
+    FString Key, Equipment, Label, Observation, Action, Diagnostic;
+    FGuid Occurrence;
+};
+
 /** Single control owner for the explicitly bound plant. UI never writes actor/worker state. */
 UCLASS(Config=Game)
 class VIRTUALGAMETEAMPROJ_API UProcessControlService : public UObject
@@ -31,6 +37,10 @@ public:
     static bool LoadParticleSettings(const FString& DataDirectory,TArray<int32>& Counts,EPlantSimulationMode& Mode,TArray<double>* Diameters=nullptr);
     void Detach();
     void Tick();
+    const TArray<FProcessOperatorWarning>& OperatorWarnings() const { return Warnings; }
+    const TArray<FString>& WarningHistory() const { return WarningEvents; }
+    FString WarningProcessState() const;
+    FString WarningNextAction(const FProcessOperatorWarning& Warning) const;
     FProcessCommandRecord Request(const FString& Equipment, EProcessCommand Command, double Value, FGuid RequestId = FGuid());
     FProcessCommandRecord RequestForEpoch(FGuid RequestId, int64 Epoch, const FString& Equipment, EProcessCommand Command, double Value);
     // Shared operator admission. Web lease is renewed only by an authenticated relay heartbeat.
@@ -80,6 +90,15 @@ public:
     UPROPERTY(Config) FString PausedClosePolicy = TEXT("StopAll");
     APowderPlantTest* GetSource() const { return Source.Get(); }
 private:
+    friend class FProcessOperatorWarningProjection;
+    void ObserveOperatorWarnings(double Now);
+    TArray<FProcessOperatorWarning> Warnings;
+    TArray<FString> WarningEvents;
+    void RecordWarningEvent(const FProcessOperatorWarning& Warning,bool Raised);
+    int64 WarningConnection=-1, WarningEpoch=-1;
+    FGuid WarningBatch;
+    double WarningBatchSince=0;
+    TSet<FGuid> ResolvedTimeouts;
     FString ReviewedRecoveryKey;
     enum class EScaleStage { Idle, ZeroChecked, Loaded, Removed, Complete };
     EScaleStage ScaleStage=EScaleStage::Idle;

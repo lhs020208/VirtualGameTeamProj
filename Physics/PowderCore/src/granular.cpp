@@ -239,10 +239,13 @@ struct GranularGPU::Impl {
   float mass=4.188790204786391f*c.radius*c.radius*c.radius*c.plant_data[1].w;
   c.small_valve.validate(c.dt,mass,c.simplified_plant);c.large_valve.validate(c.dt,mass,c.simplified_plant);
   valve_offset=upload.size();int valveCount=int(upload[5].y);upload[5].z=float(valve_offset);
-  for(int j=0;j<valveCount;++j){auto g=upload[int(upload[5].x)+2*j];const auto& v=g.w>.06f?c.large_valve:c.small_valve;
+  const auto inlets=plant_process_inlets(c.plant_data);
+  for(int j=0;j<valveCount;++j){const auto& v=c.valve_drive_at(int(upload[5].x)+2*j);v.validate(c.dt,mass,c.simplified_plant);
    upload.push_back({v.torque_nm,v.electrical_w,1.57079632679f/v.travel_seconds,v.inertia_kg_m2});
    upload.push_back({0,0,0,v.supply_fraction});upload.push_back({0,0,0,0});upload.push_back({0,0,v.trip_seconds,0});
-   upload.push_back({v.voltage,v.stiffness_n_m,v.damping_ratio,v.holding_nm});upload.push_back({v.external_torque_nm,plant_valve_disc_half_thickness_m,0,0});
+   upload.push_back({v.voltage,v.stiffness_n_m,v.damping_ratio,v.holding_nm});const bool inlet=!inlets.empty()&&j>=valveCount-int(inlets.size());
+   const float half=inlet?c.plant_data[int(upload[5].x)+2*valveCount+j-(valveCount-int(inlets.size()))].x:plant_valve_disc_half_thickness_m;
+   upload.push_back({v.external_torque_nm,half,0,0});
   }
   valve_scratch=upload.size();upload[5].w=float(valve_scratch);valve_header=upload[5];upload.resize(upload.size()+size_t(c.count)*(valveCount+1));
   kernels[17]=api.clCreateKernel(program,"valve_contacts",&err);check(err,"valve contacts kernel");
@@ -651,7 +654,7 @@ namespace powder {void GranularGPU::update_plant_field(const std::vector<Grain>&
 #ifdef POWDER_WITH_CUDA
  if(p->cuda){p->cuda->update(data);return;}
 #endif
-require(p->c.plant&&!p->poisoned&&data.size()==p->c.plant_data.size(),"plant field size mismatch");validate_plant_data(data);for(size_t i=0;i<data.size();++i){auto a=data[i],b=p->c.plant_data[i];if(i==4){a=b;}else if(i>=size_t(data[5].x)&&i<size_t(data[5].x+2*data[5].y)&&(i-size_t(data[5].x))%2==1&&b.x<=2){a.y=b.y;a.z=b.z;}else if(i>=size_t(data[0].z)&&i<size_t(data[0].z+3*data[0].w)&&(i-size_t(data[0].z))%3==2)a.x=b.x;require(std::memcmp(&a,&b,sizeof(Grain))==0,"plant geometry is immutable during simulation");}p->drain_read();auto upload=data;for(auto patch:p->plant_upload_patches)upload[patch.first]=patch.second;if(p->c.plant_threaded)upload[8]=p->plant_thread_header;upload[10]=p->plant_cache_header;if(p->c.plant_powered_valves)upload[5]=p->valve_header;if(!p->c.plant_powered_valves){p->clear_plant_cache();check(p->api.clEnqueueWriteBuffer(p->queue,p->buffers[15],CL_TRUE,0,upload.size()*sizeof(Grain),upload.data(),0,nullptr,nullptr),"plant field update");}
+require(p->c.plant&&!p->poisoned&&data.size()==p->c.plant_data.size(),"plant field size mismatch");validate_plant_data(data);for(size_t i=0;i<data.size();++i){auto a=data[i],b=p->c.plant_data[i];if(i==4){a=b;}else if(i>=size_t(data[5].x)&&i<size_t(data[5].x+2*data[5].y)&&(i-size_t(data[5].x))%2==1&&b.x<=3){a.y=b.y;a.z=b.z;}else if(i>=size_t(data[0].z)&&i<size_t(data[0].z+3*data[0].w)&&(i-size_t(data[0].z))%3==2)a.x=b.x;require(std::memcmp(&a,&b,sizeof(Grain))==0,"plant geometry is immutable during simulation");}p->drain_read();auto upload=data;for(auto patch:p->plant_upload_patches)upload[patch.first]=patch.second;if(p->c.plant_threaded)upload[8]=p->plant_thread_header;upload[10]=p->plant_cache_header;if(p->c.plant_powered_valves)upload[5]=p->valve_header;if(!p->c.plant_powered_valves){p->clear_plant_cache();check(p->api.clEnqueueWriteBuffer(p->queue,p->buffers[15],CL_TRUE,0,upload.size()*sizeof(Grain),upload.data(),0,nullptr,nullptr),"plant field update");}
  else {for(size_t i=0;i<data.size();++i)if(std::memcmp(&data[i],&p->c.plant_data[i],sizeof(Grain))!=0)check(p->api.clEnqueueWriteBuffer(p->queue,p->buffers[15],CL_TRUE,i*sizeof(Grain),sizeof(Grain),&upload[i],0,nullptr,nullptr),"plant changed field record");p->c.plant_data=data;}}}
 
 namespace powder {

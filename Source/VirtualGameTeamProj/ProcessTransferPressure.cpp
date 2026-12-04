@@ -54,13 +54,15 @@ FString FProcessAutoRun::PressureUnavailable(const FProcessControlMachine& M,dou
  if(AnyPlantPurge(S,[](const auto& P){return P.Supported&&(!P.Valid||P.AppliedEnabled||P.RequestedEnabled||P.FlowM3s!=0||P.RequestedGaugePa!=0||P.AppliedGaugePa!=0);}))return TEXT("연결부 공기 차단 확인 중");
  if(Feed){
   if(Equipment!=TEXT("weigher")&&Equipment!=ProcessPlantBinding::SupplierId(State.ActiveSupplier))return PressureSection()+TEXT(" · 현재 공급원과 칭량호퍼만 조절 가능합니다.");
+  if(S.InletCount&&!S.IsInletOpen(State.ActiveSupplier))return TEXT("선택 공급 경로의 WH-101 입구 열림 확인 후 압력을 적용하세요.");
   if(!S.RequestedSuppliers.IsValidIndex(State.ActiveSupplier)||!S.RequestedSuppliers[State.ActiveSupplier]||
      S.AppliedSupplierMask!=(1<<State.ActiveSupplier)||S.RequestedHopperOpen||S.AppliedHopperOpen||
      (State.BatchMode==EProcessBatchMode::Full&&S.SupplyABatch.SourceCount==0)||
      (S.DoseCutoff.Supported&&State.BatchMode!=EProcessBatchMode::Full&&(!S.DoseCutoff.Armed||S.DoseCutoff.Triggered||S.DoseCutoff.Cancelled)))
-   return TEXT("공급 종료 또는 게이트 보호 닫힘 · 압력 조절 잠김");
+   return TEXT("공급 종료 또는 게이트 보호 닫힘 · 다음 공급·이송 구간을 기다리세요.");
  }else{
   if(Equipment!=TEXT("weigher")&&Equipment!=TEXT("receiver"))return TEXT("칭량→수취 이송 · 칭량·수취 압력만 조절 가능합니다.");
+  if(S.InletCount==7&&!S.IsInletOpen(6))return TEXT("RH-201 입구 BV122 열림 확인 후 압력을 적용하세요.");
   if(State.TransferId<=0||S.Transfer.Id!=State.TransferId||S.Transfer.Validity!=EPlantValueValidity::Valid||
      S.Transfer.State==EPlantTransferState::Complete||S.Transfer.State==EPlantTransferState::Indeterminate||S.Transfer.AdditionalInflowCount)
    return TEXT("이송 완료 또는 이송 기준 미확인");

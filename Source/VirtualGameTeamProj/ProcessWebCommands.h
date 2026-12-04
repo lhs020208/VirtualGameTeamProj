@@ -10,7 +10,7 @@ namespace ProcessWebCommands
 struct FCommand
 {
  FGuid Id,PressureStage;
- FString SupplierId;
+ FString SupplierId,PressureStopId;
  FString Run,Lease,Equipment,Kind,Unit;
  FString RecipeJson,FileId,FileVersion,RecipeRevision,RecipeFingerprint,BatchId,CheckToken;
  FString SimulationMode;

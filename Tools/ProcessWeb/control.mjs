@@ -55,6 +55,11 @@ export class ControlRelay {
   else if(c.kind!=='stop_all'&&!readKinds.includes(c.kind)&&(!this.lease||this.lease.session!==id||this.lease.id!==c.lease_id||e.control.lease_id!==c.lease_id))why='웹 제어권 없음 또는 적용 미확인';
   else if(c.kind!=='stop_all'&&!isBatch(c.kind)&&!['transfer_pressure','mix_rpm'].includes(c.kind)&&e.snapshot.batch.active)why='자동 배치 실행 중 · 일반 웹 수동 명령 차단';
   else if(c.kind!=='stop_all'&&[...this.records.values()].some(x=>x.command.kind==='stop_all'&&pending(x.status)))why='전체 정지 확인 중 · 완료 후 새 요청 필요';
+  if(!why&&c.kind==='pressure'){
+   const observed=e.control.stop_request_id??'';
+   if(c.stop_request_id!==undefined&&c.stop_request_id!==observed)why='전체 정지 요청이 변경됐습니다. 현재 상태에서 압력을 다시 적용하세요.';
+   r.command.stop_request_id=c.stop_request_id??observed;
+  }
   if(!why&&c.kind==='mix_rpm'){
    why=mixScopeReason(e,c);
    if(!why&&[...this.records.values()].some(x=>pending(x.status)&&x.command.kind==='mix_rpm'&&x.command.run_id===c.run_id&&
@@ -78,6 +83,9 @@ export class ControlRelay {
   if(!p.data_stale&&!e.control.web_read_only){for(const r of [...this.records.values()].sort((a,b)=>(a.command.kind==='stop_all'?-1:0)-(b.command.kind==='stop_all'?-1:0)||a.order-b.order)){
    if(r.status!=='queued'||r.command.run_id!==e.run_id||r.command.epoch!==e.snapshot?.epoch)continue;
    if(r.command.kind!=='stop_all'&&!readKinds.includes(r.command.kind)&&r.command.lease_id!==this.lease?.id)continue;
+   if(r.command.kind==='pressure'&&r.command.stop_request_id!==(e.control.stop_request_id??'')){
+    r.status='rejected';r.message='전체 정지 이후 이전 압력 요청 취소';continue;
+   }
    if(r.command.kind==='mix_rpm'){const why=mixScopeReason(e,r.command);if(why){r.status='rejected';r.message=why;continue;}}
    if(r.command.kind==='transfer_pressure'){const why=transferScopeReason(e,r.command);if(why){r.status='rejected';r.message=why;continue;}}
    r.delivered=true;r.status='processing';r.message='전달됨 · 서비스 접수·작업자 적용 확인 중';commands.push(r.command);break; // Bounded single delivery keeps recipe bodies + acknowledgements below native 32 KiB cap.

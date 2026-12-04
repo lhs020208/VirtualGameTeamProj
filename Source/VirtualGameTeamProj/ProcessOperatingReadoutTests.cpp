@@ -93,7 +93,7 @@ bool FOperatingReadoutParity::RunTest(const FString&)
  B.ConnectorCount=P.ResidualCount=0;B.WeighingCount=100;A.Stage=EProcessAutoStage::WeighingStable;
  TestTrue(TEXT("100 arrived but awaiting stability"),Frame(TEXT("stable"),TEXT("none"))->GetStringField(TEXT("dose_status")).Contains(TEXT("칭량 안정 대기")));
  B.DoseFinalized=true;B.TotalCount=100;B.DoseFinalKg=D.TargetKg;A.Stage=EProcessAutoStage::TransferPressure;
- TestEqual(TEXT("worker confirmation"),Frame(TEXT("final"),TEXT("none"))->GetStringField(TEXT("dose_status")),FString(TEXT("WH-101 계량 확정 · 100개 / 4.02 g")));
+ TestEqual(TEXT("worker confirmation"),Frame(TEXT("final"),TEXT("none"))->GetStringField(TEXT("dose_status")),FString(TEXT("WH-101 계량 확정 · 100개 / 4.021 g")));
  A.Active=false;A.RecoveryPending=true;M.StopStage=EProcessStopStage::Closing;A.Stage=EProcessAutoStage::Cancelled;
  S.MixerDrive.Supported=true;S.AppliedRPM=2.1;V.Closed=false;V.AngleDegrees=12;V.AngularSpeedDegrees=-1;
  const auto Slow=Frame(TEXT("stopping"),TEXT("closing"))->GetStringField(TEXT("stop_reason"));

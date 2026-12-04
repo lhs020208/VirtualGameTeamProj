@@ -19,7 +19,7 @@ public:
   // Validate the ratings using a contact-safe validation interval; there are no contacts here.
   c.small_valve.validate(1.e-6f,1);c.large_valve.validate(1.e-6f,1);c.mixer_drive.validate(1.e-6f,1);
   int count=int(c.plant_data[5].y),base=int(c.plant_data[5].x);
-  for(int j=0;j<count;++j){gate_records.push_back(base+2*j+1);targets.push_back(false);}
+  for(int j=0;j<count;++j){c.valve_drive_at(base+2*j).validate(1.e-6f,1);gate_records.push_back(base+2*j+1);targets.push_back(false);}
   c.mixer_stops.validate();
   if(c.mixer_stops.enabled&&!c.plant_powered_mixer)throw std::invalid_argument("mixer obstacles require powered mixer");
   reset();
@@ -27,13 +27,13 @@ public:
  void reset(){
   reference=0;mixer={};mixer.supported=config.plant_powered_mixer;mixer.power_fraction=config.mixer_drive.supply_fraction;
   valves.assign(config.plant_powered_valves?gate_records.size():0,{});
-  for(size_t i=0;i<valves.size();++i){auto c=config.plant_data[gate_records[i]-1].w>.06f?config.large_valve:config.small_valve;valves[i].power_fraction=c.supply_fraction;valves[i].voltage=c.voltage;}
+  for(size_t i=0;i<valves.size();++i){auto c=config.valve_drive_at(gate_records[i]-1);valves[i].power_fraction=c.supply_fraction;valves[i].voltage=c.voltage;}
   std::fill(targets.begin(),targets.end(),false);
  }
  void controls(const std::vector<Grain>& d){for(size_t i=0;i<targets.size();++i)targets[i]=d.at(gate_records[i]).y>0;}
  void advance(double dt,double rpm){
   constexpr double halfpi=1.5707963267948966;
-  for(size_t j=0;j<valves.size();++j){auto& s=valves[j];const auto c=config.plant_data[gate_records[j]-1].w>.06f?config.large_valve:config.small_valve;
+  for(size_t j=0;j<valves.size();++j){auto& s=valves[j];const auto c=config.valve_drive_at(gate_records[j]-1);
    const double target=targets[j]?halfpi:0;
    if(std::abs(target-s.target_rad)>1.e-6||s.power_fraction==0){s.stalled_seconds=0;s.tripped=false;}s.target_rad=float(target);
    double err=target-s.angle_rad,rate=halfpi/c.travel_seconds,load=c.external_torque_nm,cap=c.torque_nm*s.power_fraction;

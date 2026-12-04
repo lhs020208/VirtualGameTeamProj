@@ -3,6 +3,11 @@
 #include <array>
 namespace powder {
 // Ideal regulated reservoirs, gauge Pa relative to 101325 Pa. Test limits only.
+inline double plant_valve_resistance(double radius,double aperture){
+ if(!(radius>0&&aperture>0&&aperture<=1))throw std::invalid_argument("invalid open valve geometry");
+ const double area=3.141592653589793*radius*radius;
+ return .6*std::max(0.,1/(aperture*aperture)-1)/(area*area*.62*.62);
+}
 struct PlantPressureTargets {double supply=0,weighing=0,receiver=0;
  bool individual=false;
  std::array<double,6> sources{};
@@ -54,8 +59,9 @@ inline PlantPressureState plant_set_regulated_pressures(std::vector<Grain>&d,con
  validate_plant_pressure_targets(target);validate_plant_supply_a_purge(purge);
  if(d.size()<16||d[11].x!=0)throw std::invalid_argument("regulated pressure requires full plant");
  auto gates=plant_supplier_gates(d);int wh=plant_weighing_gate(d),rh=plant_receiver_gate(d);
- if(apertures){if(apertures->size()!=gates.size()+2)throw std::invalid_argument("valve aperture count mismatch");for(double a:*apertures)if(!std::isfinite(a)||a<0||a>1)throw std::invalid_argument("invalid valve aperture");}
- PlantPressureState state;state.applied=target;if(apertures)state.applied.receiver*=1-apertures->back();else if(receiver_open)state.applied.receiver=0; // vented discharge test assumption
+ const auto inlets=plant_process_inlets(d);
+ if(apertures){if(apertures->size()!=gates.size()+2+inlets.size())throw std::invalid_argument("valve aperture count mismatch");for(double a:*apertures)if(!std::isfinite(a)||a<0||a>1)throw std::invalid_argument("invalid valve aperture");}
+ PlantPressureState state;state.applied=target;if(apertures)state.applied.receiver*=1-(*apertures)[gates.size()+1];else if(receiver_open)state.applied.receiver=0; // vented discharge test assumption
  PlantSupplyAPurgePath purge_path;
  if(purge.enabled||purge.gauge_pa!=0)purge_path=plant_supply_purge_path(d,routes,purge.supplier);
  if(purge.enabled&&(suppliers||supplier_air||hopper||purge.gauge_pa<=target.weighing))
@@ -72,7 +78,20 @@ inline PlantPressureState plant_set_regulated_pressures(std::vector<Grain>&d,con
   const bool purging=purge.enabled&&route_index==purge_path.route;
   const size_t first=purging?purge_path.first_cell:0;
   if(purging){enabled=true;dp=purge.gauge_pa-target.weighing;opening=1;}
-  auto loss=[&](double q){double sum=0;for(size_t ci=first;ci<r.cells.size();++ci){int at=r.cells[ci];if(at<int(d[0].z)||at+2>=int(d.size())||(at-int(d[0].z))%3||d[at+2].w!=r.phase)throw std::invalid_argument("regulated route cell mismatch");auto a=d[at],b=d[at+1],v=d[at+2];double length=std::hypot(std::hypot(b.x-a.x,b.y-a.y),b.z-a.z);sum+=v.z==1?plant_cell_loss(q,length,2*a.w*b.w/(a.w+b.w),v.y,4*a.w*b.w):plant_cell_loss(q,length,std::min(a.w,b.w),v.y);}if(apertures&&opening>1.e-8){double area=3.141592653589793*gate_radius*gate_radius;sum+=.6*q*q/(area*area)*std::max(0.,1/(opening*opening)-1)/(.62*.62);}return sum;};
+  // Both valves restrict the same series branch. Purge starts after V101
+  // but still passes through V102. All other supply routes are independent.
+  double inletResistance=0;
+  if((r.phase==0&&!inlets.empty())||(r.phase==1&&inlets.size()==7)){
+   const size_t inlet=r.phase==0?branch-1:6;
+   const int at=inlets[inlet];
+   const double aperture=apertures?(*apertures)[gates.size()+2+inlet]:d[at+1].y;
+   if(aperture<=1.e-8)enabled=false;
+   else{
+    const double bore=d[int(d[5].x)+2*int(d[5].y)+inlet].y;
+    inletResistance=plant_valve_resistance(bore,aperture);
+   }
+  }
+  auto loss=[&](double q){double sum=0;for(size_t ci=first;ci<r.cells.size();++ci){int at=r.cells[ci];if(at<int(d[0].z)||at+2>=int(d.size())||(at-int(d[0].z))%3||d[at+2].w!=r.phase)throw std::invalid_argument("regulated route cell mismatch");auto a=d[at],b=d[at+1],v=d[at+2];double length=std::hypot(std::hypot(b.x-a.x,b.y-a.y),b.z-a.z);sum+=v.z==1?plant_cell_loss(q,length,2*a.w*b.w/(a.w+b.w),v.y,4*a.w*b.w):plant_cell_loss(q,length,std::min(a.w,b.w),v.y);}if(apertures&&opening>1.e-8){sum+=q*q*plant_valve_resistance(gate_radius,opening);}return sum+inletResistance*q*q;};
   loss(0);double q=0;
   if(enabled&&dp!=0){double lo=0,hi=1;if(loss(hi)<std::abs(dp))throw std::invalid_argument("pressure flow bracket exceeded");for(int n=0;n<55;++n){double mid=(lo+hi)/2;if(loss(mid)>std::abs(dp))hi=mid;else lo=mid;}q=std::copysign((lo+hi)/2,dp);}
   for(int at:r.cells){double radius=std::min(d[at].w,d[at+1].w);if(std::abs(q)/(3.141592653589793*radius*radius)>80)throw std::invalid_argument("pressure produces carrier speed above model limit");}

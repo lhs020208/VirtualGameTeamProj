@@ -1,4 +1,5 @@
 #include "PlantSupplyPressureTelemetry.h"
+#include "powder/plant_pressure.hpp"
 
 namespace {
 FVector Position(const powder::Grain& G){return FVector(G.x,G.y,G.z);}
@@ -45,16 +46,20 @@ TArray<FPlantSupplyValvePressure> FPlantSupplyPressureTelemetry::Observe(const s
  for(int32 I=0;I<6;++I){auto& V=Out[I];const auto& P=Paths[I];V.Supplier=I;V.Route=P.Route;V.GateCell=P.Cell;V.GateDataIndex=P.Gate;
   V.BeforeMetres=P.Before;V.AfterMetres=P.After;V.Mapped=P.Cell>=0;const double Supply=Sources.IsValidIndex(I)?Sources[I]:Applied.X;V.HopperDifferencePa=Supply-Applied.Y;
   if(!Regulated){V.Reason=TEXT("압력 경계조건 모델 미지원");continue;}
-  if(!(Open&(1u<<I))){V.Reason=Purging&&PurgeSupplier==I?TEXT("하류 연결부 공기만 작동 · 공급 밸브 닫힘 · 차압 미산출"):TEXT("닫힘 · 차압 미산출");continue;}
-  if(!(Air&(1u<<I))){V.Reason=TEXT("닫힘 처리 중 · 공급 공기 차단 · 차압 미산출");continue;}
   if(!V.Mapped){V.Reason=TEXT("경로 위치 미확인 · 차압 미산출 · ")+P.Error;continue;}
   try{
    const auto& R=Routes[P.Route];const double Q=D[R.cells.front()+2].x;double Sum=0,Before=0,After=0;
    V.FlowValid=FMath::IsFinite(Q);if(V.FlowValid)V.FlowM3s=Q;
    if(!V.FlowValid){V.Reason=TEXT("유량 계산값 미확인 · 차압 미산출");continue;}
+   if(!(Open&(1u<<I))){V.Reason=Purging&&PurgeSupplier==I?TEXT("하류 연결부 공기만 작동 · 공급 밸브 닫힘 · 차압 미산출"):TEXT("닫힘 · 차압 미산출");continue;}
+   if(!(Air&(1u<<I))){V.Reason=TEXT("닫힘 처리 중 · 공급 공기 차단 · 차압 미산출");continue;}
    if(Q==0){V.Reason=TEXT("밸브 열림 · 통과 유량 0 · 차압 미산출");continue;}
    for(int32 Ci=0;Ci<int32(R.cells.size());++Ci){const int32 At=R.cells[Ci];if(D[At+2].x!=Q)throw std::runtime_error("nonuniform uploaded flow");
-    if(Ci==P.Cell)Before=Sum;Sum+=Loss(D,At,Q);if(Apertures&&Ci==P.Cell&&Apertures->at(I)>1.e-8){double Area=PI*D[P.Gate].w*D[P.Gate].w,Aperture=Apertures->at(I);Sum+=.6*Q*Q/(Area*Area)*FMath::Max(0.,1/(Aperture*Aperture)-1)/(.62*.62);}if(Ci==P.Cell)After=Sum;
+    if(Ci==P.Cell)Before=Sum;Sum+=std::copysign(Loss(D,At,std::abs(Q)),Q);if(Apertures&&Ci==P.Cell&&Apertures->at(I)>1.e-8){Sum+=Q*std::abs(Q)*powder::plant_valve_resistance(D[P.Gate].w,Apertures->at(I));}if(Ci==P.Cell)After=Sum;
+   }
+   if(Apertures&&Apertures->size()>8&&I<int(Apertures->size())-8){
+    const double Bore=D[int(D[5].x)+2*int(D[5].y)+I].y;
+    Sum+=Q*std::abs(Q)*powder::plant_valve_resistance(Bore,Apertures->at(8+I));
    }
    V.FlowM3s=Q;V.RouteLossPa=Sum;V.BoundaryResidualPa=Supply-Sum-Applied.Y;
    if(FMath::Abs(V.BoundaryResidualPa)>.01)throw std::runtime_error("field pressure boundary residual exceeds telemetry precision");

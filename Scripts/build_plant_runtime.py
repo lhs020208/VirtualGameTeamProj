@@ -10,6 +10,8 @@ import numpy as np
 from collections import defaultdict
 ROOT=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser()
+parser.add_argument('--moving-wh-inlets',action='store_true',
+                    help='Pack six source-aligned V102 drives instead of their fixed-open collision triangles')
 parser.add_argument('--source', type=Path, default=ROOT/'SourceAssets/ProcessPlantPhysics')
 parser.add_argument('--mixer-pivot', type=float, nargs=3, default=[3,0,.9], help='Source-world shaft axis point in metres')
 args=parser.parse_args();DIR=args.source
@@ -45,6 +47,8 @@ for item in manifest['meshes']:
     # Six optional inlet butterfly valves occupy the space between the shortened
     # ID44 pipes and the flexible couplings. Their delivered discs are edge-on.
     inlet_valve = re.fullmatch(r'V102[A-F]_(Body|Disc)', n)
+    if args.moving_wh_inlets and re.fullmatch(r'V102[A-F]_Disc',n):
+        continue
     if collision or wall or inlet_valve:add_source(n)
 def sleeve(a,b,ra,rb,name):
     a=np.array(a);b=np.array(b);axis=b-a;axis/=np.linalg.norm(axis);u=np.cross(axis,[0,0,1] if abs(axis[2])<.9 else [0,1,0]);u/=np.linalg.norm(u);v=np.cross(axis,u)
@@ -115,7 +119,28 @@ gates=[]
 for supplier in manifest['suppliers']:
     b=supplier['cylinder_bounds_m'];gates.extend([[(b[0][0]+b[1][0])/2,(b[0][1]+b[1][1])/2,2.23,.022],[0,0,0,0]])
 gates.extend([[0,0,.6,.022],[1,0,0,0],[3,0,2.16,.139],[2,0,0,0]])
-gateoffset=len(packed);packed.extend(gates)
+inlet_geometry=[]
+if args.moving_wh_inlets:
+    if len(manifest['suppliers'])!=6:raise ValueError('V102 requires all six supplier paths')
+    for i,letter in enumerate('ABCDEF'):
+        disc=mesh('V102'+letter+'_Disc')
+        vertices=np.asarray(disc['vertices'])
+        centre=(vertices.max(0)+vertices.min(0))/2
+        axis=np.asarray(disc['placement_matrix'])[:3,0].copy()
+        axis/=np.linalg.norm(axis)
+        transverse=np.cross([0.,0.,1.],axis)
+        relative=vertices-centre
+        radius=max(np.hypot(relative@axis, relative[:,2]))
+        half=max(abs(relative@transverse))
+        bore=metadata['V102'+letter+'_Body']['properties']['bore_start_m']/2
+        if (abs(axis[2])>1e-5 or not 0<half<radius<=bore or
+            routes[i]['id']!=manifest['suppliers'][i]['id']+'->WH101' or
+            not manifest['suppliers'][i]['id'].endswith(letter) or
+            not any(math.dist(centre,p[:3])<1e-4 for p in routes[i]['points'])):
+            raise ValueError('V102'+letter+' disc, bore, shaft or route mismatch')
+        gates.extend([[*centre,radius],[3,0,1,math.atan2(axis[1],axis[0])]])
+        inlet_geometry.append([half,bore,0,0])
+gateoffset=len(packed);packed.extend(gates);packed.extend(inlet_geometry)
 airoffset=len(packed);cells=[]
 for route in routes:
     route['cells']=[];points=route['points']
@@ -147,6 +172,7 @@ with (DIR/'runtime.plant').open('wb') as f:
     f.write(struct.pack('<I',len(packed)));f.write(np.array(packed,dtype='<f4').tobytes())
 (DIR/'runtime.routes').write_text(str(len(routes))+'\n'+'\n'.join(str(r['phase'])+' '+str(len(r['cells']))+' '+' '.join(map(str,r['cells'])) for r in routes)+'\n')
 report=dict(schema='plant-runtime/1',source_sha256=manifest['sha256'],model='1D quasi-steady single-phase pipe pressure + 3D approximate granular contacts; one-way gas drag',calibrated=False,static_triangles=staticcount,rotor_triangles=rotorcount,selected_meshes=selected,test_overrides=overrides,flow_cells=cells,routes=routes,particle_file='test_charge.csv',gate_count=len(gates)//2,gate_data=gates,closed_gate_half_thickness_m=.003,scope_limitations=['No resolved 3D turbulence','No powder back reaction/plug pressure loss','No compressible chamber transient','Closed pressure interfaces are boundary assumptions; no full 3D watertight-volume certification'],ready_for_simulation=False)
+if inlet_geometry:report['moving_wh_inlets']=['V102'+letter for letter in 'ABCDEF']
 report['mixer_pivot_m']=args.mixer_pivot
 (DIR/'runtime_manifest.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
 print('PLANT_RUNTIME',staticcount,rotorcount,len(cells),'triangles/rotor/cells',len(packed)*16,'bytes')

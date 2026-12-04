@@ -97,7 +97,12 @@ function collect(){const r=emptyRecipe();r.name=value('name');r.mode=value('mode
    const counted=countBasis.has(k)&&m&&m.enabled!==false&&r.mode!=='a_full';
    const n=counted?value('count-'+k):0;
    r.particle_settings[id]={diameter_mm:mm,target_count:n,target_basis:counted?'count':'mass'};
-   if(counted){m.target_kg=n*grainKg(mm);m.tolerance_kg=0;}
+   if(counted){
+    const prior=original.particle_settings?.[id];
+    const same=prior?.target_basis==='count'&&prior.target_count===n&&mm===prior.diameter_mm;
+    if(!same)m.target_kg=n*grainKg(mm);
+    m.tolerance_kg=0;
+   }
   }
  }
  return r;}
@@ -154,11 +159,17 @@ function render(){if(!$('recipe-panel'))return;consume();const ctx=webContext(),
  const t=w?.transfer;$('transfer-progress').textContent=!fresh?'이송 상태 미확인':completed?'이송 종료 · 원료별 최종 혼합기 도착량은 아래 결과에서 확인하세요.':t?`이송 #${t.id} · ${t.complete?'완료':'진행/확인 중'} · 기준 ${mass(t.baseline_kg)} / 남은 ${mass(t.remaining_kg)} / 배관 ${mass(t.transit_kg)} / 수취 ${mass(t.arrived_kg)}`:'';acknowledgeTransfer(t?.complete&&fresh?{run_id:ctx.packet.envelope.run_id,epoch:ctx.packet.envelope.snapshot.epoch,sequence:ctx.packet.envelope.snapshot.sequence,batch_id:w.batch_id,transfer_id:t.id}:null);
  $('mix-progress').textContent=fresh&&w?.batch_id?`혼합 ${fmt(w.mixing_elapsed_s)} / ${fmt(w.mixing_duration_s)} 해석초 · 남은 ${fmt(w.mixing_remaining_s)}초`:'';$('additive-progress').textContent=fresh?(w?.additive_status??''):'';
  const set=(id,k,msg,extra='')=>{const why=operationReason(k)||extra;$(id).disabled=!!why;$(msg).textContent=why||'사용 가능 · 명시적으로 눌러 실행하세요.';};set('batch-start','batch_start','start-reason');set('batch-check','batch_check','check-reason');set('batch-resume','batch_resume','batch-resume-reason');set('batch-abandon','batch_abandon','abandon-reason',!$('abandon-confirm').checked?'대상 배치 포기 확인란을 선택하세요.':'');
+ $('start-settings').textContent=operationReason('batch_start')?.includes('초기 장입 설정')?'초기 장입 설정으로 이동':'레시피 설정으로 이동';
  const r=fresh?w?.recovery:w?.recovery?{...w.recovery,plan_confirmed:false,checked:false,reason:'최신 상태 확인 필요 · 연결과 데이터 갱신을 확인하세요.',movement_summary:'이전 확인값은 오래된 상태입니다. 최신 연결 후 상태 확인하세요.',materials:(w.recovery.materials??[]).map(m=>({...m,already_passed_kg:null,transit_kg:null,additional_supply_kg:null,remaining_transfer_kg:null}))}:null;let title=r?.checked?'재개 가능 · 현재 배치 확인 완료':r?.plan_confirmed?'배치 상태 확인 완료 · 재개 계획':r?.pending?'수동 조치 / 배치 상태 확인':r?.abandoned?'배치 포기 · 이력 보존':'정지 후 남은 양 재개';if(['requested','closing','pausing'].includes(b?.stop_stage))title='정지 확인 중';if(b?.stop_stage==='failed')title='전체 정지 실패 · 재시도 필요';$('recovery-panel').hidden=!r?.pending&&!r?.abandoned&&!['requested','closing','pausing','failed'].includes(b?.stop_stage);$('recovery-title').textContent=fresh?title:'정지·재개 상태 미확인';$('recovery-reason').textContent=!fresh?'연결과 최신 작업자 응답을 확인하세요.':b?.stop_stage==='failed'||['requested','closing','pausing'].includes(b?.stop_stage)?b.stop_reason:r?.pending?r.reason:r?.abandoned?'이전 배치를 재개하지 않습니다. 새 배치는 초기화와 시작 조건 확인이 필요합니다.':'전체 정지 후 보존된 배치가 있으면 상태를 확인합니다.';
  if(r?.pending&&!r.checked){
   $('batch-resume').disabled=true;
   const reason=$('batch-resume-reason');
   if(r.reason&&!reason.textContent.includes(r.reason))reason.textContent=[reason.textContent,r.reason].filter(Boolean).join(' · ');
+ }
+ const foreign=fresh&&r?.pending&&ctx.packet.envelope.control.operator_warnings?.find(a=>a.kind==='foreign');
+ if(foreign){
+  $('batch-resume-reason').textContent=foreign.observation+' · '+foreign.action;
+  if(!['failed','requested','closing','pausing'].includes(b?.stop_stage))$('recovery-reason').textContent=foreign.observation;
  }
  $('movement-summary').textContent=r?.movement_summary??'배치 상태 확인 후 남은 양이 표시됩니다.';$('recovery-materials').replaceChildren(...(r?.materials??[]).map(m=>{const tr=make('tr');for(const x of [m.label,mass(m.already_passed_kg),mass(m.transit_kg),mass(m.additional_supply_kg),mass(m.remaining_transfer_kg)])tr.append(make('td',x));return tr;}));$('abandon-description').textContent=`대상 배치: ${w?.batch_id||'없음'}. 기록과 이미 투입된 원료는 보존하고 이 배치의 재개를 종료합니다.`;
  const select=files.find(f=>f.file_id===$('recipe-files').value);$('overwrite-target').textContent='덮어쓸 대상: '+(select?.name??'목록에서 선택하세요.');
@@ -169,10 +180,20 @@ function render(){if(!$('recipe-panel'))return;consume();const ctx=webContext(),
  $('recipe-feedback').textContent=feedback;$('batch-feedback').textContent=!fresh?'현재 배치 상태 미확인 · 최신 작업자 응답을 기다리세요.':completed&&!['requested','closing','pausing','failed'].includes(b.stop_stage)?'배치 완료 · 최종 도착량과 계산 적용 RPM을 확인하세요. 이전 요청 결과는 명령 이력에 보존됩니다.':feedback;
 }
 function view(settings){$('recipe-panel').hidden=!settings;for(const e of document.querySelectorAll('.workspace,.request-panel,.results,.manual-toolbar,#batch-operation,#charge-panel'))e.hidden=settings;if(settings)$('recipe-panel').scrollIntoView({block:'start'});else $('batch-operation').scrollIntoView({block:'start'});}
-for(const id of ['show-recipes','start-settings'])$(id).onclick=()=>view(true);for(const id of ['show-process','return-process'])$(id).onclick=()=>view(false);
+$('show-recipes').onclick=()=>view(true);
+$('start-settings').onclick=()=>{
+ const why=operationReason('batch_start')||'';
+ if(why.includes('초기 장입 설정')){
+  $('open-charge').click();const source=why.match(/공급 ([A-F])/);
+  $('charge-count-'+(source?.[1]??'A')).focus();
+ }else{
+  view(true);$('recipe-'+(why.includes('시간')?'duration':why.includes('RPM')?'rpm':'name')).focus();
+ }
+};for(const id of ['show-process','return-process'])$(id).onclick=()=>view(false);
 $('recipe-list').onclick=()=>send('recipe_list');$('recipe-load').onclick=()=>send('recipe_load',{file_id:$('recipe-files').value});$('recipe-files').onchange=()=>{$('overwrite-confirm').checked=false;render();};$('overwrite-confirm').onchange=$('abandon-confirm').onchange=render;
 $('recipe-copy').onclick=()=>{try{const r=JSON.parse(webContext().packet.envelope.control.batch_workflow.applied_json);fill(r);feedback='현재 적용값 복사 · 편집값만 변경';render();}catch(e){feedback=e.message;}};
 const config=()=>{const w=webContext().packet?.envelope?.control?.batch_workflow;return {recipe_revision:w?.recipe_revision,recipe_fingerprint:w?.recipe_fingerprint};};
+$('show-charge').onclick=()=>{view(false);$('open-charge').click();};
 $('recipe-charge').onclick=()=>{view(false);$('open-charge').click();};
 $('recipe-apply').onclick=()=>{const v=validation();if(!v.error)send('recipe_apply',{...config(),recipe_json:JSON.stringify(v.r)});};$('recipe-save-new').onclick=()=>{const v=validation();if(!v.error)send('recipe_save',{recipe_json:JSON.stringify(v.r)});};$('recipe-overwrite').onclick=()=>{const v=validation();if(!v.error&&loaded&&$('overwrite-confirm').checked)send('recipe_save',{recipe_json:JSON.stringify(v.r),...loaded,confirm:true});};
 $('batch-start').onclick=()=>send('batch_start',config());for(const [id,k]of [['batch-check','batch_check'],['batch-resume','batch_resume'],['batch-abandon','batch_abandon']])$(id).onclick=()=>{const w=webContext().packet?.envelope?.control?.batch_workflow;send(k,{batch_id:w?.batch_id,check_token:w?.recovery?.check_token,confirm:k==='batch_abandon'&&$('abandon-confirm').checked});};

@@ -152,7 +152,7 @@ bool FPoweredGateTrajectory::RunTest(const FString&)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMotorDosePrediction,"ProcessUI.MotorDose.WorkerPredictionAndProtection",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FMotorDosePrediction::RunTest(const FString&)
 {
- FPlantSimulationSnapshot S;S.ValveActuators.SetNum(8);S.DoseCutoff.Supported=true;
+ FPlantSimulationSnapshot S;S.RequestedSuppliers.Init(false,6);S.ValveActuators.SetNum(8);S.DoseCutoff.Supported=true;
  for(int32 I=0;I<6;++I){
   auto& V=S.ValveActuators[I];TestTrue(TEXT("end switch ready without brake"),PlantDoseValveReady(S,I));
   V.Closed=false;V.AngleDegrees=2;TestFalse(TEXT("two degrees is not closed"),PlantDoseValveReady(S,I));

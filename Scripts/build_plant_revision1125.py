@@ -9,6 +9,14 @@ hybrid=root/'Intermediate/Plant1125/Hybrid'
 out=root/'SourceAssets/PlantRevision1125/Simulation'
 doc=root/'LocalArtifacts/Docs/PlantRevision1125'
 def run(*args):subprocess.run([sys.executable,*map(str,args)],cwd=root,check=True)
+import argparse
+parser=argparse.ArgumentParser()
+parser.add_argument('--moving-wh-inlets',action='store_true',help='Build the six WH inlet drives only')
+parser.add_argument('--legacy-eight',action='store_true',help='Reproduce the original fixed WH inlet geometry')
+args=parser.parse_args()
+if args.legacy_eight and args.moving_wh_inlets:parser.error('Choose one layout')
+if not args.legacy_eight and not (root/'Intermediate/ManualValveSource/geometry.json').exists():
+    parser.error('Export measured discs with Scripts/export_manual_valve_geometry.py in Blender first')
 run('Scripts/build_plant_runtime.py','--source',raw,'--mixer-pivot',3,0,.9)
 shutil.copyfile(out/'test_charge.csv',raw/'test_charge.csv')
 run('Scripts/build_plant_hybrid.py','--source',raw,'--output',hybrid,
@@ -28,4 +36,7 @@ for rotor,name in enumerate(['MX-301_Collision_Vessel','MX-301_Collision_Rotor']
         p=triangles.mean(axis=1)+sign*.001*normal
         probes.extend(np.column_stack([p,np.full(len(p),rotor)]).tolist())
 np.asarray(probes,dtype='<f4').tofile(out/'mixer_surface_probes.bin')
+if not args.legacy_eight:
+    run('Scripts/pack_manual_valves.py','--directory',out)
+    if not args.moving_wh_inlets:run('Scripts/pack_manual_valves.py','--directory',out,'--receiver-inlet')
 print('REVISED_RUNTIME_READY',out,'mixer probes',len(probes))

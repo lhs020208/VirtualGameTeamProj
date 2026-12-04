@@ -32,7 +32,7 @@ struct FProcessCommandRecord
     EProcessCommandStatus Status = EProcessCommandStatus::Accepted;
     FString Message;
     double AcceptedAt = 0, Deadline = 0, MotionStartSeconds=0;
-    bool IndividualPressure=false;
+    bool IndividualPressure=false, AutomaticPressure=false;
     FGuid PressureStage,PressureBatch;
     int32 PressureSupplier=INDEX_NONE;
     int64 PressureTransfer=0;
@@ -41,6 +41,7 @@ struct FProcessCommandRecord
     int64 BaselineSequence = 0, Revision = 0;
     bool UsesStopSequence = false;
     bool PreparedOpening = false;
+    bool TimedOut = false;
     bool IsPending() const { return Status == EProcessCommandStatus::Accepted || Status == EProcessCommandStatus::Processing; }
 };
 
@@ -72,7 +73,7 @@ struct FPlantControlTargets
     uint8 AutomaticAction=0; // 1 receiver opening, 2 mixer first start
     double AutomaticDeadline=0;
     bool Running = true;
-    uint32 Suppliers = 0;
+    uint32 Suppliers = 0, ProcessInletTargets = 0;
     bool WeighingOpen = false, ReceiverOpen = false, MixerEnabled = false;
     // Immutable opening token across unrelated mailbox revisions. Clearing it revokes a waiting opening.
     int64 WeighingOpenRevision = 0;
@@ -125,17 +126,23 @@ public:
     void Observe(const FPlantSimulationSnapshot& State, double Now, const FProcessControlTransport& Send);
     FProcessCommandRecord Submit(FGuid Id, int64 Epoch, const FString& Equipment, EProcessCommand Command, double Value,
         double Now, const FProcessControlTransport& Send, const FString& AdmissionError = FString());
+    const FProcessCommandRecord* LatestManualPressure(const FString& Equipment) const;
     FString UnavailableReason(const FString& Equipment, EProcessCommand Command, double Value, double Now) const;
     FString StopDescription() const;
     FString UnconfirmedEquipment() const;
     bool IsStopping() const { return StopStage == EProcessStopStage::Requested || StopStage == EProcessStopStage::Closing || StopStage == EProcessStopStage::Pausing; }
+    bool WorkerConfirms(const FProcessCommandRecord& R) const {
+        return R.Connection==Connection && R.Epoch==Snapshot.Epoch && Snapshot.Sequence>R.BaselineSequence &&
+               Snapshot.ProcessedControlRevision>=R.Revision && Matches(R);
+    }
+    bool ConfirmedStop() const { return StopStage==EProcessStopStage::Complete && Snapshot.Execution==EPlantExecutionState::Paused && !Snapshot.RequestedRunning && AllClosed(); }
+    bool Fresh(double Now) const;
     static FString StatusText(EProcessCommandStatus Status);
 private:
     int64 StopRevision = 0, PauseRevision = 0, FreezeRevision = 0, FreezeBaselineSequence = 0;
     double StopDeadline = 0, FreezeDeadline = 0;
     FString StopFailureReason;
     bool UsesStopSequence(EProcessCommand Command, double Value) const;
-    bool Fresh(double Now) const;
     bool Matches(const FProcessCommandRecord& R) const;
     bool AllClosed() const;
     void InvalidatePending(const FString& Reason, EProcessCommandStatus Status);

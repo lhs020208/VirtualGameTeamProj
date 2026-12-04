@@ -122,8 +122,8 @@ bool UProcessControlUI::RecipeEditable()
   RecipeMessage=TEXT("실행/정지 처리 중 또는 3D 관찰 중에는 레시피를 변경하거나 불러올 수 없습니다. 현재 실행 설정을 유지합니다.");return false;
  }return true;
 }
-void UProcessControlUI::ToggleRecipes(){if(Is3D())return;RecipeOpen=!RecipeOpen;if(RecipeOpen)RefreshRecipeList();Refresh();}
-void UProcessControlUI::CloseRecipes(){RecipeOpen=false;Refresh();}
+void UProcessControlUI::ToggleRecipes(){if(Is3D())return;ParticleSettingsOpen=false;RecipeOpen=!RecipeOpen;if(RecipeOpen)RefreshRecipeList();Refresh();}
+void UProcessControlUI::CloseRecipes(){RecipeOpen=false;ParticleSettingsOpen=false;OperatorDetailsOpen=false;Refresh();}
 void UProcessControlUI::RecipeModeChanged(FString,ESelectInfo::Type){if(!RecipeFilling){SyncGrainTargets();RecipeDirty=true;RefreshRecipeControls();}}
 void UProcessControlUI::RecipeSelectionChanged(FString,ESelectInfo::Type){if(RecipeFilling)return;if(auto* W=Widget.Get())if(auto* C=Cast<UCheckBox>(W->GetWidgetFromName(TEXT("RecipeOverwriteConfirm"))))C->SetIsChecked(false);}
 void UProcessControlUI::NewParticleCharge(){
@@ -262,7 +262,14 @@ bool UProcessControlUI::ReadRecipeDraft(FProcessRecipe& Out,FString& Error) cons
    if(!CountBasedFields.Contains(Key))return true;
    const double N=NumberOf(W,*(Key+TEXT("Count")));
    if(!FMath::IsFinite(N)||N<1||N>1000000||N!=FMath::FloorToDouble(N)){Error=TEXT("목표 개수는 1~1,000,000 사이 정수여야 합니다.");return false;}
-   R.TargetCounts[I]=int32(N);Kg=N*ProcessRecipe::GrainKg(R.DiameterMm[I]);Tol=0;return true;
+   R.TargetCounts[I]=int32(N);
+   const bool SameProfile=OriginalRecipeDraft.TargetCounts.IsValidIndex(I)&&OriginalRecipeDraft.TargetCounts[I]==int32(N)&&
+    OriginalRecipeDraft.DiameterMm.IsValidIndex(I)&&OriginalRecipeDraft.DiameterMm[I]==R.DiameterMm[I]&&OriginalRecipeDraft.Mode==R.Mode;
+   const auto* Entry=OriginalRecipeDraft.Entries.FindByPredicate([I](const auto& E){return E.Supplier==I;});
+   if(SameProfile&&(Entry||I<3)){
+    Kg=Entry?Entry->TargetKg:I==0?OriginalRecipeDraft.TargetAKg:I==1?OriginalRecipeDraft.TargetBKg:OriginalRecipeDraft.TargetCKg;
+   }else Kg=N*ProcessRecipe::GrainKg(R.DiameterMm[I]);
+   Tol=0;return true;
   };
   if(R.Mode==EProcessBatchMode::HopperSequence){
    for(int Slot=0;Slot<6;++Slot){

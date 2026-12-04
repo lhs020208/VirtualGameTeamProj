@@ -81,6 +81,7 @@ void UProcessControlUI::BuildResponsiveOperatorLayout(UCanvasPanel* Root)
     NoticePanel->SetBrushColor(FLinearColor(.025f,.055f,.085f,.95f));NoticePanel->SetPadding(FMargin(12,8));NoticePanel->SetContent(NoticeLimit);
     auto* NS=Main->AddChildToOverlay(NoticePanel);NS->SetHorizontalAlignment(HAlign_Left);NS->SetVerticalAlignment(VAlign_Top);
 
+    FillMain(ParticleSettingsPanel);
     FillMain(RecipePanel);
     FillMain(OperatorDetails);
 

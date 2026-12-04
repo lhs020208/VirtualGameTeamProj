@@ -61,7 +61,7 @@ inline void validate_plant_data(const std::vector<Grain>& d){
  for(float root:{d[0].x,d[0].y})if(root!=-1)walk(index(root),0);
  int start=index(d[0].z),count=int(d[0].w);need(count>=0&&count==d[0].w&&start+3*count<=d.size());
  for(int j=0;j<count;++j){auto a=d[start+3*j],b=d[start+3*j+1],q=d[start+3*j+2];need(a.w>.001&&b.w>.001&&a.w<2&&b.w<2);need(std::hypot(std::hypot(b.x-a.x,b.y-a.y),b.z-a.z)>1e-7);need(q.w>=0&&q.w<=2&&std::floor(q.w)==q.w);need(std::abs(q.x)/(3.141592653589793*std::pow(std::min(a.w,b.w),2))<=80);}
- int gates=index(d[5].x),n=int(d[5].y);need(n>=0&&n==d[5].y&&gates+2*n<=d.size());for(int i=0;i<n;++i){need(d[gates+2*i].w>0);float phase=d[gates+2*i+1].x;need(phase>=0&&phase<=2&&std::floor(phase)==phase);auto control=d[gates+2*i+1];need((control.y==0||control.y==1)&&(control.z==0||control.z==1));}
+ int gates=index(d[5].x),n=int(d[5].y);need(n>=0&&n==d[5].y&&gates+2*n<=d.size());for(int i=0;i<n;++i){need(d[gates+2*i].w>0);float phase=d[gates+2*i+1].x;need(phase>=0&&phase<=4&&std::floor(phase)==phase);auto control=d[gates+2*i+1];need((control.y==0||control.y==1)&&(control.z==0||control.z==1));}
  int grid=index(d[6].x),size=1;for(float v:{d[6].y,d[6].z,d[6].w}){need(v>=1&&v<=256&&std::floor(v)==v);size*=int(v);}need(size<=1000000&&grid+size<=d.size()&&d[7].w>0);
  for(int i=grid;i<grid+size;++i){int entries=int(d[i].y);need(entries>=0&&entries==d[i].y);if(!entries)continue;int at=index(d[i].x);need(at+entries<=d.size());for(int j=0;j<entries;++j){int cell=index(d[at+j].x);need(cell>=start&&cell<start+3*int(d[0].w)&&(cell-start)%3==0);}}
 }
@@ -103,6 +103,33 @@ inline void solve_plant_pressure(std::vector<Grain>&d,const std::vector<PlantRou
 }
 inline std::vector<int> plant_supplier_gates(const std::vector<Grain>& d){
  std::vector<int> result;for(int j=0;j<int(d[5].y);++j){int k=int(d[5].x)+2*j;if(d[k+1].x==0)result.push_back(k);}if(result.empty()||result.size()>32)throw std::invalid_argument("supplier count must be 1..32");return result;
+}
+// In the six-inlet layout the outlet indices remain stable. The appended
+// phase-3 records follow the supplier route order. Old files have no such records.
+inline std::vector<int> plant_process_inlets(const std::vector<Grain>& d){
+ std::vector<int> inlets;
+ const int base=int(d[5].x), count=int(d[5].y);
+ for(int j=0;j<count;++j){
+  const int k=base+2*j;
+  if(d[k+1].x==4){
+   if(j!=14||count!=15||inlets.size()!=6)throw std::invalid_argument("invalid BV122 position");
+  }else if(d[k+1].x!=3)continue;
+  if(j!=8+int(inlets.size()))throw std::invalid_argument("invalid WH inlet valve order");
+  inlets.push_back(k);
+ }
+ if(!inlets.empty()&&((inlets.size()!=6&&inlets.size()!=7)||count!=8+int(inlets.size())||plant_supplier_gates(d).size()!=6))
+  throw std::invalid_argument("incomplete WH inlet valve bank");
+ if(!inlets.empty()){
+  const size_t first=base+2*count;
+  if(first+inlets.size()>d.size())
+   throw std::invalid_argument("missing WH inlet disc dimensions");
+  for(size_t i=0;i<inlets.size();++i){
+   const auto dim=d[first+i];
+   if(!(dim.x>0&&dim.x<d[inlets[i]].w&&dim.y>=d[inlets[i]].w))
+    throw std::invalid_argument("invalid WH inlet disc or bore");
+  }
+ }
+ return inlets;
 }
 // Closing an occupied disk waits; never insert a new wall through a particle.
 inline bool plant_supplier_closure_clear(Grain gate,const std::vector<Grain>& particles,float radius){

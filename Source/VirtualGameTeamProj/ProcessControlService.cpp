@@ -54,7 +54,8 @@ bool UProcessControlService::Attach(APowderPlantTest* Actor)
     State.TimeoutPolicy=StopFailurePolicy==TEXT("Freeze")?EProcessTimeoutPolicy::Freeze:StopFailurePolicy==TEXT("KeepClosing")?EProcessTimeoutPolicy::KeepClosing:EProcessTimeoutPolicy::Unspecified;
     State.PausePolicy=ManualPausePolicy==TEXT("PreserveRequests")?EProcessPausePolicy::PreserveRequests:ManualPausePolicy==TEXT("CloseThenPause")?EProcessPausePolicy::CloseThenPause:EProcessPausePolicy::Unspecified;
     State.PausedClosePolicy=PausedClosePolicy==TEXT("StopAll")?EProcessPausedClosePolicy::StopAll:PausedClosePolicy==TEXT("RequireStopButton")?EProcessPausedClosePolicy::RequireStopButton:EProcessPausedClosePolicy::Unspecified;
-    State.Connect(Actor->GetSimulationSnapshot());AutoRun.Settings=AutoSettings;return true;
+    State.Connect(Actor->GetSimulationSnapshot());AutoRun.Settings=AutoSettings;
+    ObserveOperatorWarnings(FPlatformTime::Seconds());return true;
 }
 
 void UProcessControlService::Detach()
@@ -74,6 +75,8 @@ FProcessControlTransport UProcessControlService::Transport()
         if(!A || A->ControlOwner.Get()!=this){Error=TEXT("제어 대상 연결이 끊겼습니다.");return false;}
         switch(C){
         case EProcessCommand::Valve:
+            if(const int32 Inlet=ProcessPlantBinding::InletIndex(Id);Inlet!=INDEX_NONE)
+                return A->SetProcessInlet(Inlet,V!=0,Epoch,Revision,Error);
             if(Id==TEXT("weigher"))return A->SetWeighingValve(V!=0,Epoch,Revision,Error,State.DispatchDeadline,State.AutomationDispatch?AutoRun.State.BatchRevision:0);
             if(Id==TEXT("receiver"))return A->SetReceiverValve(V!=0,Epoch,Revision,Error,State.AutomationDispatch?AutoRun.State.BatchRevision:0,State.DispatchDeadline);
             if(ProcessPlantBinding::SupplierIndex(Id)!=INDEX_NONE){
@@ -89,7 +92,7 @@ FProcessControlTransport UProcessControlService::Transport()
             return A->SetMixerRPM(V,Epoch,Revision,Error);
         case EProcessCommand::Pressure:return A->SetGaugePressure(PlantControl::PressureTarget(Id),V,Epoch,Revision,Error,
             State.StagePressureDispatch&&AutoRun.State.Stage==EProcessAutoStage::Transferring?AutoRun.State.TransferId:0,State.DispatchDeadline,
-            State.AutomationDispatch?ProcessPlantBinding::SupplierIndex(Id):INDEX_NONE,
+            ProcessPlantBinding::SupplierIndex(Id),
             State.StagePressureDispatch?AutoRun.State.BatchRevision:0,AutoRun.State.ActiveSupplier);
         case EProcessCommand::FinalizeADose:return A->FinalizeADose(AutoRun.State.TargetMassKg,AutoRun.State.WeighingToleranceKg,AutoRun.State.BatchRevision,Epoch,Revision,Error,State.DispatchDeadline);
         case EProcessCommand::BeginAdditive:return A->BeginAdditive(AutoRun.State.AdditiveScheduled,AutoRun.State.AdditiveDelaySeconds,AutoRun.State.BatchRevision,Epoch,Revision,Error,State.DispatchDeadline,AutoRun.State.AdditiveSupplier);
@@ -154,6 +157,7 @@ void UProcessControlService::Tick()
     }
     if(WasActive&&!AutoRun.State.Active&&AutoRun.State.Stage==EProcessAutoStage::Cancelled)
         if(auto* A=Source.Get())A->CancelAutomaticControls();
+    ObserveOperatorWarnings(FPlatformTime::Seconds());
 }
 
 FProcessCommandRecord UProcessControlService::Request(const FString& Equipment,EProcessCommand Command,double Value,FGuid Id)
@@ -171,8 +175,6 @@ FProcessCommandRecord UProcessControlService::RequestForEpoch(FGuid Id,int64 Epo
     // Reject/replay before any Tick or automatic cancellation: an old request has no side effects.
     if(State.History.Contains(Id)||Epoch!=State.Snapshot.Epoch)return State.Submit(Id,Epoch,Equipment,Command,Value,FPlatformTime::Seconds(),Transport());
     if(Command!=EProcessCommand::StopAll&&!WebDispatch&&WebOwnsControl())return State.Submit(Id,Epoch,Equipment,Command,Value,FPlatformTime::Seconds(),Transport(),LocalOperatorReason());
-    if(Command==EProcessCommand::Pressure&&Equipment==TEXT("receiver")&&AutoRun.State.Active)
-        return RequestTransferReceiverPressure(Id,Epoch,AutoRun.State.TransferId,Value);
     if(Command==EProcessCommand::StopAll||Command==EProcessCommand::Pause)CancelAutomatic(TEXT("전체 정지 요청으로 자동 실행과 대기 명령을 취소했습니다."));
     Tick();
     // Snapshot observation can cross a lease deadline or connection/reset boundary.

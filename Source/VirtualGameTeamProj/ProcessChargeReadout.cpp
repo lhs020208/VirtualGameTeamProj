@@ -35,7 +35,7 @@ FString UProcessControlService::ChargeComparison(int32 I,double Now) const
  if(Full)Goal=TEXT("전량");
  else if(Enabled){
   const int32 N=R.TargetCounts.IsValidIndex(I)?R.TargetCounts[I]:0;
-  Goal=N>0?Count(N)+TEXT(" / ")+ProcessDisplay::Mass(Kg):ProcessDisplay::Mass(Kg);
+  Goal=N>0?Count(N)+TEXT(" · 약 ")+ProcessDisplay::Mass(Kg):ProcessDisplay::Mass(Kg);
   if(!N&&Grain>0)Goal+=FString::Printf(TEXT(" (예상 약 %lld개)"),FMath::RoundToInt64(Kg/Grain));
  }
  FString Row=FString::Printf(TEXT("%c · 처음 담을 양 %s · 현재 재고 %s · 이번 배치에서 보낼 양 %s"),'A'+I,*Count(Initial),*Count(Stock),*Goal);

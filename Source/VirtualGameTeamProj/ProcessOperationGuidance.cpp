@@ -7,9 +7,33 @@
 #include "Components/TextBlock.h"
 #include "Components/Border.h"
 #include "HAL/PlatformTime.h"
+#include "Components/EditableTextBox.h"
+#include "Components/ScrollBox.h"
+#include "ProcessNumericField.h"
 
 // Presentation only. CanStart/CanRecover and the existing service own every admission decision.
-void UProcessControlUI::OpenRecipeSettings(){if(Is3D())return;RecipeOpen=true;OperatorDetailsOpen=false;RefreshRecipeList();Refresh();}
+void UProcessControlUI::OpenStartSetting()
+{
+ auto* C=Service.Get();auto* W=Widget.Get();if(!C||!W||Is3D())return;
+ const FString Why=C->AutoRun.CanStart(C->State,FPlatformTime::Seconds());
+ if(Why.Contains(TEXT("초기 장입 설정"))){
+  NewParticleCharge();
+  int32 I=Why.StartsWith(TEXT("공급 "))&&Why.Len()>3?Why[3]-'A':0;
+  if(ParticleCountFields.IsValidIndex(I)){
+   auto* Field=ParticleCountFields[I]->Input.Get();
+   if(auto* Scroll=Cast<UScrollBox>(ParticleSettingsPanel->GetContent()))Scroll->ScrollWidgetIntoView(Field);
+   Field->SetKeyboardFocus();
+  }
+ }else{
+  OpenRecipeSettings();
+  const TCHAR* Target=Why.Contains(TEXT("시간"))?TEXT("RecipeMixSeconds"):Why.Contains(TEXT("RPM"))?TEXT("RecipeRPM"):TEXT("RecipeName");
+  if(auto* Field=W->GetWidgetFromName(Target)){
+   if(auto* Scroll=Cast<UScrollBox>(W->GetWidgetFromName(TEXT("RecipeScroll"))))Scroll->ScrollWidgetIntoView(Field);
+   Field->SetKeyboardFocus();
+  }
+ }
+}
+void UProcessControlUI::OpenRecipeSettings(){if(Is3D())return;ParticleSettingsOpen=false;RecipeOpen=true;OperatorDetailsOpen=false;RefreshRecipeList();Refresh();}
 void UProcessControlUI::RememberRecoveryCheck()
 {
  auto* C=Service.Get();if(!C)return;
@@ -30,6 +54,7 @@ void UProcessControlUI::RefreshOperationGuidance()
  const double Now=FPlatformTime::Seconds();const bool Fresh=M.Connected&&S.Validity==EPlantValueValidity::Valid&&S.PublishedWallSeconds>0&&Now>=S.PublishedWallSeconds&&Now-S.PublishedWallSeconds<=2.;
  const bool Same=A.Epoch==S.Epoch&&A.Connection==M.Connection,Recovery=Same&&A.RecoveryPending&&!A.Active;
  const FString StartWhy=C->AutoRun.CanStart(M,Now),RecoverWhy=C->AutoRun.CanRecover(M,Now);
+ const auto* Foreign=Fresh&&Recovery?C->OperatorWarnings().FindByPredicate([](const auto& V){return V.Key.StartsWith(TEXT("foreign/"));}):nullptr;
  const bool Checked=Recovery&&RecoveryCheckCurrent(),Ready=Recovery&&RecoverWhy.IsEmpty();
  auto Put=[&](const TCHAR* N,const FString& V){if(auto* T=Cast<UTextBlock>(W->GetWidgetFromName(N)))T->SetText(FText::FromString(V));};
  auto Show=[&](const TCHAR* N,bool V){if(auto* X=W->GetWidgetFromName(N))X->SetVisibility(V?ESlateVisibility::Visible:ESlateVisibility::Collapsed);};
@@ -39,6 +64,7 @@ void UProcessControlUI::RefreshOperationGuidance()
  Show(TEXT("OperatorOpenRecipe"),!Is3D()&&!Recovery&&!A.Active&&!RecipeOpen&&!M.IsStopping());
  Show(TEXT("CheckBatch"),!Is3D()&&Recovery);
  if(auto* B=Cast<UButton>(W->GetWidgetFromName(TEXT("CheckBatch"))))B->SetIsEnabled(Recovery&&!M.IsStopping());
+ Caption(TEXT("OperatorOpenRecipe"),StartWhy.Contains(TEXT("초기 장입 설정"))?TEXT("초기 장입 설정 열기"):TEXT("레시피 설정 열기"));
  const auto R=C->GetAppliedRecipe();
  FString Applied=C->RecipeRevision>0?TEXT("현재 배치에 사용할 적용값 · ")+R.Name:TEXT("현재 개별 적용값 · 레시피 미적용");
  if(!R.Entries.IsEmpty())Applied+=TEXT("\n")+ProcessRecipe::Summary(R);
@@ -55,7 +81,7 @@ void UProcessControlUI::RefreshOperationGuidance()
   if(M.StopStage==EProcessStopStage::Failed){Title=TEXT("전체 정지 실패 · 재시도 필요");Why=M.StopDescription()+TEXT(" · ")+M.StopFailureEquipment;if(const auto* Stop=M.History.Find(M.StopRequest))Why+=TEXT(" · ")+Stop->Message;Hint=TEXT("정지 실패 · ")+M.StopFailureEquipment+TEXT("\n전체 정지를 다시 요청하고 적용 결과를 확인하세요.");}
   else if(M.IsStopping()){Title=TEXT("정지 요청됨 · 전체 정지 확인 중");Why=TEXT("미확인: ")+M.UnconfirmedEquipment();Hint=TEXT("장비 정지 적용을 기다리세요.\n공기·압력·밸브·RPM·계산 정지 확인 중");}
   else if(!S.Recovery.ForeignIds.IsEmpty()){
-   Title=TEXT("배치 재개 차단 · 오원료 유입");Why=RecoverWhy;Hint=RecoverWhy+TEXT("\n배치 중단 후 초기화 절차로 진행하세요.");
+   Title=TEXT("배치 재개 차단 · 오원료 유입");Why=Foreign?Foreign->Observation:RecoverWhy;Hint=Why+TEXT("\n배치 중단 후 초기화 절차로 진행하세요.");
   }
   else if(Ready){
    Title=Checked?TEXT("배치 상태 확인 완료 · 재개 가능"):TEXT("전체 정지 확인 완료 · 수동 조치 / 배치 상태 확인");
@@ -117,6 +143,7 @@ void UProcessControlUI::RefreshOperationGuidance()
   const bool CanResume=Checked&&!C->WebOwnsControl()&&!Is3D();
   if(auto* B=Cast<UButton>(W->GetWidgetFromName(TEXT("ResumeBatch"))))B->SetIsEnabled(CanResume);
   if(!M.IsStopping()&&M.StopStage!=EProcessStopStage::Failed)Hint=Checked?ProcessOperatingReadout::Movement(C->AutoRun,S,true):TEXT("남은 양 확인 중 · ")+(!RecoverWhy.IsEmpty()?RecoverWhy:TEXT("배치 상태 확인을 누르세요."));
+  if(Foreign)Hint=Foreign->Observation+TEXT(" · ")+C->WarningNextAction(*Foreign);
   if(C->WebOwnsControl())Hint+=TEXT(" · ")+C->LocalOperatorReason();
  }
  if(!Fresh&&M.StopStage!=EProcessStopStage::None){
@@ -130,5 +157,6 @@ void UProcessControlUI::RefreshOperationGuidance()
   if(auto* T=Cast<UTextBlock>(W->GetWidgetFromName(TEXT("OperatorReason"))))if(!T->GetText().ToString().Contains(S.Error))T->SetText(FText::FromString(T->GetText().ToString()+TEXT(" · 작업자 오류: ")+S.Error));
   Hint+=TEXT("\n작업자 오류: ")+S.Error;
  }
+ if(!A.Active&&!Recovery&&C->RecipeRevision>0)Hint=TEXT("적용 레시피 · ")+R.Name+TEXT("\n")+Hint;
  Put(TEXT("OperatorActionHint"),ProcessDisplay::CompactText(Hint));
 }

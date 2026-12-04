@@ -35,11 +35,11 @@ try {
   set('opening');
   await wait(valve+' .device-state','여는 중 34° · 994개');
   await wait(row('valve_angle'),'34°');
-  await wait(row('valve_power'),'12.38 W');
+  await wait(row('valve_power'),'12.375 W');
   await wait(row('valve_torque'),'1.25 N·m');
-  await wait(row('valve_energy'),'6.13 J');
+  await wait(row('valve_energy'),'6.126 J');
   await wait(valve+' .device-data','로드셀 37.5g');
-  await wait('#detail-values [data-metric="mass"] dd','39.97g');
+  await wait('#detail-values [data-metric="mass"] dd','39.971g');
   await wait('[data-equipment="receiver"] .device-data','100.37g');
   await page.screenshot({path:path.join(out,'mock-valve-detail.png')});
   set('open');
@@ -58,7 +58,7 @@ try {
   await page.locator('[data-equipment="mixer"]').click();
   await wait('#equipment-summary','목표 15 RPM · 실제 7.2 RPM');
   await wait(row('motor_trip'),'정상');
-  await wait(row('contact_torque'),'-1.23 N·m');
+  await wait(row('contact_torque'),'-1.235 N·m');
   await page.screenshot({path:path.join(out,'mock-mixer-detail.png')});
   set('closed',true);
   await wait(row('motor_trip'),'과부하 정지');

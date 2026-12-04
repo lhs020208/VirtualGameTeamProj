@@ -224,6 +224,26 @@ FProcessEquipmentSnapshot UProcessUIStateAdapter::BuildEquipment(const FString& 
     if(PressureTarget!=INDEX_NONE&&S->PressureControlEnabled)
     {
         R.PressureScope=PressureTarget==0?TEXT("선택 공급호퍼"):PressureTarget==1?TEXT("칭량호퍼"):TEXT("수취호퍼 흡입");
+        int32 Source=ProcessPlantBinding::SupplierIndex(Id);
+        // WH-101 shares the active supply branch. With no single inlet, identify its outlet explicitly.
+        if(PressureTarget==1&&!S->AppliedHopperOpen)
+            for(int32 I=0;I<6;++I)if(S->AppliedSupplierMask==(1<<I))Source=I;
+        double Flow=0;
+        bool Known=false;
+        if(Source!=INDEX_NONE){
+            R.HopperFlowRoute=FString::Printf(TEXT("공급 %c → WH-101"),'A'+Source);
+            if(S->SupplyValvePressures.IsValidIndex(Source)){
+                const auto& P=S->SupplyValvePressures[Source];
+                Known=P.Supplier==Source&&P.FlowValid;
+                Flow=P.FlowM3s;
+            }
+        }else{
+            R.HopperFlowRoute=TEXT("WH-101 → RH-201");
+            Known=S->Transfer.CarrierFlowValid;
+            Flow=S->Transfer.CalculatedCarrierFlowM3s;
+        }
+        R.HopperFlow=Value(Flow,TEXT("m3/s"),Validity!=EPlantValueValidity::Valid?Validity:
+            Known&&FMath::IsFinite(Flow)?EPlantValueValidity::Valid:EPlantValueValidity::Unknown);
         R.RequestedPressurePa=Value(PressureTarget==0?S->SupplierPressure(ProcessPlantBinding::SupplierIndex(Id),false):S->RequestedGaugePressurePa[PressureTarget],TEXT("Pa(g)"),Validity);
         R.AppliedPressurePa=Value(PressureTarget==0?S->SupplierPressure(ProcessPlantBinding::SupplierIndex(Id),true):S->AppliedGaugePressurePa[PressureTarget],TEXT("Pa(g) boundary setting"),
             Validity!=EPlantValueValidity::Valid?Validity:S->AppliedPressureValid?Validity:EPlantValueValidity::Unknown);

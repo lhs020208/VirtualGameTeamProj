@@ -16,6 +16,12 @@ export function validateEnvelope(e) {
   if (e.binding.status !== 'connected') { if (e.snapshot !== null) throw Error('연결 대기 상태에는 이전 스냅샷을 전달할 수 없음'); return e; }
   const s=e.snapshot;
   if (!s || !decimal(s.epoch) || !decimal(s.sequence) || !(s.simulation_seconds===null&&s.validity!=='valid'||finite(s.simulation_seconds)&&s.simulation_seconds>=0) || !finite(s.age_ms) || s.age_ms<0 || !VALIDITIES.includes(s.validity) || !['unavailable','initializing','running','paused','pauserequested','resumerequested','fault'].includes(s.execution) || !string(s.error) || !Array.isArray(s.equipment) || s.equipment.length>64 || !Array.isArray(s.regions) || !s.batch || !string(s.batch.stage) || !string(s.batch.reason) || !Array.isArray(s.batch.materials)) throw Error('확정 스냅샷 형식 오류');
+  const events=e.control.operator_warning_history;
+  if(events!==undefined && (!Array.isArray(events)||events.length>32||events.some(v=>!string(v))))throw Error('공정 경고 이력 형식 오류');
+  const warnings=e.control.operator_warnings;
+  if(warnings!==undefined && (!Array.isArray(warnings)||warnings.length>128||warnings.some(w=>
+    !w||!string(w.kind,32)||!string(w.occurrence,36)||!w.occurrence||!string(w.equipment,64)||
+    ['label','observation','state','action','diagnostic'].some(k=>!string(w[k])))))throw Error('공정 경고 형식 오류');
   const {dose_status,dose_detail,dose_supplier}=s.batch;
   if ([dose_status,dose_detail,dose_supplier].some(v=>v!==undefined) &&
       (!string(dose_status)||!string(dose_detail)||!/^supply-[a-f]$/.test(dose_supplier))) {
@@ -56,7 +62,7 @@ export function validateEnvelope(e) {
     }
   }
   const ids=new Set();
-  for(const q of s.equipment) {if(!string(q.id,64)||ids.has(q.id)||!string(q.label,128)||!['supplier','weigher','receiver','mixer'].includes(q.kind)) throw Error('장비 ID·종류 오류');if(q.valve_position!==undefined && (q.kind==='mixer' || !valvePositions.has(q.valve_position)))throw Error('밸브 위치 상태 오류');ids.add(q.id);metrics(q.metrics);}
+  for(const q of s.equipment) {if(!string(q.id,64)||ids.has(q.id)||!string(q.label,128)||!['supplier','weigher','receiver','mixer','inlet'].includes(q.kind)) throw Error('장비 ID·종류 오류');if(q.inlet_notice!==undefined&&!string(q.inlet_notice,128))throw Error('입구 상태 안내 형식 오류');if((q.valve_name!==undefined&&!string(q.valve_name,128))||(q.valve_caption!==undefined&&!string(q.valve_caption,128)))throw Error('밸브 표시 형식 오류');if(q.valve_position!==undefined && (q.kind==='mixer' || !valvePositions.has(q.valve_position)))throw Error('밸브 위치 상태 오류');ids.add(q.id);metrics(q.metrics);}
   for(const q of [...s.regions,...s.batch.materials]) {if(!string(q.id,64)||!string(q.label,128))throw Error('구역·원료 ID 오류');metrics(q.metrics);}
   return e;
 }
@@ -88,17 +94,23 @@ export class BrowserCursor {
     this.response=packet.response_sequence;return true;
   }
 }
-export function operatorNumber(n,digits=2){
+export function operatorNumber(n,digits=3){
+ digits=Math.min(3,Math.max(0,digits));
  if(!Number.isFinite(n))return '미확인';
  const limit=10**-digits;
- if(n!==0&&Math.abs(n)<limit)return n<0?`>-${limit}`:`<${limit}`;
+ if(n!==0&&Math.abs(n)<limit*.5)return n<0?`>-${limit}`:`<${limit}`;
  return new Intl.NumberFormat('ko-KR',{maximumFractionDigits:digits,useGrouping:false}).format(n||0);
+}
+// Only physical quantities in operator prose. Keep identifiers and stored messages exact.
+export function operatorText(text){
+ return String(text??'').replace(/([+-]?\d+\.\d+(?:e[+-]?\d+)?)(?=\s*(?:kPa|Pa|kg|g\b|RPM|rpm|m³|mm|N·m|W\b|J\b|°|해석초|초|개))/gi,
+  (token)=> (token.startsWith('+')&&Number(token)>0?'+':'')+operatorNumber(Number(token)));
 }
 export function displayMetric(m,{mass=false,key=''}={}) {
   const kg=mass&&Math.abs(m?.value)>=1;const unit=mass?(kg?'kg':'g'):m?.unit==='Pa(g)'?'kPa(g)':m?.unit==='Pa'?'kPa':m?.unit==='m3/s'?'m³/s':m?.unit==='particles'?'개':m?.unit==='rpm'?'RPM':m?.unit==='deg'?'°':m?.unit==='Nm'?'N·m':m?.unit==='s'?'초':m?.unit??'';
   if(!m || m.validity!=='valid' || m.value===null)return {text:({unknown:'미확인',initializing:'준비 중',stale:'오래된 값',source_missing:'미연결',unsupported:'미지원',error:'오류',not_computed:'미산출'})[m?.validity]??'미확인',unit};
   if(m.unit==='bool' && key==='motor_trip')return {text:m.value?'과부하 정지':'정상',unit:''};
   if(m.unit==='bool')return {text:m.value?'열림':'닫힘',unit:''};
-  const n=m.value*(mass?(kg?1:1000):(m.unit==='Pa(g)'||m.unit==='Pa')?.001:1);const digits=m.unit==='m3/s'?4:2;
+  const n=m.value*(mass?(kg?1:1000):(m.unit==='Pa(g)'||m.unit==='Pa')?.001:1);const digits=m.unit==='particles'?0:3;
   return {text:operatorNumber(n,digits),unit};
 }

@@ -9,7 +9,7 @@ enum class EProcessAutoStage : uint8
  Idle, InitialStop, CaptureBatch, Resume, SupplyPressure, FeedPressure, OpenA, Feeding,
  CloseA, SupplyZero, PurgePressure, PurgeStart, Clearing, PurgeStop, WeighingStable,
  TransferPressure, ReceiverPressure, OpenWeigher, Transferring, CloseWeigher,
- Complete, Stopping, Cancelled, Failed, VentWeigher, VentReceiver, OpenReceiver, FeedingMixer, CloseReceiver, SetMixerRPM, StartMixer, Mixing, StopMixer, FinalizeDose, BeginB, CombineAB, BeginAdditive, WaitAdditive, RecoveryAdmit, RecoveryRun, RecoveryRPM, RecoveryMix, RecoveryRoute, RecoveryClearPressure, RecoveryCloseOutlet, FeedReceiverBaseline, PurgeWeigherBaseline, PurgeReceiverBaseline
+ Complete, Stopping, Cancelled, Failed, VentWeigher, VentReceiver, OpenReceiver, FeedingMixer, CloseReceiver, SetMixerRPM, StartMixer, Mixing, StopMixer, FinalizeDose, BeginB, CombineAB, BeginAdditive, WaitAdditive, RecoveryAdmit, RecoveryRun, RecoveryRPM, RecoveryMix, RecoveryRoute, RecoveryClearPressure, RecoveryCloseOutlet, FeedReceiverBaseline, PurgeWeigherBaseline, PurgeReceiverBaseline, OpenFeedInlet, OpenPurgeInlet, CloseFeedInlet, OpenReceiverInlet, CloseReceiverInlet
 };
 UENUM(BlueprintType)
 enum class EProcessBatchMode : uint8 { Full, TargetMass, SequentialAB, HopperSequence };
@@ -113,6 +113,9 @@ struct FProcessAutoSnapshot
  UPROPERTY(BlueprintReadOnly) double StopConfirmedSeconds=-1;
  UPROPERTY(BlueprintReadOnly) double RecoverySeconds=-1;
  UPROPERTY(BlueprintReadOnly) double RemainingSupplyKg=0;
+ // Set only by the existing progress watchdog; never used for admission.
+ FString StalledDistribution;
+ EProcessAutoStage StalledStage=EProcessAutoStage::Idle;
  UPROPERTY(BlueprintReadOnly) FString RecoveryReason;
 
  UPROPERTY(BlueprintReadOnly) EProcessBatchMode BatchMode=EProcessBatchMode::Full;

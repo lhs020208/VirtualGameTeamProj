@@ -54,3 +54,49 @@
 - 에디터 실제 GUI에서 24개 입자로 공급 A 열기 → 중간 각도 확인 → 닫기를 실행한다. 월드 X축만 회전, 중심 고정, 원판 표시 유지, 다른 7개 닫힘, 입자 수 보존을 확인한다. 결과는 `play_validation.json`에 기록한다.
 
 재현: `Scripts/check_powered_valves_play.py`는 에디터 Python 시험용이다. 현재 revision 1125 데이터를 참조하여 `Intermediate/Valve1127Data`에 24개 시험 입력을 생성하고, 검증 후 원래 데이터 디렉터리를 자동 복원한다. 코어 시험은 `plant_actuator_tests <프로젝트>/SourceAssets/PlantRevision1125/Simulation`으로 실행한다.
+
+## L_ProcessPlant_LowPoly_1111 수동 개폐 1단계
+
+### 데이터와 독립 구동기
+
+대상 맵의 저장된 DataDirectory와 Scripts/setup_plant_revision1125.py는 모두 `SourceAssets/PlantRevision1125/Simulation`을 지정한다. 같은 위치의 runtime.plant와 manifest.json을 갱신했다. runtime.routes의 셀 주소와 원래 장입 CSV는 유지한다. 생성 파일 SHA-256은 `c75ff9b0e681c02f3ef95845f7365aeae941705bd0bd0f3d77f2b906e1d07fcd`다.
+
+| 위치 | ID | 게이트 인덱스 | 확인한 대응 |
+|---|---|---|---|
+| 공급 A~F 출구 | V101A~F | 0~5 | 기존 분기별 출구 |
+| WH-101 출구 | VT | 6 | 기존 ASSUMED_VT_MovingGate |
+| RH-201 출구 및 MX-301 입구 | BV272 | 7 | 동일한 물리 밸브와 명령 대상 |
+| WH-101 상부 입구 | V102A~F | 8~13 | 각 공급 연결부 말단에 있는 독립 원판 |
+| RH-201 입구 | BV122 | 14 | WH-101 → RH-201 가로 이송관의 별도 원판. BV272 기준 시험값 적용 |
+| MX-301 출구 | 해당 없음 | — | 확인된 별도 구동기 없음 |
+
+### 형상과 구동 사양
+
+원본은 `SourceAssets/PlantRevision1125/Plant.fbx`다. 가동 V102의 원판 반경은 약 21.5 mm, 반두께는 1.7 mm다. 여섯 원판의 중심과 부호 있는 축은 manifest.json의 manual_valve_geometry에 기록했다. 각 원판에 속한 188개 고정 삼각형을 원본 충돌 트리와 최적화 트리 양쪽에서 제외했다. 공급 연결부 공기도 해당 분기의 V102를 통과한다.
+
+BV122_210_Disc의 중심은 (2.170, 0, 2.682) m, 반경은 59.5 mm, 반두께는 2 mm다. BV122_211_Shaft는 수직이고, 닫힘 표식은 축 기준 −Y, 열림 표식은 +X에 있다. +Z축 기준 양의 90°로 연다. 열린 FBX의 원판은 XZ면에 있고 닫힌 원판은 YZ면에서 +X 이송관을 막는다. BV122Inspection/README.md에서 전후 내경 122 mm를 확인했다. 이 원판은 기존 충돌 트리에 없었으며 밸브 시트와 두 몸체는 보존했다.
+
+구동 명령은 전기 제어, 호퍼 압력은 유량 계산의 입력이다. 대상 PowderPlantTest Actor의 Details에서 `Plant → Valve Drive → V102`의 WHInletTravelSeconds(90° 전행정, 해석초)와 WHInletTorqueNm(N·m)를 설정한다. 기본 시험값은 11초·10 N·m이며 V101 설정과 독립이다. 두 UI는 작업자의 실제 끝 위치와 보호 상태로 완료를 표시한다.
+
+BV122의 기본 설정은 `BV272 기준 시험값`이다. 대상 Actor의 `Plant → Valve Drive → BV122 → BV272 기준 시험값`에서 90° 공칭 전행정 시간(RHInletTravelSeconds, 24해석초), 구동 토크(RHInletTorqueNm, 100 N·m), 정격 전력(RHInletElectricalW, 45 W)을 각각 변경할 수 있다. 세 설정은 다음 초기화 시 BV122 전용 구동 프로필에 적용되며 BV272의 설정과 독립적이다. 대상 레벨의 15개 레코드에서 BV122는 인덱스 14로 등록되어 수동 운전과 전체 정지 확인 대상에 포함된다. 자동 수취 이송은 BV122의 열기 요청이 작업자에게 적용되고 실제 열림 끝 위치와 보호 정상 상태가 확인된 뒤 WH-101 출구를 연다. 24해석초는 구동 속도 산정에 사용하며 끝 위치 판정은 실제 각도와 각속도를 사용한다.
+
+### 생성과 명령 경로
+
+- Blender 백그라운드에서 Scripts/export_manual_valve_geometry.py를 실행하면 프로젝트 FBX에서 원판·축·위치 표식을 SI 단위로 내보낸다.
+- 기존 revision 1125의 8개 파일과 같은 runtime.routes/manifest.json이 있는 디렉터리에 대해 `python Scripts/pack_manual_valves.py --directory <디렉터리>`로 V102를 생성하고, 이어 `python Scripts/pack_manual_valves.py --directory <디렉터리> --receiver-inlet`로 BV122를 포함한다. 입력 원판을 찾지 못하거나 두 충돌 트리의 원판 삼각형 수가 다르면 생성을 중단한다. 원본 Blender 물리 내보내기부터 다시 생성하는 경우 build_plant_revision1125.py도 같은 변환을 호출한다.
+- 웹과 언리얼 위젯은 ProcessControlService를 통해 같은 장비 ID로 요청한다. PowderPlantTest의 작업자 메일박스에서 대상 비트를 소비하고, 해석기의 각도에서 원판 충돌·개구와 해당 분기 유량을 계산한다. 확정 스냅샷이 두 UI와 3D 변환의 입력이다.
+- 공급과 비우기는 해당 V102의 열림을 확인한다. 수취 이송은 BV122의 열림을 확인한 뒤 WH 출구를 열고, 이송 뒤 WH 출구와 BV122를 차례로 닫는다. 전체 정지 대상은 로드·등록된 구동기에서 계산한다.
+
+### 이 단계의 변경 파일
+
+- 형상 내보내기·생성은 Scripts/export_manual_valve_geometry.py, pack_manual_valves.py, build_plant_revision1125.py, build_plant_runtime.py, build_plant_hybrid.py에 있다. 생성물은 SourceAssets/PlantRevision1125/Simulation/runtime.plant와 manifest.json이다.
+- PowderCore의 granular.hpp, plant.hpp, plant_empty.hpp, plant_pressure.hpp, granular.cpp와 granular_valves_cl.inc가 장치 목록·구동·입자 접촉·기류를 담당한다.
+- Unreal의 PowderPlantTest.h/.cpp, PlantSimulationSnapshot.h, PlantSupplyPressureTelemetry.cpp, ProcessPlantBinding.h, ProcessControlTypes.h/.cpp, ProcessControlService.cpp, ProcessAutoTypes.h, ProcessAutoRun.cpp, ProcessBatchRecovery.cpp가 요청, 적용, 자동 공급·복구와 정지 경로에 해당한다.
+- Unreal의 ProcessOperatingReadout.cpp, ProcessControlUI.h/.cpp, ProcessWebSnapshot.cpp, ProcessWebCommands.cpp와 Tools/ProcessWeb/public의 app.mjs, manual.mjs, commands.mjs, protocol.mjs, styles.css가 선택 장비의 명령 및 상태를 표시한다.
+
+### 네 작업 후 통합 검증
+
+1. 0입자에서 V101 여섯 개, V102 여섯 개, VT, BV122, 공유 BV272의 양방향 개폐를 확인한다. 요청·중간 각도·실제 끝 위치·보호 상태를 웹, 언리얼 2D 및 3D와 대조한다. 전체 정지 15/15, 계산 재개·재접속 후 취소된 명령 미발행도 확인한다.
+2. 실제 GPU 입자 시험은 D 2개 장입·목표 1개, D → WH-101로 한정한다. WH 출구는 닫아 둔다. 입자가 V102D 앞에 있을 때 V102D의 실제 닫힘 이후 신규 통과 ID가 0개인지 확인한다. 재개방 후 WH-101에 1개 확정, D 상류 1개, 연결부 잔류 0개를 같은 입자 ID로 대조한다.
+
+**1단계 구현 완료 / 실행 미검증.** BV122 기본 설정, 15개 밸브 등록, 전체 정지 대상과 WH-101 출구 개방 조건을 정적으로 대조했다. 빌드·자동 시험·모의 브라우저·GPU PIE·화면 캡처는 네 작업 완료 후 통합 검증에서 진행한다.

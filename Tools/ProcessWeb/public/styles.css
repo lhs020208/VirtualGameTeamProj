@@ -37,3 +37,26 @@
 #charge-rows label{display:grid;grid-template-columns:7em minmax(4em,7em) 2em;align-items:center;gap:8px;padding:4px 0}
 #charge-rows fieldset>span{display:block;margin-top:6px;color:var(--muted);font-size:13px}
 #charge-rows input{min-width:0;padding:8px;font:inherit}#charge-total,#scale-status{font-weight:700}
+
+.device.inline-valve{padding:2px 5px;min-height:0;line-height:1.2;font-size:13px;border-radius:4px;text-align:center;}
+
+#operator-warnings {max-height:13rem;overflow:auto;margin-block-end:.6rem}
+.process-warning {display:grid;grid-template-columns:1fr auto;align-items:start;gap:.3rem .7rem;background:#fff1da;border-left:4px solid #9b4216;padding:.6rem;margin:.25rem 0;color:#592710}
+.process-warning .warning-link {text-align:left;color:inherit;font-weight:700;background:transparent;border:0}
+.process-warning p {grid-column:1/-1;margin:0}
+.device.has-warning {outline:3px solid #a54512;outline-offset:1px}
+#warning-detail {white-space:pre-line;border-left:3px solid #a54512;padding-left:.6rem}
+.inline-valve:has(.inlet-motion) {min-height:2.5rem;z-index:2;line-height:1}
+.inline-valve .inlet-motion {display:block;font-size:.68rem;white-space:normal}
+
+.top #operator-warnings {flex-basis:100%;width:100%;max-height:min(18vh,9rem);margin:0;color:var(--ink)}
+.top:has(#operator-warnings:not([hidden])) {flex-wrap:wrap}
+html {scroll-padding-top:8rem}
+html:has(#operator-warnings:not([hidden])) {scroll-padding-top:calc(8rem + 18vh)}
+.numeric-preview {position:relative;min-width:0;display:inline-grid;align-items:center}
+.recipe-field .number-row > .numeric-preview {flex:1 1 7rem;text-align:start}
+.recipe-field .number-row > .numeric-preview input {width:100%}
+.numeric-preview input {grid-area:1/1;width:100%;min-width:0}
+.numeric-preview .rounded-value {display:none;pointer-events:none;grid-area:1/1;padding-inline:.6rem;position:relative;white-space:nowrap}
+.numeric-preview.shortened:not(:focus-within) input {color:transparent}
+.numeric-preview.shortened:not(:focus-within) .rounded-value {display:block;color:var(--ink)}

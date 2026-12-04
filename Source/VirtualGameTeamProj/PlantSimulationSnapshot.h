@@ -358,6 +358,8 @@ USTRUCT(BlueprintType)
 struct FPlantSimulationSnapshot
 {
     GENERATED_BODY()
+    // Bits correspond to runtime valve order. Only set by an actual clearance refusal.
+    uint32 ClosureGuardMask=0;
     UPROPERTY(BlueprintReadOnly) bool EquipmentOnly=false;
     UPROPERTY(BlueprintReadOnly) int32 TotalParticleCount=0;
     UPROPERTY(BlueprintReadOnly) TArray<FPlantValveActuatorSnapshot> ValveActuators;
@@ -398,6 +400,17 @@ struct FPlantSimulationSnapshot
     UPROPERTY(BlueprintReadOnly) int32 InMixer = 0;
     UPROPERTY(BlueprintReadOnly) TArray<int32> InitialSupplierCounts;
     UPROPERTY(BlueprintReadOnly) TArray<bool> RequestedSuppliers;
+    int32 InletCount=0;
+    bool ReceiverInletUnrated=false;
+    uint32 RequestedInlets=0;
+    int32 ExpectedValveCount()const{return RequestedSuppliers.Num()+2+InletCount;}
+    bool IsInletOpen(int32 Index)const
+    {
+        if(!HasInlet(Index)||!(RequestedInlets&(1u<<Index)))return false;
+        const auto& Valve=ValveActuators[RequestedSuppliers.Num()+2+Index];
+        return Valve.Open&&!Valve.Tripped;
+    }
+    bool HasInlet(int32 Index)const{return Index>=0&&Index<InletCount&&ValveActuators.IsValidIndex(RequestedSuppliers.Num()+2+Index);}
     UPROPERTY(BlueprintReadOnly) int32 AppliedSupplierMask = 0;
     UPROPERTY(BlueprintReadOnly) bool RequestedHopperOpen = false;
     UPROPERTY(BlueprintReadOnly) bool AppliedHopperOpen = false;
@@ -497,6 +510,8 @@ struct FProcessEquipmentSnapshot
     UPROPERTY(BlueprintReadOnly) FProcessStateValue ValveAppliedOpen;
     UPROPERTY(BlueprintReadOnly) FProcessStateValue RequestedRPM;
     UPROPERTY(BlueprintReadOnly) FProcessStateValue AppliedRPM;
+    UPROPERTY(BlueprintReadOnly) FProcessStateValue HopperFlow;
+    UPROPERTY(BlueprintReadOnly) FString HopperFlowRoute;
     UPROPERTY(BlueprintReadOnly) FProcessStateValue RequestedPressurePa;
     UPROPERTY(BlueprintReadOnly) FProcessStateValue AppliedPressurePa;
     UPROPERTY(BlueprintReadOnly) FString PressureScope;
@@ -535,7 +550,7 @@ inline bool PlantDoseValveReady(const FPlantSimulationSnapshot& S,int32 I)
 {
  if(I<0||I>=6)return false;
  if(S.ValveActuators.IsEmpty())return PlantBrakeFor(S,I).Supported&&PlantBrakeFor(S,I).Valid;
- if(!S.DoseCutoff.Supported||S.ValveActuators.Num()!=8)return false;
+ if(!S.DoseCutoff.Supported||S.ValveActuators.Num()!=S.ExpectedValveCount())return false;
  const auto& V=S.ValveActuators[I];
  return V.Closed&&!V.Open&&!V.Tripped&&FMath::IsFinite(V.AngleDegrees)&&FMath::IsFinite(V.AngularSpeedDegrees);
 }

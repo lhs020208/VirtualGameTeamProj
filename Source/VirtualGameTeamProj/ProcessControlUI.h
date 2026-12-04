@@ -33,9 +33,13 @@ public:
     UFUNCTION() void SelectFormalSimulation();
     UFUNCTION() void SelectSimplifiedSimulation();
     UFUNCTION() void ToggleOperatorDetails();
+    UFUNCTION() void OpenWarningEquipment();
+    UFUNCTION() void AcknowledgeWarning();
+    UFUNCTION() void NextWarning();
     UFUNCTION() void ToggleIndividualSettings();
     UFUNCTION() void ToggleRecipes();
     UFUNCTION() void OpenRecipeSettings();
+    UFUNCTION() void OpenStartSetting();
     UFUNCTION() void CloseRecipes();
     UFUNCTION() void LoadSelectedRecipe();
     UFUNCTION() void SaveNewRecipe();
@@ -52,12 +56,14 @@ public:
     UFUNCTION() void NewParticleCharge();
     UFUNCTION() void RecipeTextChanged(const FText& Value);
     UFUNCTION() void RecipeCheckChanged(bool Value);
+    UFUNCTION() void ValveSelectionChanged(FString Value,ESelectInfo::Type Type);
     UFUNCTION() void OpenValve();
     UFUNCTION() void CloseValve();
     UFUNCTION() void StartMixer();
     UFUNCTION() void StopMixer();
     UFUNCTION() void SetRPM();
     UFUNCTION() void ApplyPressure();
+    UFUNCTION() void EditHopperPressure(const FText& Text);
     UFUNCTION() void ApplyPurgePressure();
     UFUNCTION() void StartPurge();
     UFUNCTION() void StopPurge();
@@ -77,6 +83,11 @@ public:
     UFUNCTION() void Resume();
     UFUNCTION() void Pause();
 private:
+    TArray<FString> PanelValves;
+    FString ValvePanelEquipment, PanelValveId;
+    int64 ValvePanelEpoch=-1;
+    int32 ValvePanelInlets=-1;
+    void RefreshValveSelection(const FString& Equipment,const FPlantSimulationSnapshot& Snapshot);
     bool OperatorLayoutBuilt=false,OperatorDetailsOpen=false,IndividualSettingsOpen=false;
     bool ParticleSettingsOpen=false;
     EPlantSimulationMode ParticleModeDraft=EPlantSimulationMode::Formal;
@@ -92,6 +103,9 @@ private:
     TMap<FString,FString> OriginalDisplayText;
     void BuildOperatorLayout(UCanvasPanel* Root);
     void RefreshOperatorLayout();
+    void RefreshWarningPanel();
+    FGuid DisplayedWarning;
+    TSet<FGuid> ReadWarnings;
     void BuildResponsiveOperatorLayout(UCanvasPanel* Root);
     void RefreshResponsiveOperatorLayout();
     UPROPERTY(Transient) TArray<TObjectPtr<UWrapBox>> ResponsiveRecipeRows;
@@ -137,7 +151,9 @@ private:
     FGuid PurgeDraftStop;
     void BuildPurgeControls(UVerticalBox* Panel);
     void RefreshPurgeControls();
-    FString PressureDraftEquipment;
+    FString PressureDraftEquipment, PressureEditorScope;
+    TMap<FString,FString> HopperPressureDrafts;
+    bool LoadingPressureEditor=false;
     int64 PressureDraftEpoch = -1, PressureDraftConnection = -1;
     FGuid PressureDraftStop,PressureDraftStage,PressureDraftBatch;
     int32 PressureDraftSupplier=INDEX_NONE;

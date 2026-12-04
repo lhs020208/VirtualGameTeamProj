@@ -10,13 +10,14 @@ FString Str(const J& Jv,const TCHAR* Key){FString V;if(Jv)Jv->TryGetStringField(
 bool Integer(const FString& V,int64& N){if(V.IsEmpty()||V.Len()>19||(V.Len()>1&&V[0]=='0'))return false;for(TCHAR C:V)if(C<'0'||C>'9')return false;return LexTryParseString(N,*V)&&N>=0&&LexToString(N)==V;}
 const TCHAR* Status(EProcessCommandStatus S){switch(S){case EProcessCommandStatus::Accepted:return TEXT("accepted");case EProcessCommandStatus::Processing:return TEXT("processing");case EProcessCommandStatus::Applied:return TEXT("applied");case EProcessCommandStatus::Rejected:return TEXT("rejected");case EProcessCommandStatus::Failed:return TEXT("failed");default:return TEXT("unknown");}}
 }
-FString ProcessWebCommands::FCommand::Fingerprint() const{return FString::Printf(TEXT("%s|%lld|%s|%s|%s|%.17g"),*Run,Epoch,*Equipment,*Kind,*Unit,InputValue)+TEXT("|")+RecipeJson+TEXT("|")+FileId+TEXT("|")+FileVersion+TEXT("|")+RecipeRevision+TEXT("|")+RecipeFingerprint+TEXT("|")+BatchId+TEXT("|")+CheckToken+LexToString(Confirm)+TEXT("|")+LexToString(TransferId)+TEXT("|")+PressureStage.ToString()+TEXT("|")+SupplierId+TEXT("|")+LexToString(MixRun)+TEXT("|")+SimulationMode+TEXT("|")+FString::JoinBy(ChargeDiameters,TEXT(","),[](double Mm){return FString::Printf(TEXT("%.17g"),Mm);})+TEXT("|")+FString::JoinBy(ChargeCounts,TEXT(","),[](int32 N){return LexToString(N);});}
+FString ProcessWebCommands::FCommand::Fingerprint() const{return FString::Printf(TEXT("%s|%lld|%s|%s|%s|%.17g"),*Run,Epoch,*Equipment,*Kind,*Unit,InputValue)+TEXT("|")+RecipeJson+TEXT("|")+FileId+TEXT("|")+FileVersion+TEXT("|")+RecipeRevision+TEXT("|")+RecipeFingerprint+TEXT("|")+BatchId+TEXT("|")+CheckToken+LexToString(Confirm)+TEXT("|")+LexToString(TransferId)+TEXT("|")+PressureStage.ToString()+TEXT("|")+SupplierId+TEXT("|")+PressureStopId+TEXT("|")+LexToString(MixRun)+TEXT("|")+SimulationMode+TEXT("|")+FString::JoinBy(ChargeDiameters,TEXT(","),[](double Mm){return FString::Printf(TEXT("%.17g"),Mm);})+TEXT("|")+FString::JoinBy(ChargeCounts,TEXT(","),[](int32 N){return LexToString(N);});}
 bool ProcessWebCommands::Decode(const J& O,FCommand& R,FString& Error)
 {
  Error=TEXT("명령 형식·ID·단위 또는 값이 잘못되었습니다.");double Version=0;
  if(!O||!O->TryGetNumberField(TEXT("command_version"),Version)||Version!=1||!FGuid::ParseExact(Str(O,TEXT("request_id")),EGuidFormats::DigitsWithHyphens,R.Id)||!R.Id.IsValid()||!Integer(Str(O,TEXT("epoch")),R.Epoch))return false;
  R.Run=Str(O,TEXT("run_id"));R.Lease=Str(O,TEXT("lease_id"));R.Equipment=Str(O,TEXT("equipment"));R.Kind=Str(O,TEXT("kind"));R.Unit=Str(O,TEXT("unit"));
  if(R.Run.IsEmpty()||R.Run.Len()>128||R.Lease.Len()>128||!O->TryGetNumberField(TEXT("value"),R.InputValue)||!FMath::IsFinite(R.InputValue))return false;
+ if(R.Kind==TEXT("pressure"))R.PressureStopId=Str(O,TEXT("stop_request_id"));
  R.Value=R.InputValue;const bool Supplier=ProcessPlantBinding::SupplierIndex(R.Equipment)!=INDEX_NONE;
  if(FProcessWebBatch::Handles(R.Kind)){
   if(R.Equipment!=TEXT("plant")||R.Unit!=TEXT("none")||R.Value!=0)return false;
@@ -70,7 +71,7 @@ bool ProcessWebCommands::Decode(const J& O,FCommand& R,FString& Error)
   R.Command=R.Kind==TEXT("stop_all")?EProcessCommand::StopAll:R.Kind==TEXT("resume")?EProcessCommand::Resume:EProcessCommand::Pause;
  }else if(R.Kind==TEXT("valve")||R.Kind==TEXT("mixer_enabled")||R.Kind==TEXT("purge_enabled")){
   if(R.Unit!=TEXT("bool")||(R.Value!=0&&R.Value!=1))return false;
-  if(R.Kind==TEXT("valve")){if(!Supplier&&R.Equipment!=TEXT("weigher")&&R.Equipment!=TEXT("receiver"))return false;R.Command=EProcessCommand::Valve;}
+  if(R.Kind==TEXT("valve")){if(!Supplier&&ProcessPlantBinding::InletIndex(R.Equipment)==INDEX_NONE&&R.Equipment!=TEXT("weigher")&&R.Equipment!=TEXT("receiver"))return false;R.Command=EProcessCommand::Valve;}
   else if(R.Kind==TEXT("mixer_enabled")){if(R.Equipment!=TEXT("mixer"))return false;R.Command=EProcessCommand::MixerEnabled;}
   else{if(ProcessPlantBinding::SupplierIndex(R.Equipment)<0)return false;R.Command=EProcessCommand::PurgeEnabled;}
  }else if(R.Kind==TEXT("rpm")){
@@ -126,6 +127,8 @@ void ProcessWebCommands::FBridge::Receive(const J& Frame,const FString& Run,UPro
   if(Results.Num()>=256){if(C.Kind!=TEXT("stop_all"))continue;for(auto It=Results.CreateIterator();It;++It)if(!It->Value.Record.IsPending()){It.RemoveCurrent();break;}}
   FResult R;R.Command=C;R.Record.RequestId=C.Id;R.Record.Epoch=C.Epoch;R.Record.EquipmentId=C.Equipment;R.Record.Command=C.Command;R.Record.Value=C.Value;R.Record.Status=EProcessCommandStatus::Rejected;
   if(C.Run!=Run||C.Epoch!=S.State.Snapshot.Epoch)R.Record.Message=TEXT("이전 실행·초기화 세대 명령 거부");
+  else if(C.Kind==TEXT("pressure")&&C.PressureStopId!=(S.State.StopRequest.IsValid()?S.State.StopRequest.ToString(EGuidFormats::DigitsWithHyphens):FString()))
+   R.Record.Message=TEXT("전체 정지 이전의 압력 요청입니다. 현재 상태에서 다시 적용하세요.");
   else if(StopSeen&&C.Kind!=TEXT("stop_all")&&!FProcessWebBatch::ReadOnly(C.Kind))R.Record.Message=TEXT("전체 정지 우선 · 새 사용자 요청 필요");
   else if(FProcessWebBatch::Handles(C.Kind))Batch.Execute(C,S,R);
   else if(C.Kind==TEXT("mix_rpm")){
@@ -140,12 +143,43 @@ void ProcessWebCommands::FBridge::Receive(const J& Frame,const FString& Run,UPro
 TSharedPtr<FJsonObject> ProcessWebCommands::FBridge::Describe(UProcessControlService* S,bool Enabled,double Now)
 {
  auto O=Object();O->SetStringField(TEXT("owner"),S&&S->WebOwnsControl()?TEXT("web"):TEXT("unreal"));O->SetBoolField(TEXT("web_read_only"),!Enabled);O->SetBoolField(TEXT("transfer_supported"),Enabled);O->SetNumberField(TEXT("command_version"),1);
+ O->SetStringField(TEXT("stop_request_id"),S&&S->State.StopRequest.IsValid()?S->State.StopRequest.ToString(EGuidFormats::DigitsWithHyphens):FString());
  O->SetStringField(TEXT("lease_id"),S&&S->WebOwnsControl()?S->WebLeaseId:FString());O->SetStringField(TEXT("pause_policy"),S?S->ManualPausePolicy:TEXT("unknown"));O->SetStringField(TEXT("unconfirmed"),!S?TEXT("해석 연결 없음"):(S->State.IsStopping()||S->State.StopStage==EProcessStopStage::Failed)?S->State.UnconfirmedEquipment():FString());
+ TArray<TSharedPtr<FJsonValue>> Warnings;
+ if(S){
+  const bool Fresh=S->State.Fresh(Now)&&S->State.Snapshot.Error.IsEmpty();
+  for(const auto& W:S->OperatorWarnings()){
+   auto Row=Object();
+   Row->SetStringField(TEXT("occurrence"),W.Occurrence.ToString(EGuidFormats::DigitsWithHyphens));
+   Row->SetStringField(TEXT("kind"),W.Key.Left(W.Key.Find(TEXT("/"))));
+   Row->SetStringField(TEXT("equipment"),W.Equipment);
+   Row->SetStringField(TEXT("label"),W.Label);
+   Row->SetStringField(TEXT("observation"),W.Observation);
+   Row->SetStringField(TEXT("state"),Fresh?S->WarningProcessState():FString(TEXT("현재 상태 미확인")));
+   Row->SetStringField(TEXT("action"),Fresh?S->WarningNextAction(W):FString(TEXT("최신 작업자 응답을 확인하세요.")));
+   Row->SetStringField(TEXT("diagnostic"),W.Diagnostic);
+   Warnings.Add(MakeShared<FJsonValueObject>(Row));
+  }
+ }
+ O->SetArrayField(TEXT("operator_warnings"),Warnings);
+ TArray<TSharedPtr<FJsonValue>> Events;
+ if(S)for(const auto& Entry:S->WarningHistory())Events.Add(MakeShared<FJsonValueString>(Entry));
+ O->SetArrayField(TEXT("operator_warning_history"),Events);
  bool Pending=false;if(S)for(const auto& P:S->State.History)if(P.Value.IsPending())Pending=true;
  const FString Acquire=!Enabled?TEXT("언리얼 웹 제어 옵션이 꺼져 있습니다."):!S?TEXT("명시적 해석 연결 대기"):S->State.IsStopping()||(Pending&&!S->AutoRun.State.Active)?TEXT("기존 명령·정지 확인 후 제어권을 가져오세요."):S->State.Snapshot.Validity!=EPlantValueValidity::Valid||Now-S->State.Snapshot.PublishedWallSeconds>2?TEXT("최신 데이터 대기"):FString();O->SetStringField(TEXT("acquire_reason"),Acquire);
  TArray<TSharedPtr<FJsonValue>> Actions;
- auto Add=[&](const FString& Id,const TCHAR* Kind,EProcessCommand Cmd,double Value,const TCHAR* Unit){auto A=Object();A->SetStringField(TEXT("equipment"),Id);A->SetStringField(TEXT("kind"),Kind);A->SetNumberField(TEXT("value"),Value);A->SetStringField(TEXT("unit"),Unit);FString Why=!Enabled?TEXT("조회 전용 연결 · 웹 제어 옵션 필요"):!S?TEXT("해석 연결 대기"):S->State.UnavailableReason(Id,Cmd,Cmd==EProcessCommand::PurgePressure?1000:Value,Now);if(S&&S->AutoRun.State.Active&&Cmd!=EProcessCommand::StopAll)Why=TEXT("자동 배치 실행 중 · 일반 웹 수동 조작 차단");A->SetStringField(TEXT("reason"),Why);Actions.Add(MakeShared<FJsonValueObject>(A));};
+ auto Add=[&](const FString& Id,const TCHAR* Kind,EProcessCommand Cmd,double Value,const TCHAR* Unit){auto A=Object();A->SetStringField(TEXT("equipment"),Id);A->SetStringField(TEXT("kind"),Kind);A->SetNumberField(TEXT("value"),Value);A->SetStringField(TEXT("unit"),Unit);FString Why=!Enabled?TEXT("조회 전용 연결 · 웹 제어 옵션 필요"):!S?TEXT("해석 연결 대기"):S->State.UnavailableReason(Id,Cmd,Cmd==EProcessCommand::PurgePressure?1000:Value,Now);if(Enabled&&S&&S->AutoRun.State.Active&&Cmd!=EProcessCommand::StopAll&&(Why.IsEmpty()||Cmd==EProcessCommand::Pause))Why=TEXT("자동 배치 실행 중입니다. 수동 조치가 필요하면 전체 정지를 선택하세요.");A->SetStringField(TEXT("reason"),Why);
+  if(S&&Cmd==EProcessCommand::Pressure){
+   if(const auto* R=S->State.LatestManualPressure(Id)){
+    A->SetStringField(TEXT("last_status"),Status(R->Status));
+    A->SetStringField(TEXT("last_message"),R->Message);
+    if(FMath::IsFinite(R->Value))A->SetNumberField(TEXT("last_requested_pa"),R->Value);
+   }
+  }
+  Actions.Add(MakeShared<FJsonValueObject>(A));};
  Add(TEXT("plant"),TEXT("stop_all"),EProcessCommand::StopAll,0,TEXT("none"));Add(TEXT("plant"),TEXT("resume"),EProcessCommand::Resume,0,TEXT("none"));Add(TEXT("plant"),TEXT("pause"),EProcessCommand::Pause,0,TEXT("none"));
+ if(S)for(int32 I=0;I<S->State.Snapshot.InletCount;++I)
+  for(double V:{0.,1.})Add(ProcessPlantBinding::InletId(I),TEXT("valve"),EProcessCommand::Valve,V,TEXT("bool"));
  for(int32 I=0;I<8;++I){const FString Id=I<6?FString::Printf(TEXT("supply-%c"),'a'+I):I==6?TEXT("weigher"):TEXT("receiver");for(double V:{0.,1.})Add(Id,TEXT("valve"),EProcessCommand::Valve,V,TEXT("bool"));Add(Id,TEXT("pressure"),EProcessCommand::Pressure,0,TEXT("kPa(g)"));if(I<6){Add(Id,TEXT("purge_pressure"),EProcessCommand::PurgePressure,0,TEXT("kPa(g)"));for(double V:{0.,1.})Add(Id,TEXT("purge_enabled"),EProcessCommand::PurgeEnabled,V,TEXT("bool"));}}
  Add(TEXT("mixer"),TEXT("rpm"),EProcessCommand::MixerRPM,S?S->State.Snapshot.RequestedRPM:0,TEXT("rpm"));for(double V:{0.,1.})Add(TEXT("mixer"),TEXT("mixer_enabled"),EProcessCommand::MixerEnabled,V,TEXT("bool"));
  for(const TCHAR* Kind:{TEXT("recipe_list"),TEXT("recipe_load"),TEXT("recipe_save"),TEXT("recipe_apply"),TEXT("recipe_charge"),TEXT("particle_charge"),TEXT("scale_zero"),TEXT("scale_load"),TEXT("scale_remove"),TEXT("scale_finish"),TEXT("scale_cancel"),TEXT("batch_start"),TEXT("batch_check"),TEXT("batch_resume"),TEXT("batch_abandon")}){auto A=Object();A->SetStringField(TEXT("equipment"),TEXT("plant"));A->SetStringField(TEXT("kind"),Kind);A->SetNumberField(TEXT("value"),0);A->SetStringField(TEXT("unit"),TEXT("none"));A->SetStringField(TEXT("reason"),!Enabled?TEXT("조회 전용 연결"):!S?TEXT("해석 연결 대기"):Batch.Reason(Kind,*S,Now));Actions.Add(MakeShared<FJsonValueObject>(A));}

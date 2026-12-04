@@ -5,6 +5,15 @@ try{for(const viewport of [{width:1920,height:1080},{width:1280,height:720}]){
  try{
  await page.goto(`http://127.0.0.1:${app.webPort}`);await page.waitForFunction(()=>!document.querySelector('#acquire').disabled);assert.match(await page.locator('#mock-badge').innerText(),/모의 데이터·모의 조작/);await page.click('#acquire');await page.waitForFunction(()=>document.querySelector('#owner').textContent==='웹 · 이 화면');assert(await page.locator('#batch-start').isDisabled());assert.match(await page.locator('#start-reason').innerText(),/레시피 미적용/);
  await page.screenshot({path:path.join(out,`mock_start_blocked_${viewport.width}.png`),fullPage:true});await page.click('#show-recipes');await page.click('#recipe-list');await page.waitForFunction(()=>document.querySelector('#recipe-files').options.length>1);await page.selectOption('#recipe-files',{index:1});await page.click('#recipe-load');await page.waitForFunction(()=>document.querySelector('#recipe-name').value.includes('모의 A·B'));
+
+ const rpm=page.locator('#recipe-rpm'),initialRPM=await rpm.inputValue();
+ for(const draft of ['-','0.','7.500000']){
+  await rpm.fill(draft);await rpm.evaluate(input=>input.setSelectionRange(1,1));
+  await page.waitForTimeout(650);assert.equal(await rpm.inputValue(),draft);
+  assert.equal(await rpm.evaluate(input=>document.activeElement===input&&input.selectionStart===1),true);
+ }
+ await rpm.blur();await page.waitForFunction(()=>document.querySelector('#recipe-rpm').parentElement.querySelector('.rounded-value')?.textContent==='7.5');
+ assert.equal(await rpm.inputValue(),'7.500000');await rpm.fill(initialRPM);
  const precise=await page.locator('#recipe-target-c').inputValue();await page.locator('#recipe-name').fill('모의 웹 저장 '+viewport.width);await page.locator('#recipe-target-c').focus();await page.locator('#recipe-target-c').evaluate(e=>e.setSelectionRange(4,4));await page.waitForTimeout(700);assert.equal(await page.locator('#recipe-target-c').inputValue(),precise);assert.equal(await page.locator('#recipe-target-c').evaluate(e=>e.selectionStart),4);const count=sent.length;await page.locator('#recipe-target-c').press('Enter');await page.mouse.wheel(0,30);assert.equal(sent.length,count);
  await page.click('#recipe-save-new');await page.waitForFunction(()=>document.querySelector('#recipe-feedback').textContent.includes('저장 완료'));assert.equal(app.mockPeer.executions,0);assert.equal(app.mockPeer.starts,0);
  await page.click('#recipe-apply');await page.waitForFunction(()=>document.querySelector('#recipe-feedback').textContent.includes('레시피 적용됨'));await page.waitForFunction(()=>document.querySelector('#recipe-applied-summary').textContent.includes('r1'));assert.equal(app.mockPeer.executions,0);const saved=app.mockPeer.store.list().find(f=>f.name==='모의 웹 저장 '+viewport.width),loaded=JSON.parse(app.mockPeer.store.load(saved.file_id).recipe_json);assert.equal(loaded.materials[2].target_kg,.0399711171234567);assert.deepEqual(loaded,app.mockPeer.config);

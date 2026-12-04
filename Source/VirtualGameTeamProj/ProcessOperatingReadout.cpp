@@ -1,5 +1,6 @@
 #include "ProcessOperatingReadout.h"
 #include "ProcessDisplay.h"
+#include "ProcessPlantBinding.h"
 
 namespace {
 using Stage=EProcessAutoStage;
@@ -20,19 +21,22 @@ bool DoseStage(Stage S){
 
 FString ProcessOperatingReadout::Valve(const FPlantSimulationSnapshot& S,int32 I)
 {
- if(I<0||I>7||!S.RequestedSuppliers.IsValidIndex(FMath::Min(I,5)))return TEXT("미확인");
+ const int32 Suppliers=S.RequestedSuppliers.Num();
+ if(I<0||I>=S.ExpectedValveCount())return TEXT("현재 위치 미확인");
+ if(I>=Suppliers+2&&!S.HasInlet(I-Suppliers-2))return TEXT("현재 위치 미확인");
  if(!S.ValveActuators.IsEmpty()){
-  if(!S.ValveActuators.IsValidIndex(I))return TEXT("미확인");
+  if(!S.ValveActuators.IsValidIndex(I))return TEXT("현재 위치 미확인");
   const auto& V=S.ValveActuators[I];
   if(V.Tripped)return TEXT("과부하 정지");
-  if(V.Closed)return TEXT("닫힘");
-  if(V.Open)return TEXT("완전 열림");
+  const bool Request=I<Suppliers?S.RequestedSuppliers[I]:I==Suppliers?S.RequestedHopperOpen:I==Suppliers+1?S.RequestedReceiverOpen:bool(S.RequestedInlets&(1u<<(I-Suppliers-2)));
+  if(V.Closed)return Request?TEXT("열기 요청 · 현재 닫힘"):TEXT("닫힘 확인");
+  if(V.Open)return Request?TEXT("열림 확인"):TEXT("닫기 요청 · 현재 열림");
   if(!FMath::IsFinite(V.AngleDegrees))return TEXT("각도 미확인");
-  const bool Request=I<6?S.RequestedSuppliers[I]:I==6?S.RequestedHopperOpen:S.RequestedReceiverOpen;
+
   const bool Closing=V.AngularSpeedDegrees<0||(V.AngularSpeedDegrees==0&&!Request);
   return FString(PlantMeteredClosing(S,I)?TEXT("계량을 위해 닫는 중"):Closing?TEXT("닫는 중"):TEXT("여는 중"))+TEXT(" · ")+ProcessDisplay::Number(V.AngleDegrees)+TEXT("°");
  }
- const bool Open=I<6?(S.AppliedSupplierMask&(1<<I))!=0:I==6?S.AppliedHopperOpen:S.AppliedReceiverOpen;
+ const bool Open=I<Suppliers?(S.AppliedSupplierMask&(1<<I))!=0:I==Suppliers?S.AppliedHopperOpen:S.AppliedReceiverOpen;
  return Open?TEXT("열림"):TEXT("닫힘");
 }
 
@@ -80,12 +84,12 @@ FString ProcessOperatingReadout::Stop(const FProcessControlMachine& M,double Now
  TArray<FString> Details;
  if(M.IsStopping()||M.StopStage==EProcessStopStage::Failed){
   int32 Closed=0;TArray<FString> Moving;
-  for(int32 I=0;I<S.ValveActuators.Num()&&I<8;++I){
+  for(int32 I=0;I<S.ValveActuators.Num();++I){
    const auto& V=S.ValveActuators[I];
    if(V.Closed&&!V.Tripped){++Closed;continue;}
-   Moving.Add((I<6?Source(I):I==6?FString(TEXT("WH-101")):FString(TEXT("RH-201")))+TEXT(" ")+Valve(S,I));
+   Moving.Add((I<S.RequestedSuppliers.Num()?Source(I):I==S.RequestedSuppliers.Num()?FString(TEXT("WH-101")):I==S.RequestedSuppliers.Num()+1?FString(TEXT("RH-201")):ProcessPlantBinding::ValveLabel(ProcessPlantBinding::InletId(I-S.RequestedSuppliers.Num()-2)))+TEXT(" ")+Valve(S,I));
   }
-  if(S.ValveActuators.Num()==8)Details.Add(FString::Printf(TEXT("밸브 %d/8개 닫힘"),Closed));
+  if(!S.ValveActuators.IsEmpty())Details.Add(FString::Printf(TEXT("밸브 %d/%d개 닫힘"),Closed,S.ExpectedValveCount()));
   Details.Append(Moving);
   if(S.AppliedRPMValid&&S.AppliedRPM!=0)
    Details.Add(FString(S.MixerDrive.Supported&&S.MixerDrive.Tripped?TEXT("혼합기 과부하 정지 중"):TEXT("혼합기 감속 중"))+TEXT(" · 실제 ")+ProcessDisplay::Number(S.AppliedRPM)+TEXT(" RPM"));

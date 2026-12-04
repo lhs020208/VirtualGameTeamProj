@@ -4,6 +4,7 @@ namespace {
 bool Stopped(const FPlantSimulationSnapshot& S){
  if(S.Execution!=EPlantExecutionState::Paused||S.RequestedRunning||S.AppliedSupplierMask||S.AppliedHopperOpen||S.AppliedReceiverOpen||S.RequestedHopperOpen||S.RequestedReceiverOpen||
     !S.AppliedRPMValid||S.AppliedRPM!=0||S.RequestedMixerEnabled||S.WorkerMixerEnabled||!S.AppliedPressureValid||!S.SuppliersVented()||S.AppliedGaugePressurePa!=FVector::ZeroVector||S.RequestedGaugePressurePa!=FVector::ZeroVector)return false;
+ if(S.RequestedInlets||(S.InletCount&&S.ValveActuators.Num()!=S.ExpectedValveCount()))return false;
  for(const auto& V:S.ValveActuators)if(!V.Closed||V.Tripped)return false;
  for(bool Open:S.RequestedSuppliers)if(Open)return false;
  for(int32 I=0;I<6;++I){const auto& P=PlantPurgeFor(S,I);if(P.Supported&&(!P.Valid||P.RequestedEnabled||P.AppliedEnabled||P.RequestedGaugePa||P.AppliedGaugePa||P.FlowM3s))return false;}
@@ -88,6 +89,7 @@ bool FProcessAutoRun::Recover(FProcessControlMachine& M,double Now)
  State.DownstreamStarted=State.RecoveryNext==EProcessAutoStage::OpenReceiver||State.RecoveryNext==EProcessAutoStage::CloseReceiver||State.RecoveryNext==EProcessAutoStage::Mixing;
  // Existing transfer IDs and cohorts are retained. Only new control requests are issued.
  State.TransferId=S.Transfer.Id;State.RemainingKg=S.Transfer.RemainingKg;State.TransitKg=S.Transfer.InTransitKg;State.ArrivedKg=S.Transfer.ArrivedKg;
+ State.StalledStage=EProcessAutoStage::Idle;
  State.RecoveryPending=false;State.Active=true;State.RecoverySeconds=S.PhysicalSeconds;++State.RecoveryCount;M.AutomationActive=true;
  State.RecoveryReason=TEXT("현재 작업자 위치로 남은 단계 계산 · 저장된 명령 복원 없음");LastClockSequence=-1;
  Enter(EProcessAutoStage::RecoveryAdmit,S,Now);return true;

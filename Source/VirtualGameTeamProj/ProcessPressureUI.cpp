@@ -14,8 +14,6 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "HAL/PlatformTime.h"
-#include <cstdlib>
-#include <limits>
 
 void UProcessControlUI::BuildPressureControls(UVerticalBox* Panel)
 {
@@ -32,6 +30,7 @@ void UProcessControlUI::BuildPressureControls(UVerticalBox* Panel)
     auto* Input=W->WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(),TEXT("PressureInput"));
     auto InputStyle=Input->GetWidgetStyle();auto InputFont=InputStyle.TextStyle.Font;InputFont.Size=17;
     InputStyle.SetFont(InputFont);InputStyle.SetForegroundColor(FLinearColor(.025f,.055f,.09f));Input->SetWidgetStyle(InputStyle);
+    Input->OnTextChanged.AddDynamic(this,&UProcessControlUI::EditHopperPressure);
     Input->SetHintText(FText::FromString(TEXT("목표 kPa(g)")));Row->AddChildToHorizontalBox(Input)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
     auto* Apply=W->WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),TEXT("ApplyPressure"));
     auto* Caption=Text(TEXT("ApplyPressureText"));Caption->SetAutoWrapText(false);Caption->SetText(FText::FromString(TEXT("압력 적용")));Apply->AddChild(Caption);
@@ -48,20 +47,28 @@ void UProcessControlUI::BuildPressureControls(UVerticalBox* Panel)
     PressureControls->AddChildToVerticalBox(Text(TEXT("SupplyValvePressureSummary")))->SetPadding(FMargin(0,0,0,12));
 }
 
+void UProcessControlUI::EditHopperPressure(const FText& Text)
+{
+    if(!LoadingPressureEditor&&!PressureDraftEquipment.IsEmpty())
+        HopperPressureDrafts.Add(PressureDraftEquipment,Text.ToString());
+}
+
 void UProcessControlUI::ApplyPressure()
 {
     auto* W=Widget.Get();auto* Input=W?Cast<UEditableTextBox>(W->GetWidgetFromName(TEXT("PressureInput"))):nullptr;
     if(Is3D())return;
-    double KPa=std::numeric_limits<double>::quiet_NaN();
-    if(Input){const FString Text=Input->GetText().ToString().TrimStartAndEnd();FTCHARToUTF8 Bytes(*Text);char* End=nullptr;
-        KPa=std::strtod(Bytes.Get(),&End);if(Text.IsEmpty()||End==Bytes.Get()||!End||*End)KPa=std::numeric_limits<double>::quiet_NaN();}
+    double KPa=0;
+    if(!Input||!ProcessDisplay::Parse(Input->GetText().ToString(),KPa)){Refresh();return;}
     auto* S=Service.Get();if(!S||Selected()!=PressureDraftEquipment)return;
-    if(PressureDraftAutomatic||S->AutoRun.State.Active){
+    if(PressureDraftConnection!=S->State.Connection||PressureDraftEpoch!=S->State.Snapshot.Epoch||
+       PressureDraftStop!=S->State.StopRequest||PressureDraftAutomatic!=S->AutoRun.State.Active){Refresh();return;}
+    if(PressureDraftAutomatic){
         auto R=S->RequestStagePressure(FGuid::NewGuid(),PressureDraftEpoch,PressureDraftBatch,PressureDraftStage,PressureDraftSupplier,
             PressureDraftTransfer,PressureDraftEquipment,KPa*PlantControl::PaPerKPa);
         LocalError=R.Status==EProcessCommandStatus::Rejected?R.Message:FString();Refresh();return;
     }
-    Send(EProcessCommand::Pressure,KPa*PlantControl::PaPerKPa);
+    const auto Result=S->RequestForEpoch(FGuid::NewGuid(),PressureDraftEpoch,PressureDraftEquipment,EProcessCommand::Pressure,KPa*PlantControl::PaPerKPa);
+    LocalError=Result.Status==EProcessCommandStatus::Rejected?Result.Message:FString();Refresh();
 }
 
 void UProcessControlUI::RefreshPressureControls()
@@ -98,33 +105,57 @@ void UProcessControlUI::RefreshPressureControls()
         Body+=TEXT("\n게이지압 0 = 대기압 · 호퍼 값은 적용 압력 설정");
         Label(TEXT("SupplyValvePressureSummary"),Body);
     }
-    Label(TEXT("PressureLabel"),State.PressureScope+TEXT(" · 목표 압력 kPa(g)"));
-    Label(TEXT("PressureSummary"),TEXT("현재 적용  ")+Number(State.AppliedPressurePa)+TEXT("\n요청 설정  ")+Number(State.RequestedPressurePa));
-    Label(TEXT("PressureHelp"),FString(Target==2?TEXT("모델 시험 범위 -1~0 kPa(g). 출구 열림 시 적용 설정 0.\n"):TEXT("모델 시험 범위 -1~+1 kPa(g).\n"))+
-        TEXT("0 = 대기압 (101.325 kPa 절대압). 1 kPa = 1,000 Pa.\n이상적인 조절기 경계조건 · 센서값/실제 감압 결과 아님.")+
-        (Target==0&&!S->AutoRun.State.Active?TEXT("\n수동 운전에서는 공급 A~F에 공통 적용합니다."):TEXT("")));
-    auto* Input=Cast<UEditableTextBox>(W->GetWidgetFromName(TEXT("PressureInput")));
     const auto& Auto=S->AutoRun.State;
-    if(PressureDraftStage!=Auto.PressureStageToken||PressureDraftBatch!=Auto.RunId||PressureDraftAutomatic!=Auto.Active||PressureDraftEquipment!=Id||PressureDraftEpoch!=Snapshot.Epoch||PressureDraftConnection!=M.Connection||PressureDraftStop!=M.StopRequest)
-    {
-        // The service records StopRequest before the next snapshot reflects its atomic zero targets.
-        // Clear the editor immediately rather than copying that pre-stop requested value back in.
-        const bool NewStop=M.StopRequest.IsValid()&&PressureDraftStop!=M.StopRequest;
-        PressureDraftStage=Auto.PressureStageToken;PressureDraftBatch=Auto.RunId;PressureDraftSupplier=Auto.ActiveSupplier;
-        PressureDraftTransfer=Auto.Stage==EProcessAutoStage::Transferring?Auto.TransferId:0;PressureDraftAutomatic=Auto.Active;
-        PressureDraftEquipment=Id;PressureDraftEpoch=Snapshot.Epoch;PressureDraftConnection=M.Connection;PressureDraftStop=M.StopRequest;
-        if(Input)Input->SetText(FText::FromString(NewStop?FString(TEXT("0")):State.RequestedPressurePa.Validity==EPlantValueValidity::Valid?
-            ProcessDisplay::Exact(State.RequestedPressurePa.Value/PlantControl::PaPerKPa):FString()));
+    const FString Device=Supplier!=INDEX_NONE?FString::Printf(TEXT("공급 %c"),'A'+Supplier):Target==1?TEXT("WH-101"):TEXT("RH-201");
+    Label(TEXT("PressureLabel"),Device+TEXT(" 호퍼 압력"));
+    Label(TEXT("PressureHelp"),FString(Target==2?TEXT("수취 −1~0 kPa(g)"):TEXT("공급·칭량 −1~+1 kPa(g)"))+
+        TEXT(" · 0 kPa(g) = 대기압 · 적용 압력은 해석 경계 설정값"));
+    auto* Input=Cast<UEditableTextBox>(W->GetWidgetFromName(TEXT("PressureInput")));
+    const FString Scope=FString::Printf(TEXT("%lld/%lld/%s/%s/%s"),M.Connection,Snapshot.Epoch,*M.StopRequest.ToString(),
+        *Auto.RunId.ToString(),Auto.Active?*Auto.PressureStageToken.ToString():TEXT("manual"));
+    const bool ScopeChanged=PressureEditorScope!=Scope;
+    if(ScopeChanged){HopperPressureDrafts.Reset();PressureEditorScope=Scope;}
+    const bool Bind=ScopeChanged||PressureDraftEquipment!=Id||PressureDraftEpoch!=Snapshot.Epoch;
+    PressureDraftStage=Auto.PressureStageToken;PressureDraftBatch=Auto.RunId;PressureDraftSupplier=Auto.ActiveSupplier;
+    PressureDraftTransfer=Auto.Stage==EProcessAutoStage::Transferring?Auto.TransferId:0;PressureDraftAutomatic=Auto.Active;
+    PressureDraftEquipment=Id;PressureDraftEpoch=Snapshot.Epoch;PressureDraftConnection=M.Connection;PressureDraftStop=M.StopRequest;
+    const auto* Draft=HopperPressureDrafts.Find(Id);
+    if(Input&&(Bind||(!Draft&&!Input->HasKeyboardFocus()))){
+        const FString Initial=Draft?*Draft:State.AppliedPressurePa.Validity==EPlantValueValidity::Valid?
+            ProcessDisplay::Exact(State.AppliedPressurePa.Value/PlantControl::PaPerKPa):FString();
+        if(Input->GetText().ToString()!=Initial){
+            TGuardValue<bool> Guard(LoadingPressureEditor,true);
+            Input->SetText(FText::FromString(Initial));
+        }
     }
-    // Validate the submitted text on click, without silently clamping it or issuing a command here.
-    FString Reason=Auto.Active?S->AutoRun.PressureUnavailable(M,Now,Id):M.UnavailableReason(Id,EProcessCommand::Pressure,0,Now);
+    double Edited=0;
+    const bool Valid=Input&&ProcessDisplay::Parse(Input->GetText().ToString(),Edited)&&Edited>=-1&&Edited<=(Target==2?0:1);
+    FString Reason=Auto.Active?S->AutoRun.PressureUnavailable(M,Now,Id):M.UnavailableReason(Id,EProcessCommand::Pressure,Valid?Edited*PlantControl::PaPerKPa:0,Now);
     if(S->WebOwnsControl())Reason=S->LocalOperatorReason();
-    Label(TEXT("PressureAvailability"),Reason.IsEmpty()?(Auto.Active?S->AutoRun.PressureSection()+TEXT(" · 이번 구간에만 적용"):FString(TEXT("새 목표값 입력 후 압력 적용"))):Reason);
+    const bool CanEdit=M.Connected&&!M.IsStopping()&&(!Auto.Active||Reason.IsEmpty());
+    if(Reason.IsEmpty()&&!Valid)Reason=TEXT("표시된 범위 안의 숫자를 입력하세요.");
+    const bool Current=M.Fresh(Now)&&Snapshot.Error.IsEmpty()&&State.AppliedPressurePa.Validity==EPlantValueValidity::Valid;
+    FString Summary=Current?TEXT("현재 적용 ")+Number(State.AppliedPressurePa):FString(TEXT("압력 적용 미확인"));
+    if(Current&&State.AppliedPressurePa.Value==0)Summary+=TEXT(" · 대기압");
+    if(Draft&&Valid&&(!Current||Edited*PlantControl::PaPerKPa!=State.AppliedPressurePa.Value))
+        Summary+=FString(TEXT("\n적용 대기 "))+(Edited>0?TEXT("+"):TEXT(""))+ProcessDisplay::Number(Edited)+TEXT(" kPa(g)");
+    Summary+=TEXT("\n요청 설정 ")+Number(State.RequestedPressurePa);
+    if(!Auto.Active){
+        Summary+=TEXT("\n")+FString::Printf(TEXT("%s 계산 유량  "),*State.HopperFlowRoute)+
+            (State.HopperFlow.Validity==EPlantValueValidity::Valid?ProcessDisplay::Number(State.HopperFlow.Value,4)+TEXT(" m³/s"):FString(TEXT("미확인")));
+        if(S->RecipeRevision>0){
+            const auto R=S->GetAppliedRecipe();
+            const double Feed=R.SupplierFeedPa.IsValidIndex(Supplier)?R.SupplierFeedPa[Supplier]:R.FeedPressurePa[Target];
+            Summary+=TEXT("\n레시피 기준 · 공급→칭량 ")+ProcessDisplay::Number(Feed/1000.)+TEXT(" / 칭량→수취 ")+
+                ProcessDisplay::Number(R.TransferPressurePa[Target]/1000.)+TEXT(" kPa(g)");
+        }else Summary+=TEXT("\n레시피 기준 · 미적용");
+    }
+    Label(TEXT("PressureSummary"),Summary);
+    Label(TEXT("PressureAvailability"),Reason.IsEmpty()?(Auto.Active?S->AutoRun.PressureSection()+TEXT(" · 이번 구간에만 적용"):Device+TEXT("에만 적용 · 압력 적용을 누르세요.")):Reason);
     if(auto* T=W->GetWidgetFromName(TEXT("TransferPressureSummary")))T->SetVisibility(Auto.Active?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
     if(Auto.Active){
         const bool Participant=Auto.Stage==EProcessAutoStage::Feeding?(Id==TEXT("weigher")||Supplier==Auto.ActiveSupplier):
             Auto.Stage==EProcessAutoStage::Transferring&&(Target==1||Target==2);
-        const FString Device=Target==1?TEXT("칭량호퍼"):Target==2?TEXT("수취호퍼"):FString::Printf(TEXT("%c 공급"),'A'+Supplier);
         FString Body=S->AutoRun.PressureSection()+TEXT(" · ")+Device+TEXT(" 압력");
         if(Participant){
             Body+=TEXT("\n레시피 기준  ")+ProcessDisplay::Number(S->AutoRun.StageBaseline()[Target]/1000.)+TEXT(" kPa(g)");
@@ -135,13 +166,18 @@ void UProcessControlUI::RefreshPressureControls()
         }
         Label(TEXT("TransferPressureSummary"),Body);
     }
-    if(Input)Input->SetIsEnabled(Reason.IsEmpty());
+    if(Input)Input->SetIsEnabled(CanEdit);
     if(auto* B=Cast<UButton>(W->GetWidgetFromName(TEXT("ApplyPressure")))){B->SetIsEnabled(Reason.IsEmpty());B->SetToolTipText(FText::FromString(Reason));}
-    const FProcessCommandRecord* Latest=nullptr;
-    for(const auto& P:M.History)if(P.Value.Connection==M.Connection&&P.Value.Epoch==Snapshot.Epoch&&
-        ((P.Value.Command==EProcessCommand::Pressure&&(P.Value.IndividualPressure?P.Value.EquipmentId==Id:PlantControl::SamePressureTarget(P.Value.EquipmentId,Id)))||P.Value.UsesStopSequence)&&
-        (!Latest||P.Value.AcceptedAt>Latest->AcceptedAt))Latest=&P.Value;
-    Label(TEXT("PressureCommandStatus"),Latest?FProcessControlMachine::StatusText(Latest->Status)+TEXT(" · ")+Latest->Message:Reason);
+    const auto* Latest=Auto.Active?S->AutoRun.LatestStagePressure(M,Id):M.LatestManualPressure(Id);
+    FString CommandStatus;
+    if(Latest&&State.AppliedPressurePa.Validity!=EPlantValueValidity::Valid&&Latest->Status==EProcessCommandStatus::Applied)
+        CommandStatus=TEXT("이전 요청 응답 수신 · 현재 적용값 미확인");
+    else if(Latest){
+        CommandStatus=TEXT("요청 ")+ProcessDisplay::Number(Latest->Value/PlantControl::PaPerKPa)+TEXT(" kPa(g) · ")+
+            (Latest->IsPending()?FString(TEXT("적용 확인 중")):FProcessControlMachine::StatusText(Latest->Status));
+        if(!Latest->Message.IsEmpty())CommandStatus+=TEXT(" · ")+Latest->Message;
+    }
+    Label(TEXT("PressureCommandStatus"),CommandStatus);
     if(auto* T=W->GetWidgetFromName(TEXT("PressureCommandStatus")))T->SetToolTipText(FText::FromString(Latest?
         FString::Printf(TEXT("RequestId %s\n초기화 %lld · 연결 %lld · 요청 제어 번호 %lld\n작업자 압력 적용 번호 %lld"),
             *Latest->RequestId.ToString(),Latest->Epoch,Latest->Connection,Latest->Revision,Snapshot.PressureAppliedRevision):FString()));

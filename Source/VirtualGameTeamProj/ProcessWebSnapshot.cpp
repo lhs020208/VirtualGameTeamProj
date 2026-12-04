@@ -100,7 +100,6 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
     Child(M,TEXT("valve_before"),Metric(P?P->BeforeGaugePa:0,TEXT("Pa(g)"),PV,Why,TEXT("모델 추정값")));
     Child(M,TEXT("valve_after"),Metric(P?P->AfterGaugePa:0,TEXT("Pa(g)"),PV,Why,TEXT("모델 추정값")));
     Child(M,TEXT("valve_difference"),Metric(P?P->DifferencePa:0,TEXT("Pa"),PV,Why,TEXT("모델 추정값 · 직전 − 직후")));
-    Child(M,TEXT("flow"),Metric(P?P->FlowM3s:0,TEXT("m3/s"),Open&&P&&P->FlowValid?Status:PV,Why,TEXT("계산 유량")));
     Child(M,TEXT("weigher_pressure_applied"),Metric(S->AppliedGaugePressurePa.Y,TEXT("Pa(g)"),S->AppliedPressureValid?Status:TEXT("unknown"),FString(),TEXT("칭량호퍼 적용 압력 설정")));
     if(I<6){const auto& Purg=PlantPurgeFor(*S,I);const FString PurgeStatus=Purg.Supported?(Purg.Valid?Status:TEXT("unknown")):TEXT("unsupported");Child(M,TEXT("connector_mass"),Metric(Purg.ResidualKg,TEXT("kg"),PurgeStatus));Child(M,TEXT("connector_particles"),Metric(Purg.ResidualCount,TEXT("particles"),PurgeStatus));Child(M,TEXT("purge_requested"),Metric(Purg.RequestedEnabled?1:0,TEXT("bool"),PurgeStatus));Child(M,TEXT("purge_applied"),Metric(Purg.AppliedEnabled?1:0,TEXT("bool"),PurgeStatus));Child(M,TEXT("purge_pressure_requested"),Metric(Purg.RequestedGaugePa,TEXT("Pa(g)"),PurgeStatus));Child(M,TEXT("purge_pressure_applied"),Metric(Purg.AppliedGaugePa,TEXT("Pa(g)"),PurgeStatus));Child(M,TEXT("purge_flow"),Metric(Purg.FlowM3s,TEXT("m3/s"),Purg.Supported?(Purg.Valid?Status:TEXT("unknown")):TEXT("unsupported"),Purg.Diagnostic,TEXT("하류 독립 공기 계산 유량")));}
    }
@@ -110,11 +109,32 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
     Child(M,TEXT("rpm_target"),Metric(E.RequestedRPM,TEXT("rpm")));Child(M,TEXT("rpm_applied"),Metric(E.AppliedRPM,TEXT("rpm")));
     Child(M,TEXT("mass"),Metric(S->MixerMassKg,TEXT("kg"),S->ModelParticleMassKg>0?Status:TEXT("unknown"),FString(),TEXT("현재 모델 입자 질량 합계")));
    }
-   else Child(M,TEXT("flow"),Metric(S->Transfer.CalculatedCarrierFlowM3s,TEXT("m3/s"),S->Transfer.CarrierFlowValid?Status:TEXT("not_computed"),S->Transfer.Reason,TEXT("계산 이송 유량")));
+   if(Supply||Id==TEXT("weigher")||Id==TEXT("receiver"))
+    Child(M,TEXT("flow"),Metric(E.HopperFlow.Value,TEXT("m3/s"),Validity(E.HopperFlow.Validity),E.HopperFlowRoute,TEXT("계산 이송 유량")));
    auto Q=Entry(Id,Label,M);
+   if(E.HasValveActuator){
+    Text(Q,TEXT("valve_name"),ProcessPlantBinding::ValveLabel(Id));
+    const int32 Index=Supply?I:S->RequestedSuppliers.Num()+(Id==TEXT("receiver")?1:0);
+    Text(Q,TEXT("valve_caption"),V==EPlantValueValidity::Valid?ProcessOperatingReadout::Valve(*S,Index):FString(TEXT("현재 위치 미확인")));
+   }
+   if(Id==TEXT("receiver")&&S->ReceiverInletUnrated)Text(Q,TEXT("inlet_notice"),TEXT("BV122 · 구동 사양 미설정 · WH-101 출구 열기 보류"));
    if(!ValvePosition.IsEmpty())Text(Q,TEXT("valve_position"),ValvePosition);
    if(E.MeteredClosing&&ValvePosition==TEXT("closing"))Q->SetBoolField(TEXT("metered_closing"),true);
    if(Material)Text(Q,TEXT("role"),Material->Additive?TEXT("첨가제"):TEXT("일반 원료"));Text(Q,TEXT("kind"),Supply?TEXT("supplier"):Id);Equipment.Add(Val(Q));
+  }
+  for(int32 I=0;I<S->InletCount;++I){
+   const FString Id=ProcessPlantBinding::InletId(I),Name=ProcessPlantBinding::ValveLabel(Id);
+   const int32 K=S->RequestedSuppliers.Num()+2+I;
+   auto M=Obj();
+   const bool Known=S->HasInlet(I);
+   Child(M,TEXT("valve_requested"),Metric((S->RequestedInlets&(1u<<I))?1:0,TEXT("bool"),Known?Status:TEXT("unknown")));
+   if(Known){
+    const auto& A=S->ValveActuators[K];
+    Child(M,TEXT("valve_angle"),Metric(A.AngleDegrees,TEXT("deg"),Status));
+   }
+   auto Q=Entry(Id,Name,M);Text(Q,TEXT("kind"),TEXT("inlet"));Text(Q,TEXT("valve_name"),Name);
+   Text(Q,TEXT("valve_caption"),Known&&V==EPlantValueValidity::Valid?ProcessOperatingReadout::Valve(*S,K):FString(TEXT("현재 위치 미확인")));
+   Equipment.Add(Val(Q));
   }
   Snap->SetArrayField(TEXT("equipment"),Equipment);TArray<TSharedPtr<FJsonValue>> Regions;
   auto Pipe=Obj();Child(Pipe,TEXT("mass"),Metric(S->PipeMass.Kg,TEXT("kg"),V==EPlantValueValidity::Valid?Validity(S->PipeMass.Validity):Status));

@@ -16,13 +16,50 @@
 #include "Widgets/SWidget.h"
 #include <limits>
 
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProcessOperatorWarningProjection,"ProcessUI.Usability.OperatorWarningEvidence",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FProcessOperatorWarningProjection::RunTest(const FString&)
+{
+ auto* Service=NewObject<UProcessControlService>();
+ auto& M=Service->State;
+ auto& S=M.Snapshot;
+ M.Connected=true;M.Connection=1;S.Epoch=1;S.PublishedWallSeconds=10.;S.Validity=EPlantValueValidity::Valid;
+ S.RequestedSuppliers.Init(false,6);S.InletCount=7;S.ValveActuators.SetNum(15);
+ Service->ObserveOperatorWarnings(10.);
+ TestTrue(TEXT("Closed inlet and zero flow are normal"),Service->OperatorWarnings().IsEmpty());
+ S.ClosureGuardMask=1u<<11;
+ Service->ObserveOperatorWarnings(10.);
+ if(!TestEqual(TEXT("One guard warning"),Service->OperatorWarnings().Num(),1))return false;
+ const auto First=Service->OperatorWarnings()[0];
+ TestEqual(TEXT("D inlet, distinct from supply outlet"),First.Equipment,FString(TEXT("inlet-d")));
+ Service->ObserveOperatorWarnings(10.1);
+ TestEqual(TEXT("Repeated snapshot keeps occurrence"),Service->OperatorWarnings()[0].Occurrence,First.Occurrence);
+ S.ClosureGuardMask=0;
+ Service->ObserveOperatorWarnings(14.);
+ TestEqual(TEXT("Stale clear is not evidence of resolution"),Service->OperatorWarnings().Num(),1);
+ S.PublishedWallSeconds=14.;
+ Service->ObserveOperatorWarnings(14.);
+ TestTrue(TEXT("Fresh guard clear resolves warning"),Service->OperatorWarnings().IsEmpty());
+ auto& A=Service->AutoRun.State;
+ A.RunId=FGuid::NewGuid();A.Connection=M.Connection;A.Epoch=S.Epoch;A.RecoveryPending=true;
+ A.BatchRevision=S.SupplyABatch.CaptureRevision=1;S.Recovery.Supported=true;
+ S.Recovery.ForeignIds.Add(41);S.Recovery.ForeignSuppliers.Add(1);S.Recovery.ForeignRegions.Add(TEXT("weigher"));
+ Service->ObserveOperatorWarnings(14.);
+ if(!TestEqual(TEXT("Foreign material produces a recovery warning"),Service->OperatorWarnings().Num(),1))return false;
+ const auto& Warning=Service->OperatorWarnings()[0];
+ TestTrue(TEXT("Recovery warning identifies B and WH-101"),Warning.Observation.Contains(TEXT("B 원료"))&&Warning.Observation.Contains(TEXT("WH-101")));
+ ++S.Epoch;Service->ObserveOperatorWarnings(14.);
+ TestTrue(TEXT("Reset drops previous warning"),Service->OperatorWarnings().IsEmpty());
+ TestEqual(TEXT("Presentation generated no commands"),M.History.Num(),0);
+ return true;
+}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProcessDisplayNumbers,"ProcessUI.Usability.DisplayAndExactNumbers",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FProcessDisplayNumbers::RunTest(const FString&)
 {
  TestEqual(TEXT("integer zeros removed"),ProcessDisplay::Number(2),FString(TEXT("2")));
  TestEqual(TEXT("pressure trailing zeros removed"),ProcessDisplay::Number(.5),FString(TEXT("0.5")));
- TestEqual(TEXT("two display decimals"),ProcessDisplay::Mass(.039971117),FString(TEXT("39.97 g")));
- TestEqual(TEXT("small nonzero is not zero"),ProcessDisplay::Mass(.0000001),FString(TEXT("<0.01 g")));
+ TestEqual(TEXT("three display decimals"),ProcessDisplay::Mass(.039971117),FString(TEXT("39.971 g")));
+ TestEqual(TEXT("small nonzero is not zero"),ProcessDisplay::Mass(.0000001),FString(TEXT("<0.001 g")));
  TestEqual(TEXT("valid zero"),ProcessDisplay::Mass(0),FString(TEXT("0 g")));
  TestEqual(TEXT("unknown never zero"),ProcessDisplay::Mass(0,false),FString(TEXT("미확인")));
  TestTrue(TEXT("one residual particle retained"),ProcessDisplay::Mass(.0000001,true,1).Contains(TEXT("1개 남음")));
@@ -69,9 +106,9 @@ bool FProcessOperatorEditing::RunTest(const FString&)
  S.WeighingMass.Kg=.002;S.InWeighingHopper=8;S.WeighingLoadCell.Kg=.00125;
  UI->Refresh();
  TestTrue(TEXT("physical load and inventory are separately visible"),Text(TEXT("WeighingComparison")).Contains(TEXT("1.25 g"))&&Text(TEXT("WeighingComparison")).Contains(TEXT("2 g · 8개")));
- S.PipeMass.Validity=EPlantValueValidity::Valid;S.PipeMass.Kg=.0000001;UI->Refresh();TestTrue(TEXT("tiny residue visible in main screen"),Text(TEXT("OperatorSummary")).Contains(TEXT("<0.01 g")));
+ S.PipeMass.Validity=EPlantValueValidity::Valid;S.PipeMass.Kg=.0000001;UI->Refresh();TestTrue(TEXT("tiny residue visible in main screen"),Text(TEXT("OperatorSummary")).Contains(TEXT("<0.001 g")));
  auto& A=Service->AutoRun.State;A.RunId=FGuid::NewGuid();A.Epoch=S.Epoch;A.Connection=M.Connection;A.Stage=EProcessAutoStage::Complete;A.Active=false;A.BatchMode=EProcessBatchMode::SequentialAB;A.AdditiveEnabled=true;A.FinalAKg=.039971117;A.FinalBKg=.040051542;A.FinalAdditiveKg=.019864921;
- UI->Refresh();TestTrue(TEXT("compact final arrival"),Text(TEXT("OperatorSummary")).Contains(TEXT("39.97 g")));TestTrue(TEXT("raw final values available in details"),Text(TEXT("TransferTelemetry")).Contains(TEXT("39.971117 g")));TestFalse(TEXT("main screen omits old transfer diagnosis"),Text(TEXT("OperatorSummary")).Contains(TEXT("판정 불가")));
+ UI->Refresh();TestTrue(TEXT("compact final arrival"),Text(TEXT("OperatorSummary")).Contains(TEXT("39.971 g")));TestTrue(TEXT("raw final values available in details"),Text(TEXT("TransferTelemetry")).Contains(TEXT("39.971117 g")));TestFalse(TEXT("main screen omits old transfer diagnosis"),Text(TEXT("OperatorSummary")).Contains(TEXT("판정 불가")));
  TestTrue(TEXT("completed batch retains actual disabled new-start reason beside button"),Text(TEXT("OperatorActionHint")).Contains(Service->AutoRun.CanStart(M,FPlatformTime::Seconds())));
 
  // Operator guidance consumes the same live admission predicates; no device writes on query/navigation.

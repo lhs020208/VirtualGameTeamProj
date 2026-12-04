@@ -8,7 +8,7 @@ test('two individual sphere masses and sub-centigram display', ()=>{
  assert.ok(Math.abs(d*1000-.04021239)<1e-8);
  assert.ok(Math.abs(e*1000-.005026549)<1e-9);
  assert.equal(d/e,8);
- assert.equal(displayMetric({unit:'kg', validity:'valid', value:e},{mass:true}).text,'<0.01');
+ assert.equal(displayMetric({unit:'kg', validity:'valid', value:e},{mass:true}).text,'0.005');
 });
 test('count and mass basis survive serialization without rounding', ()=>{
  const r=emptyRecipe();

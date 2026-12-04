@@ -36,5 +36,30 @@ inline int32 SupplierIndex(const FString& Id)
     return INDEX_NONE;
 }
 
+inline FString InletId(int32 Index)
+{
+    if(Index==6)return TEXT("receiver-inlet");
+    return Index>=0&&Index<6?FString::Printf(TEXT("inlet-%c"),'a'+Index):FString();
+}
+inline int32 InletIndex(const FString& Id)
+{
+    if(Id==TEXT("receiver-inlet"))return 6;
+    return Id.Len()==7&&Id.StartsWith(TEXT("inlet-"),ESearchCase::CaseSensitive)&&Id[6]>='a'&&Id[6]<='f'?Id[6]-'a':INDEX_NONE;
+}
+// One equipment command target per physical valve. MX-301 has the same feed
+// valve as the RH-201 discharge. The WH outlet uses the runtime VT model.
+inline FString ValveLabel(const FString& Id)
+{
+    const int32 Inlet=InletIndex(Id);
+    if(Inlet==6)return TEXT("BV122 · RH-201 입구");
+    if(Inlet!=INDEX_NONE)return FString::Printf(TEXT("V102%c · WH-101의 %c 입구"),'A'+Inlet,'A'+Inlet);
+    const int32 Supplier = SupplierIndex(Id);
+    if (Supplier != INDEX_NONE)
+        return FString::Printf(TEXT("V101%c · 공급 %c 출구"), 'A'+Supplier, 'A'+Supplier);
+    if (Id == TEXT("weigher")) return TEXT("VT · WH-101 출구");
+    if (Id == TEXT("receiver")) return TEXT("BV272 · RH-201 출구 / MX-301 입구");
+    return FString();
+}
+
 inline bool SupportedCount(int32 Count) { return Count == 3 || Count == 6; }
 }

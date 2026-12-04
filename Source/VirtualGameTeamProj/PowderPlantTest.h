@@ -30,7 +30,7 @@ UCLASS()
 class VIRTUALGAMETEAMPROJ_API APowderPlantTest:public AActor {
  GENERATED_BODY()
  TMap<AActor*,FTransform> ValveInitialTransforms;
- TArray<FVector> ValvePivotsCm;
+ TArray<FVector> ValvePivotsCm,ValveAxesUE;
 
 public:
  APowderPlantTest();~APowderPlantTest();
@@ -42,6 +42,12 @@ public:
  // Existing levels keep OpenCL. The isolated CUDA level opts in explicitly.
  // Applies on ResetSimulation. Supply is a fraction of nominal 24 V gearbox availability.
  UPROPERTY(EditAnywhere,Category="Plant|Valve Drive") bool PoweredValves=false;
+ // Independent electrical gear drive profiles. Zero BV122 ratings mean uncommissioned.
+ UPROPERTY(EditAnywhere,Category="Plant|Valve Drive|V102",meta=(Units="s",ClampMin="0.1")) double WHInletTravelSeconds=11;
+ UPROPERTY(EditAnywhere,Category="Plant|Valve Drive|V102",meta=(DisplayName="V102 Drive Torque (N m)",ClampMin="0.1")) double WHInletTorqueNm=10;
+ UPROPERTY(EditAnywhere,Category="Plant|Valve Drive|BV122|BV272 기준 시험값",meta=(DisplayName="90° 공칭 전행정 시간 (해석초)",Units="s",ClampMin="0")) double RHInletTravelSeconds=24;
+ UPROPERTY(EditAnywhere,Category="Plant|Valve Drive|BV122|BV272 기준 시험값",meta=(DisplayName="구동 토크 (N·m)",ClampMin="0")) double RHInletTorqueNm=100;
+ UPROPERTY(EditAnywhere,Category="Plant|Valve Drive|BV122|BV272 기준 시험값",meta=(DisplayName="정격 전력 (W)",ClampMin="0")) double RHInletElectricalW=45;
  UPROPERTY(EditAnywhere,Category="Plant|Valve Drive",meta=(ClampMin="0",ClampMax="1")) double ValvePowerFraction=1;
  UPROPERTY(EditAnywhere,Category="Plant|Valve Drive",meta=(ClampMin="0.1")) double SmallValveTorqueNm=10;
  UPROPERTY(EditAnywhere,Category="Plant|Valve Drive",meta=(ClampMin="0.1")) double LargeValveTorqueNm=100;
@@ -134,6 +140,7 @@ private:
  bool ClaimControl(UProcessControlService* ServiceOwner);
  void ReleaseControl(UProcessControlService* ServiceOwner);
  bool ValidateControl(int64 Epoch, FString& Reason) const;
+ bool SetProcessInlet(int32 Index,bool Open,int64 Epoch,int64& Revision,FString& Reason);
  bool SetSupplierValve(int32 Index, bool Open, int64 Epoch, int64& Revision, FString& Reason, double TargetKg=-1, double ToleranceKg=0, int64 BatchRevision=0, FGuid RequestId=FGuid(), double Deadline=0);
  void RevokeDoseCutoff();
  bool SetWeighingValve(bool Open, int64 Epoch, int64& Revision, FString& Reason, double PreparationDeadline=0, int64 RequiredBatchRevision=0);

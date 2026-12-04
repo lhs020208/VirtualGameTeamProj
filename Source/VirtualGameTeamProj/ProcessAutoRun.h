@@ -35,6 +35,7 @@ public:
  double MixElapsed(const FPlantSimulationSnapshot& S) const {return S.Recovery.Supported?S.Recovery.AutomaticMixSeconds:S.PhysicalSeconds-State.MixerAppliedSimulationSeconds;}
 
  void ConfirmUI(int64 Epoch,int64 TransferId,double Time);
+ static FString ProgressSignature(const FPlantSimulationSnapshot& S);
  static FString StageText(EProcessAutoStage Stage);
 private:
  bool TickRecovery(FProcessControlMachine& M,double Now,const FProcessAutoCommand& Send);
