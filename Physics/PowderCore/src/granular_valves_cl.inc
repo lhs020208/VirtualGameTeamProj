@@ -10,6 +10,9 @@ float implicit_normal_force(float overlap,float vn,float stiffness,float damping
 #if GRANULAR_PLANT && PLANT_POWERED_VALVES
 // SI Blender world X; the UE visual uses the reflected-Y equivalent (-world-X).
 float3 valve_rotate(float3 p,float a){float s=sin(a),c=cos(a);return (float3)(p.x,c*p.y-s*p.z,s*p.y+c*p.z);}
+float3 valve_turn(float3 v,float3 shaft,float a){
+ return v*cos(a)+cross(shaft,v)*sin(a)+shaft*dot(shaft,v)*(1.f-cos(a));
+}
 float valve_distance(float3 p,float radius,float halfthickness,float3* normal){
  float radial=length(p.xy);float2 axis=radial>1.e-9f?p.xy/radial:(float2)(1,0);
  float dr=radial-radius,dz=fabs(p.z)-halfthickness;float2 outside=fmax((float2)(dr,dz),(float2)(0));
@@ -37,13 +40,20 @@ __kernel void valve_contacts(__global const float4* pos,__global const float4* v
  for(int j=0;j<count;++j){int k=base+6*j;float4 g=d[(int)d[5].x+2*j],state=d[k+1],cfg=d[k+4];float3 offset=pos[i].xyz-g.xyz;
   float4 ledger=(float4)(0);
   if(dot(offset,offset)<(g.w+r+.006f)*(g.w+r+.006f)){
-   float3 normal;float distance=valve_distance(valve_rotate(offset,-state.x),g.w,d[k+5].y,&normal);float penetration=r-distance;
+   float4 command=d[(int)d[5].x+2*j+1];
+   float3 shaft=command.x==3.f?(float3)(cos(command.w),sin(command.w),0.f):(float3)(1,0,0);
+   // BV122 closes across a +X pipe and turns from +X normal towards +Y about +Z.
+   if(command.x==4.f)shaft=(float3)(0,0,1);
+   float3 discPosition=valve_turn(offset,shaft,-state.x);
+   if(command.x==4.f)discPosition=discPosition.yzx;
+   float3 normal;float distance=valve_distance(discPosition,g.w,d[k+5].y,&normal);float penetration=r-distance;
    if(penetration>0){
 #if PLANT_LOCAL_STEPS
     if(stride>1 && (state.x!=0 || state.y!=0 || d[(int)d[5].x+2*j+1].y!=0))atomic_or(error,2048);
 #endif
-    normal=valve_rotate(normal,state.x);float3 arm=offset-normal*r;
-    float3 wall=(float3)(0,-state.y*arm.z,state.y*arm.y),relative=vel[i].xyz-wall;
+    if(command.x==4.f)normal=normal.zxy;
+    normal=valve_turn(normal,shaft,state.x);float3 arm=offset-normal*r;
+    float3 wall=cross(shaft,arm)*state.y,relative=vel[i].xyz-wall;
     float vn=dot(relative,normal);float damping=2*cfg.z*sqrt(cfg.y*mass);
     #if PLANT_IMPLICIT_CONTACT
     float fn=implicit_normal_force(penetration,vn,cfg.y,damping,mass,dt);
@@ -55,7 +65,7 @@ __kernel void valve_contacts(__global const float4* pos,__global const float4* v
     #if PLANT_WEIGHING
     if(d[(int)d[5].x+2*j+1].x==1.f)weighing_acceleration=force.z/mass;
 #endif
-    acceleration+=force/mass;ledger=(float4)(-cross(arm,force).x,fn,penetration,0);
+    acceleration+=force/mass;ledger=(float4)(-dot(cross(arm,force),shaft),fn,penetration,0);
     // Never silently tunnel through a driven disc or conceal an invalid contact step.
     if(penetration>r*.8f)atomic_or(error,128);
    }

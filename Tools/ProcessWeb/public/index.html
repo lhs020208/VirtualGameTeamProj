@@ -1,25 +1,31 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>분체 공정 · 배치 운전</title><link rel="stylesheet" href="/styles.css"><script type="module" src="/app.mjs"></script></head>
 <body>
-<header class="top"><div class="brand"><span class="brand-mark">P</span><div><div class="eyebrow">LOCAL PROCESS VIEWER</div><h1>분체 공정 <span>배치 운전</span></h1></div></div><div class="header-status"><span class="badge readonly">로컬 공정 제어</span><span id="mock-badge" class="badge mock" hidden>모의 데이터·모의 조작</span><span id="connection" class="badge waiting">연결 대기</span></div><div id="stop-action"></div></header>
+<header class="top"><div class="brand"><span class="brand-mark">P</span><div><div class="eyebrow">LOCAL PROCESS VIEWER</div><h1>분체 공정 <span>배치 운전</span></h1></div></div><div class="header-status"><span class="badge readonly">로컬 공정 제어</span><span id="mock-badge" class="badge mock" hidden>모의 데이터·모의 조작</span><span id="connection" class="badge waiting">연결 대기</span></div><div id="stop-action"></div><div id="operator-warnings" aria-label="현재 공정 경고" hidden></div></header>
 <main>
 <section class="summary" aria-label="현재 공정 상태"><div class="stage"><div class="eyebrow">현재 배치 단계</div><h2 id="stage">언리얼 연결 대기</h2><p id="stage-reason">지정된 해석 Actor의 확정 상태가 도착하면 표시합니다.</p></div><div class="clock"><div class="eyebrow">시뮬레이션 시간</div><div><strong id="simulation-time">—</strong><span>초</span></div><p id="execution">계산 상태 미확인</p></div><div class="owner"><div class="eyebrow">현재 조작 주체</div><strong id="owner">언리얼 · 조회 연결 대기</strong><p>일반 명령은 제어권을 가진 화면에서만 실행합니다. 3D 관찰은 언리얼에서 진행하세요.</p></div></section>
 <section id="notice" class="notice" role="status" aria-live="polite"><strong id="notice-title">언리얼 연결 대기</strong><span id="notice-action">로컬 연결과 대상 레벨을 확인하세요.</span></section>
-<section class="manual-toolbar panel"><div><button type="button" id="acquire">제어권 가져오기</button><button type="button" id="release">제어권 반환</button><p id="authority-reason" role="status"></p></div><div><div id="resume-action"></div><small>계산을 다시 시작합니다. 중단된 자동 투입은 대기합니다.</small></div><div id="pause-action"></div><p id="pause-explanation"></p><p id="stop-detail" role="status"></p></section>
-<nav class="batch-nav"><button type="button" id="show-process">공정 화면</button><button type="button" id="show-recipes">레시피 설정 열기</button></nav>
-<div class="workspace"><section class="process panel"><div class="panel-heading"><div><div class="eyebrow">PROCESS OVERVIEW</div><h2>공정도</h2></div><span class="hint">장비를 선택해 상세 상태 확인</span></div><div id="diagram-scroll"><div id="diagram"><svg id="pipes" aria-hidden="true"></svg><div id="equipment"></div></div></div><div id="regions" class="regions"></div><div class="legend"><span><i class="dot live"></i>열림 / 계산 중</span><span><i class="dot closed"></i>닫힘 / 정지</span><span><i class="dot uncertain"></i>미확인 · 상태 문구 확인</span><span>질량: 모델 계산량</span></div></section>
-<aside class="detail panel" aria-labelledby="detail-title"><div class="panel-heading"><div><div class="eyebrow">EQUIPMENT DETAIL</div><h2 id="detail-title">수취호퍼 RH-201</h2></div><span class="badge muted">상태 / 수동 조작</span></div><p id="equipment-summary" hidden></p><dl id="drive-values" aria-label="구동 상태"></dl><p id="detail-note">장비를 선택하면 확정된 상태를 표시합니다.</p><section id="transfer-pressure-panel" class="transfer-pressure-panel" hidden aria-label="현재 자동 구간 압력">
-<h3 id="pressure-section">자동 구간 압력</h3><p id="pressure-phase-note">현재 칭량→수취 이송에만 적용합니다. 다음 이송은 레시피 값으로 시작합니다.</p>
-<dl id="transfer-pressure-values"></dl><label for="transfer-pressure-input">편집 중인 호퍼 압력</label><div class="number-row"><button type="button" id="transfer-pressure-minus" aria-label="구간 압력 감소">−</button><input id="transfer-pressure-input" type="text" inputmode="decimal"><button type="button" id="transfer-pressure-plus" aria-label="구간 압력 증가">+</button><span>kPa(g)</span></div><p id="transfer-pressure-input-error" class="field-error"></p>
+<section class="manual-toolbar panel"><div><button type="button" id="acquire">제어권 가져오기</button><button type="button" id="release">제어권 반환</button><p id="authority-reason" role="status"></p></div><div><div id="resume-action"></div><small id="resume-help">계산을 다시 시작합니다. 중단된 자동 투입은 대기합니다.</small></div><div id="pause-action"></div><p id="pause-explanation"></p><p id="stop-detail" role="status"></p></section>
+<nav class="batch-nav"><button type="button" id="show-charge">① 초기 장입 확인</button><button type="button" id="show-recipes">② 레시피 목표</button><button type="button" id="show-process">③ 시작 전 확인</button></nav>
+<div class="workspace"><section class="process panel"><div class="panel-heading"><div><div class="eyebrow">PROCESS OVERVIEW</div><h2>공정도</h2></div><span class="hint">장비를 선택해 상세 상태 확인</span></div><div id="diagram-scroll"><div id="diagram"><div id="supplier-cards"></div><div id="diagram-routes"><svg id="pipes" aria-hidden="true"></svg><div id="equipment"></div></div></div></div><div id="weighing-results" aria-label="WH-101 원료별 계량 결과"></div><div id="regions" class="regions"></div><div class="legend"><span><i class="dot live"></i>열림 / 계산 중</span><span><i class="dot closed"></i>닫힘 / 정지</span><span><i class="dot uncertain"></i>미확인 · 상태 문구 확인</span><span>질량: 모델 계산량</span></div></section>
+<aside class="detail panel" aria-labelledby="detail-title"><div class="panel-heading"><div><div class="eyebrow">EQUIPMENT DETAIL</div><h2 id="detail-title">수취호퍼 RH-201</h2></div><span class="badge muted">상태 / 수동 조작</span></div><p id="warning-detail" hidden></p><p id="equipment-summary" hidden></p><p id="hopper-pressure-route" class="pressure-pair" hidden></p><dl id="drive-values" aria-label="구동 상태"></dl><p id="detail-note">장비를 선택하면 확정된 상태를 표시합니다.</p><section id="transfer-pressure-panel" class="transfer-pressure-panel" hidden aria-label="현재 자동 구간 압력">
+<h3 id="pressure-section">자동 구간 압력</h3>
+<dl id="transfer-pressure-values"></dl><p id="pressure-phase-note">현재 칭량→수취 이송에만 적용합니다. 다음 이송은 레시피 값으로 시작합니다.</p><label for="transfer-pressure-input">편집 중인 호퍼 압력</label><div class="number-row"><button type="button" id="transfer-pressure-minus" aria-label="구간 압력 감소">−</button><input id="transfer-pressure-input" type="text" inputmode="decimal"><button type="button" id="transfer-pressure-plus" aria-label="구간 압력 증가">+</button><span>kPa(g)</span></div><p id="transfer-pressure-input-error" class="field-error"></p>
 <button type="button" id="transfer-pressure-apply">압력 적용</button><p id="transfer-pressure-reason" class="action-reason"></p><p id="transfer-pressure-status" role="status"></p><details class="transfer-scope-detail"><summary>요청 대상 상세</summary><p id="transfer-pressure-sample"></p><p id="transfer-pressure-scope"></p></details><p id="transfer-pressure-mock-note"></p></section>
-<p id="dose-detail" hidden></p><section id="manual-detail" aria-label="장비 수동 조작"></section><dl id="detail-values"></dl><details><summary>연결·스냅샷 정보</summary><dl id="identity"></dl></details></aside></div>
-<details id="charge-panel" class="panel"><summary>초기 장입 설정 · WH-101 사전 계량 확인</summary>
- <h2>공급호퍼 초기 장입</h2><div id="charge-rows"></div>
- <p id="charge-total"></p><button type="button" id="charge-clear">전체 0개 · 설비만 시험</button>
- <button type="button" id="charge-apply">초기 장입 적용·초기화</button><span> 적용하면 입자 위치와 해석 시간이 초기화됩니다</span><p id="charge-apply-reason" role="status"></p>
- <h2>WH-101 사전 계량 확인 (선택)</h2><p>가상 기준 하중 100 g · 실제 원료량은 유지됩니다.</p>
+<details id="weighing-audit" hidden><summary>WH-101 계량 상세</summary><p id="dose-detail" style="white-space:pre-line"></p></details><section id="manual-detail" aria-label="장비 수동 조작"></section><dl id="detail-values"></dl><details><summary>연결·스냅샷 정보</summary><dl id="identity"></dl><pre id="warning-history" aria-label="공정 경고 이력"></pre></details></aside></div>
+<details id="charge-panel" class="panel"><summary>① 초기 장입</summary>
+ <div class="charge-layout">
+  <p>여기서는 호퍼에 처음 담을 양을 정합니다. 이번 배치에서 보낼 양은 ② 레시피 목표에서 정합니다.</p>
+  <div class="charge-toolbar"><label>시뮬레이션 방식 <select id="charge-mode"><option value="formal">정식 · OpenCL</option><option value="simplified">간이 · GPU 공유</option></select></label><button type="button" id="charge-clear">전체 0개 · 설비만 시험</button><button type="button" id="confirm-charge">현재 장입으로 ② 이번 배치 목표 설정</button></div>
+  <div id="charge-rows" tabindex="0" aria-label="공급호퍼 장입 목록"></div>
+  <div class="charge-footer" role="group" aria-label="초기 장입 적용"><div><strong id="charge-total"></strong><p>적용하면 입자를 다시 배치하고 해석 시간이 0초가 됩니다.</p></div>
+   <button type="button" id="charge-apply">초기 장입 적용·초기화</button>
+   <p id="charge-apply-reason" role="status"></p></div>
+ </div></details>
+<details id="charge-scale" class="panel"><summary>칭량호퍼 저울 점검 (선택)</summary>
+ <p>빈 호퍼 0 g 확인 → 가상 추 100 g 확인 → 추 제거 후 0 g 확인</p><p>가상 기준 하중 100 g · 실제 원료량은 유지됩니다.</p>
  <p id="scale-status" role="status"></p><button type="button" id="scale-advance">빈 호퍼 0 g 확인</button> <button type="button" id="scale-cancel">계량 확인 취소</button><p id="scale-reason"></p>
- </details>
+</details>
 <section id="batch-operation" class="panel batch-operation" aria-label="배치 운전">
  <div><h2>자동 배치</h2><p id="applied-summary">적용 레시피 확인 대기</p><button type="button" id="batch-start">자동 배치 시작</button><p id="start-reason" class="action-reason"></p><button type="button" id="start-settings">레시피 설정으로 이동</button> <button type="button" id="open-charge">초기 장입 설정 열기</button></div>
  <div><h3>이번 실행값</h3><p id="execution-summary">배치 시작 전</p><p id="transfer-progress"></p><p id="mix-progress"></p><p id="additive-progress"></p></div>
@@ -32,13 +38,17 @@
 </section>
 <section id="recipe-panel" class="panel recipe-panel" hidden aria-label="레시피 설정">
  <div class="panel-heading"><h2>레시피 설정 · 편집값</h2><button type="button" id="return-process">공정 화면으로 돌아가기</button></div>
- <div class="recipe-library"><button type="button" id="recipe-list">목록 새로고침</button><select id="recipe-files" aria-label="저장 레시피"><option value="">레시피 목록 확인 필요</option></select><button type="button" id="recipe-load">선택 레시피 불러오기</button><button type="button" id="recipe-copy">현재 적용값을 편집으로 복사</button></div>
- <p id="recipe-library-reason"></p><p id="recipe-feedback" role="status"></p><p>불러오기 → 전체 적용 → 공정 화면에서 시작은 각각 별도 조작입니다. 저장·불러오기·적용은 장비를 움직이지 않습니다.</p>
- <div id="recipe-fields" class="recipe-grid"></div>
+ <h3>이번 배치에 사용할 호퍼와 투입 순서</h3><div id="recipe-shared-pressure"></div><div id="recipe-rows"></div>
+ <div class="recipe-library"><button type="button" id="recipe-list">목록 새로고침</button><select id="recipe-files" aria-label="저장 레시피"><option value="">저장 레시피 선택(선택 사항)</option></select><button type="button" id="recipe-load" disabled>선택 레시피 불러오기</button><button type="button" id="recipe-copy">현재 적용값을 편집으로 복사</button></div>
+ <p id="recipe-library-reason"></p><p id="recipe-dirty"></p><p id="recipe-feedback" role="status"></p><h3>자동 배치 시작에 사용할 설정</h3><p id="recipe-applied-summary"></p><p>저장 파일 없이 개별 목표를 입력할 수 있습니다. 변경한 값은 레시피 검증·적용 후 시작에 사용합니다. 저장·불러오기·적용은 장비를 움직이지 않습니다.</p>
+ <p id="recipe-common-diameter"></p><div id="recipe-fields" class="recipe-grid"></div>
+ <details id="recipe-other-pressures"><summary>이번 투입 순서에 없는 공급호퍼 기준값</summary><div id="recipe-unused-source-fields" class="recipe-grid"></div></details>
+ <div id="recipe-feed-receiver"></div>
+ <fieldset><legend>WH-101 칭량 → RH-201 수취</legend><div id="recipe-transfer-fields" class="recipe-grid"></div>
+ <p>0 kPa(g) = 대기압 · −1 kPa(g) = 모델의 최대 흡입 설정</p><p id="recipe-transfer-pair" class="pressure-pair"></p></fieldset>
  <p id="recipe-order"></p><p>공급 단계에는 선택된 공급원의 기준값을 사용합니다. 칭량→수취 단계의 공급 압력은 0입니다. 표시명은 호퍼·물성을 바꾸지 않습니다.</p>
- <div class="recipe-buttons"><button type="button" id="recipe-save-new">새 이름으로 저장</button><button type="button" id="recipe-apply">레시피 전체 적용</button><button type="button" id="recipe-charge">초기 장입 설정 열기</button><span id="charge-reason"></span><p id="recipe-action-reason"></p></div>
+ <label id="diameter-review-row" hidden><input type="checkbox" id="diameter-review">현재 호퍼별 장입 지름으로 환산된 목표 개수와 g를 확인했습니다</label><div id="recipe-save-name"></div><div class="recipe-buttons"><button type="button" id="recipe-save-new">새 이름으로 파일 저장</button><button type="button" id="recipe-apply">레시피 전체 검증·적용</button><button type="button" id="recipe-charge">초기 장입 설정 열기</button><span id="charge-reason"></span><p id="recipe-action-reason"></p></div>
  <details><summary>선택 레시피 덮어쓰기</summary><p id="overwrite-target">대상 선택 필요</p><label><input type="checkbox" id="overwrite-confirm"> 표시된 대상의 저장 내용을 편집값으로 교체합니다.</label><button type="button" id="recipe-overwrite">선택 레시피 덮어쓰기</button><p id="overwrite-reason"></p></details>
- <h3>현재 적용값 · 다음 실행에 사용</h3><p id="recipe-applied-summary"></p><p id="recipe-dirty"></p>
 </section>
 <section class="panel request-panel"><details><summary>명령 처리 상태와 요청 번호</summary><button type="button" id="refresh-results">미확인 요청 결과 조회</button><div id="requests" aria-live="polite"></div></details></section><section class="results panel"><div class="panel-heading"><h2>원료별 배치 결과</h2><span>현재 위치의 확인량 · 누적 통과량 아님</span></div><div class="table-scroll"><table><thead><tr><th>원료</th><th>목표량</th><th>확정 계량량</th><th>수취호퍼 확인량</th><th>혼합기 도착량</th></tr></thead><tbody id="material-results"></tbody></table></div><p id="block-reason"></p></section>
 <footer><span>모델 계산값 · 현재 연결과 데이터 유효성은 상단에서 확인하세요.</span><span id="transport-note">로컬 서버 조회 준비 중</span></footer>

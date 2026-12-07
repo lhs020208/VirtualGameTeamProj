@@ -16,13 +16,50 @@
 #include "Widgets/SWidget.h"
 #include <limits>
 
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProcessOperatorWarningProjection,"ProcessUI.Usability.OperatorWarningEvidence",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FProcessOperatorWarningProjection::RunTest(const FString&)
+{
+ auto* Service=NewObject<UProcessControlService>();
+ auto& M=Service->State;
+ auto& S=M.Snapshot;
+ M.Connected=true;M.Connection=1;S.Epoch=1;S.PublishedWallSeconds=10.;S.Validity=EPlantValueValidity::Valid;
+ S.RequestedSuppliers.Init(false,6);S.InletCount=7;S.ValveActuators.SetNum(15);
+ Service->ObserveOperatorWarnings(10.);
+ TestTrue(TEXT("Closed inlet and zero flow are normal"),Service->OperatorWarnings().IsEmpty());
+ S.ClosureGuardMask=1u<<11;
+ Service->ObserveOperatorWarnings(10.);
+ if(!TestEqual(TEXT("One guard warning"),Service->OperatorWarnings().Num(),1))return false;
+ const auto First=Service->OperatorWarnings()[0];
+ TestEqual(TEXT("D inlet, distinct from supply outlet"),First.Equipment,FString(TEXT("inlet-d")));
+ Service->ObserveOperatorWarnings(10.1);
+ TestEqual(TEXT("Repeated snapshot keeps occurrence"),Service->OperatorWarnings()[0].Occurrence,First.Occurrence);
+ S.ClosureGuardMask=0;
+ Service->ObserveOperatorWarnings(14.);
+ TestEqual(TEXT("Stale clear is not evidence of resolution"),Service->OperatorWarnings().Num(),1);
+ S.PublishedWallSeconds=14.;
+ Service->ObserveOperatorWarnings(14.);
+ TestTrue(TEXT("Fresh guard clear resolves warning"),Service->OperatorWarnings().IsEmpty());
+ auto& A=Service->AutoRun.State;
+ A.RunId=FGuid::NewGuid();A.Connection=M.Connection;A.Epoch=S.Epoch;A.RecoveryPending=true;
+ A.BatchRevision=S.SupplyABatch.CaptureRevision=1;S.Recovery.Supported=true;
+ S.Recovery.ForeignIds.Add(41);S.Recovery.ForeignSuppliers.Add(1);S.Recovery.ForeignRegions.Add(TEXT("weigher"));
+ Service->ObserveOperatorWarnings(14.);
+ if(!TestEqual(TEXT("Foreign material produces a recovery warning"),Service->OperatorWarnings().Num(),1))return false;
+ const auto& Warning=Service->OperatorWarnings()[0];
+ TestTrue(TEXT("Recovery warning identifies B and WH-101"),Warning.Observation.Contains(TEXT("B 원료"))&&Warning.Observation.Contains(TEXT("WH-101")));
+ ++S.Epoch;Service->ObserveOperatorWarnings(14.);
+ TestTrue(TEXT("Reset drops previous warning"),Service->OperatorWarnings().IsEmpty());
+ TestEqual(TEXT("Presentation generated no commands"),M.History.Num(),0);
+ return true;
+}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProcessDisplayNumbers,"ProcessUI.Usability.DisplayAndExactNumbers",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FProcessDisplayNumbers::RunTest(const FString&)
 {
  TestEqual(TEXT("integer zeros removed"),ProcessDisplay::Number(2),FString(TEXT("2")));
  TestEqual(TEXT("pressure trailing zeros removed"),ProcessDisplay::Number(.5),FString(TEXT("0.5")));
- TestEqual(TEXT("two display decimals"),ProcessDisplay::Mass(.039971117),FString(TEXT("39.97 g")));
- TestEqual(TEXT("small nonzero is not zero"),ProcessDisplay::Mass(.0000001),FString(TEXT("<0.01 g")));
+ TestEqual(TEXT("three display decimals"),ProcessDisplay::Mass(.039971117),FString(TEXT("39.971 g")));
+ TestEqual(TEXT("small nonzero is not zero"),ProcessDisplay::Mass(.0000001),FString(TEXT("<0.001 g")));
  TestEqual(TEXT("valid zero"),ProcessDisplay::Mass(0),FString(TEXT("0 g")));
  TestEqual(TEXT("unknown never zero"),ProcessDisplay::Mass(0,false),FString(TEXT("미확인")));
  TestTrue(TEXT("one residual particle retained"),ProcessDisplay::Mass(.0000001,true,1).Contains(TEXT("1개 남음")));
@@ -50,28 +87,28 @@ bool FProcessOperatorEditing::RunTest(const FString&)
  auto Text=[&](const TCHAR* N){return CastChecked<UTextBlock>(W->GetWidgetFromName(N))->GetText().ToString();};
  TestNotNull(TEXT("operator layout created"),W->GetWidgetFromName(TEXT("OperatorSummary")));
  auto Slate=W->TakeWidget();UI->ToggleRecipes();W->ForceLayoutPrepass();
- UI->CopyAppliedRecipe();const FString Initial=Input(TEXT("RecipeTargetA"))->GetText().ToString();
- Input(TEXT("RecipeMaterialA"))->SetText(FText::FromString(TEXT("이름만 수정")));UI->ApplyRecipeDraft();
- const auto Applied=Service->GetAppliedRecipe();auto Expected=R;Expected.MaterialA=TEXT("이름만 수정");TestTrue(TEXT("unmodified native recipe numbers remain exact"),ProcessRecipe::Same(Applied,Expected));
+ UI->CopyAppliedRecipe();const FString Initial=Input(TEXT("FeedSlot0Target"))->GetText().ToString();
+ Input(TEXT("FeedSlot0Name"))->SetText(FText::FromString(TEXT("이름만 수정")));UI->ApplyRecipeDraft();
+ const auto Applied=Service->GetAppliedRecipe();auto Expected=R;Expected.Entries=ProcessRecipe::OrderedEntries(R);Expected.Mode=EProcessBatchMode::HopperSequence;Expected.Entries[0].DisplayName=TEXT("이름만 수정");TestTrue(TEXT("unmodified native recipe numbers remain exact"),ProcessRecipe::Same(Applied,Expected));
  const int32 Commands=M.History.Num();
- Input(TEXT("RecipeTargetA"))->SetText(FText::FromString(TEXT("39.97111712345678")));
+ Input(TEXT("FeedSlot0Target"))->SetText(FText::FromString(TEXT("39.97111712345678")));
  for(int I=0;I<20;++I){++S.Sequence;S.PublishedWallSeconds=FPlatformTime::Seconds();UI->Refresh();}
- TestEqual(TEXT("snapshot refresh never replaces typed text"),Input(TEXT("RecipeTargetA"))->GetText().ToString(),FString(TEXT("39.97111712345678")));
- auto* Plus=CastChecked<UButton>(W->GetWidgetFromName(TEXT("RecipeTargetAPlus")));Plus->OnClicked.Broadcast();double Value=0;ProcessDisplay::Parse(Input(TEXT("RecipeTargetA"))->GetText().ToString(),Value);TestEqual(TEXT("gram step preserves fractional draft"),Value,39.97111712345678+1.);
- Input(TEXT("RecipeTargetA"))->OnTextCommitted.Broadcast(Input(TEXT("RecipeTargetA"))->GetText(),ETextCommit::OnEnter);
+ TestEqual(TEXT("snapshot refresh never replaces typed text"),Input(TEXT("FeedSlot0Target"))->GetText().ToString(),FString(TEXT("39.97111712345678")));
+ auto* Plus=CastChecked<UButton>(W->GetWidgetFromName(TEXT("FeedSlot0TargetPlus")));Plus->OnClicked.Broadcast();double Value=0;ProcessDisplay::Parse(Input(TEXT("FeedSlot0Target"))->GetText().ToString(),Value);TestEqual(TEXT("gram step preserves fractional draft"),Value,39.97111712345678+1.);
+ Input(TEXT("FeedSlot0Target"))->OnTextCommitted.Broadcast(Input(TEXT("FeedSlot0Target"))->GetText(),ETextCommit::OnEnter);
  TestEqual(TEXT("step/Enter/refresh issue no process command"),M.History.Num(),Commands);TestTrue(TEXT("draft has not applied"),ProcessRecipe::Same(Service->GetAppliedRecipe(),Applied));
- TestTrue(TEXT("dirty state beside input"),Text(TEXT("RecipeTargetAFeedback")).Contains(TEXT("미적용")));
- Input(TEXT("RecipeTargetA"))->SetText(FText::FromString(TEXT("nan")));UI->Refresh();TestTrue(TEXT("invalid reason beside input"),Text(TEXT("RecipeTargetAFeedback")).Contains(TEXT("유한한 숫자")));UI->ApplyRecipeDraft();TestTrue(TEXT("invalid apply preserves complete recipe"),ProcessRecipe::Same(Service->GetAppliedRecipe(),Applied));
+ TestTrue(TEXT("dirty state beside input"),Text(TEXT("FeedSlot0TargetFeedback")).Contains(TEXT("미적용")));
+ Input(TEXT("FeedSlot0Target"))->SetText(FText::FromString(TEXT("nan")));UI->Refresh();TestTrue(TEXT("invalid reason beside input"),Text(TEXT("FeedSlot0TargetFeedback")).Contains(TEXT("유한한 숫자")));UI->ApplyRecipeDraft();TestTrue(TEXT("invalid apply preserves complete recipe"),ProcessRecipe::Same(Service->GetAppliedRecipe(),Applied));
  Input(TEXT("RecipeDelay"))->SetText(FText::FromString(TEXT("0.2")));CastChecked<UButton>(W->GetWidgetFromName(TEXT("RecipeDelayPlus")))->OnClicked.Broadcast();TestEqual(TEXT("decimal step does not expose binary rounding tail"),Input(TEXT("RecipeDelay"))->GetText().ToString(),FString(TEXT("0.3")));
- Input(TEXT("RecipeTargetA"))->SetText(FText::FromString(TEXT("125000000000000000000")));Plus->OnClicked.Broadcast();double Large=0;ProcessDisplay::Parse(Input(TEXT("RecipeTargetA"))->GetText().ToString(),Large);TestEqual(TEXT("large exponent zero is never trimmed by decimal step"),Large,1.25e20);
+ Input(TEXT("FeedSlot0Target"))->SetText(FText::FromString(TEXT("125000000000000000000")));Plus->OnClicked.Broadcast();double Large=0;ProcessDisplay::Parse(Input(TEXT("FeedSlot0Target"))->GetText().ToString(),Large);TestEqual(TEXT("large exponent zero is never trimmed by decimal step"),Large,1.25e20);
  TestFalse(TEXT("Start cannot steal Enter focus"),CastChecked<UButton>(W->GetWidgetFromName(TEXT("AutoStartA")))->GetIsFocusable());
  S.WeighingMass.Validity=S.WeighingLoadCell.Validity=EPlantValueValidity::Valid;
  S.WeighingMass.Kg=.002;S.InWeighingHopper=8;S.WeighingLoadCell.Kg=.00125;
  UI->Refresh();
  TestTrue(TEXT("physical load and inventory are separately visible"),Text(TEXT("WeighingComparison")).Contains(TEXT("1.25 g"))&&Text(TEXT("WeighingComparison")).Contains(TEXT("2 g · 8개")));
- S.PipeMass.Validity=EPlantValueValidity::Valid;S.PipeMass.Kg=.0000001;UI->Refresh();TestTrue(TEXT("tiny residue visible in main screen"),Text(TEXT("OperatorSummary")).Contains(TEXT("<0.01 g")));
+ S.PipeMass.Validity=EPlantValueValidity::Valid;S.PipeMass.Kg=.0000001;UI->Refresh();TestTrue(TEXT("tiny residue visible in main screen"),Text(TEXT("OperatorSummary")).Contains(TEXT("<0.001 g")));
  auto& A=Service->AutoRun.State;A.RunId=FGuid::NewGuid();A.Epoch=S.Epoch;A.Connection=M.Connection;A.Stage=EProcessAutoStage::Complete;A.Active=false;A.BatchMode=EProcessBatchMode::SequentialAB;A.AdditiveEnabled=true;A.FinalAKg=.039971117;A.FinalBKg=.040051542;A.FinalAdditiveKg=.019864921;
- UI->Refresh();TestTrue(TEXT("compact final arrival"),Text(TEXT("OperatorSummary")).Contains(TEXT("39.97 g")));TestTrue(TEXT("raw final values available in details"),Text(TEXT("TransferTelemetry")).Contains(TEXT("39.971117 g")));TestFalse(TEXT("main screen omits old transfer diagnosis"),Text(TEXT("OperatorSummary")).Contains(TEXT("판정 불가")));
+ UI->Refresh();TestTrue(TEXT("compact final arrival"),Text(TEXT("OperatorSummary")).Contains(TEXT("39.971 g")));TestTrue(TEXT("raw final values available in details"),Text(TEXT("TransferTelemetry")).Contains(TEXT("39.971117 g")));TestFalse(TEXT("main screen omits old transfer diagnosis"),Text(TEXT("OperatorSummary")).Contains(TEXT("판정 불가")));
  TestTrue(TEXT("completed batch retains actual disabled new-start reason beside button"),Text(TEXT("OperatorActionHint")).Contains(Service->AutoRun.CanStart(M,FPlatformTime::Seconds())));
 
  // Operator guidance consumes the same live admission predicates; no device writes on query/navigation.
@@ -79,8 +116,8 @@ bool FProcessOperatorEditing::RunTest(const FString&)
  Service->AutoRun.Settings=Service->AutoSettings=FProcessAutoSettings();UI->Refresh();
  TestFalse(TEXT("unconfigured start disabled"),CastChecked<UButton>(W->GetWidgetFromName(TEXT("AutoStartA")))->GetIsEnabled());
  TestTrue(TEXT("actual RPM blocker beside disabled start"),Text(TEXT("OperatorActionHint")).Contains(TEXT("RPM")));
- TestTrue(TEXT("recipe not applied explicitly stated"),Text(TEXT("OperatorActionHint")).Contains(TEXT("레시피 미적용")));
- UI->OpenRecipeSettings();TestTrue(TEXT("applied values visible outside scrolling editor"),Text(TEXT("OperatorAppliedRecipe")).Contains(TEXT("현재 개별 적용값")));
+ TestTrue(TEXT("current individual settings identified"),Text(TEXT("OperatorActionHint")).Contains(TEXT("저장 레시피 미선택")));
+ UI->OpenRecipeSettings();TestTrue(TEXT("applied values visible outside scrolling editor"),Text(TEXT("OperatorAppliedRecipe")).Contains(TEXT("현재 운전 설정")));
  Service->ApplyRecipe(R,Why);UI->Refresh();TestTrue(TEXT("applied recipe separate from remaining blocker"),Text(TEXT("OperatorActionHint")).Contains(TEXT("레시피 적용됨")));
  TestFalse(TEXT("recipe apply is not process readiness"),CastChecked<UButton>(W->GetWidgetFromName(TEXT("AutoStartA")))->GetIsEnabled());
  UI->CloseRecipes();

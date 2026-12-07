@@ -30,7 +30,7 @@ UCLASS()
 class VIRTUALGAMETEAMPROJ_API APowderPlantTest:public AActor {
  GENERATED_BODY()
  TMap<AActor*,FTransform> ValveInitialTransforms;
- TArray<FVector> ValvePivotsCm;
+ TArray<FVector> ValvePivotsCm,ValveAxesUE;
 
 public:
  APowderPlantTest();~APowderPlantTest();
@@ -42,6 +42,12 @@ public:
  // Existing levels keep OpenCL. The isolated CUDA level opts in explicitly.
  // Applies on ResetSimulation. Supply is a fraction of nominal 24 V gearbox availability.
  UPROPERTY(EditAnywhere,Category="Plant|Valve Drive") bool PoweredValves=false;
+ // Independent electrical gear drive profiles. Zero BV122 ratings mean uncommissioned.
+ UPROPERTY(EditAnywhere,Category="Plant|Valve Drive|V102",meta=(Units="s",ClampMin="0.1")) double WHInletTravelSeconds=11;
+ UPROPERTY(EditAnywhere,Category="Plant|Valve Drive|V102",meta=(DisplayName="V102 Drive Torque (N m)",ClampMin="0.1")) double WHInletTorqueNm=10;
+ UPROPERTY(EditAnywhere,Category="Plant|Valve Drive|BV122|BV272 기준 시험값",meta=(DisplayName="90° 공칭 전행정 시간 (해석초)",Units="s",ClampMin="0")) double RHInletTravelSeconds=24;
+ UPROPERTY(EditAnywhere,Category="Plant|Valve Drive|BV122|BV272 기준 시험값",meta=(DisplayName="구동 토크 (N·m)",ClampMin="0")) double RHInletTorqueNm=100;
+ UPROPERTY(EditAnywhere,Category="Plant|Valve Drive|BV122|BV272 기준 시험값",meta=(DisplayName="정격 전력 (W)",ClampMin="0")) double RHInletElectricalW=45;
  UPROPERTY(EditAnywhere,Category="Plant|Valve Drive",meta=(ClampMin="0",ClampMax="1")) double ValvePowerFraction=1;
  UPROPERTY(EditAnywhere,Category="Plant|Valve Drive",meta=(ClampMin="0.1")) double SmallValveTorqueNm=10;
  UPROPERTY(EditAnywhere,Category="Plant|Valve Drive",meta=(ClampMin="0.1")) double LargeValveTorqueNm=100;
@@ -128,12 +134,16 @@ public:
 private:
     int64 RevokedPressureEpoch=-1,RevokedPressureRevision=0;
  friend class UProcessControlService;
+#if WITH_DEV_AUTOMATION_TESTS
+ friend class FChargeSetupTest;
+#endif
  TWeakObjectPtr<UProcessControlService> ControlOwner;
  FPlantControlTargets ControlTargets;
  bool AutomaticCancelStopPending=false;
  bool ClaimControl(UProcessControlService* ServiceOwner);
  void ReleaseControl(UProcessControlService* ServiceOwner);
  bool ValidateControl(int64 Epoch, FString& Reason) const;
+ bool SetProcessInlet(int32 Index,bool Open,int64 Epoch,int64& Revision,FString& Reason,FPlantInletDoseTarget Meter={});
  bool SetSupplierValve(int32 Index, bool Open, int64 Epoch, int64& Revision, FString& Reason, double TargetKg=-1, double ToleranceKg=0, int64 BatchRevision=0, FGuid RequestId=FGuid(), double Deadline=0);
  void RevokeDoseCutoff();
  bool SetWeighingValve(bool Open, int64 Epoch, int64& Revision, FString& Reason, bool Manual, double PreparationDeadline=0, int64 RequiredBatchRevision=0);
@@ -144,12 +154,12 @@ private:
  bool SetMixerEnabled(bool Enabled, int64 Epoch, int64& Revision, FString& Reason, int64 RequiredBatchRevision=0, double Deadline=0);
  bool SetLiveMixerRPM(double RPM,int64 Epoch,int64 MixRun,double EndSeconds,double Deadline,int64& Revision,FString& Reason);
  bool SetMixerRPM(double RPM, int64 Epoch, int64& Revision, FString& Reason);
-    bool SetGaugePressure(int32 Target, double Pa, int64 Epoch, int64& Revision, FString& Reason,int64 TransferId=0,double Deadline=0,int32 Supplier=INDEX_NONE,int64 Capture=0,int32 ActiveSource=INDEX_NONE);
+    bool SetGaugePressure(int32 Target, double Pa, int64 Epoch, int64& Revision, FString& Reason,int64 TransferId=0,double Deadline=0,int32 Supplier=INDEX_NONE,int64 Capture=0,int32 ActiveSource=INDEX_NONE,bool AtFeedInlet=false);
     void RevokeTransferPressure();
     bool StagePressureRevokedBeforeUpload(int64 Epoch,int64 Revision) const {
         return Revision>0&&RevokedPressureEpoch==Epoch&&RevokedPressureRevision==Revision;
     }
- bool FinalizeADose(double TargetKg,double ToleranceKg,int64 CaptureRevision,int64 Epoch,int64& Revision,FString& Reason,double Deadline);
+ bool FinalizeADose(double TargetKg,double ToleranceKg,int64 CaptureRevision,int64 Epoch,int64& Revision,FString& Reason,double Deadline,bool FullStock=false);
  bool CaptureInitialABatch(int64 Epoch,int64& Revision,FString& Reason,int32 Supplier=0);
  void CancelAutomaticControls();
  bool RecoverBatch(int64 Capture,int64 Epoch,FGuid Request,int64& Revision,FString& Reason,double Deadline);
@@ -158,10 +168,11 @@ private:
  bool TransitionBatch(bool Combine,int64 CaptureRevision,int64 Epoch,int64& Revision,FString& Reason,double Deadline,int32 Supplier=1);
  void MaintainSupplyAPurge(int64 Revision, bool KeepAlive);
  void RevokeSupplyAPurge();
- bool SetSimulationRunning(bool Run, int64 Epoch, int64& Revision, FString& Reason);
+ bool SetSimulationRunning(bool Run, int64 Epoch, int64& Revision, FString& Reason,FPlantInletDoseTarget Meter={});
  bool RequestAllClosed(int64 Epoch, int64& Revision, FString& Reason);
  void PublishControls();
  bool LegacyControlsAllowed() const;
+ bool AwaitingOperationStart=false;
  int64 SnapshotEpoch=0;
  TArray<int32> InitialSupplierCounts;
  TArray<float> LoadedRadiiM;

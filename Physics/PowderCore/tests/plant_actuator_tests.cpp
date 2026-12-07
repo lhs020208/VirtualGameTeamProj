@@ -34,7 +34,10 @@ int main(int argc,char**argv){try{
   powder::GranularGPU gpu(production,p,std::vector<powder::Grain>(2));gpu.advance(1,0,false);auto v=gpu.plant_valve_states()[0];check(v.contact_nm<-.02&&v.closed(),"production dt/radius pinching");
   std::cout<<"production contact_Nm="<<v.contact_nm<<" normal_N="<<v.normal_n<<std::endl;
  }
- std::vector<double> openings(gates.size()+2,0);auto p=powder::PlantPressureTargets{500,-500,-1000};double previous=-1;
+ std::vector<double> openings(static_cast<size_t>(data[5].y),0);
+ // Isolate the resistance of V101A by opening the second valve on its branch.
+ if(!powder::plant_process_inlets(data).empty())openings[gates.size()+2]=1;
+auto p=powder::PlantPressureTargets{500,-500,-1000};double previous=-1;
  for(double fraction:{0.,.05,.25,.5,1.}){openings[0]=fraction;powder::plant_set_regulated_pressures(data,routes,p,0,0,false,false,false,{},&openings);double q=data[routes[0].cells[0]+2].x;check(q>=previous&&((fraction==0)==(q==0)),"actual aperture flow monotonicity");previous=q;}
  std::cout<<"PASS powered valves: finite travel, electricity, reverse, torque stall, bilateral reaction, actual aperture"<<std::endl;
  return 0;

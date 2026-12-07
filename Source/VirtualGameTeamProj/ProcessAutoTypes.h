@@ -9,7 +9,7 @@ enum class EProcessAutoStage : uint8
  Idle, InitialStop, CaptureBatch, Resume, SupplyPressure, FeedPressure, OpenA, Feeding,
  CloseA, SupplyZero, PurgePressure, PurgeStart, Clearing, PurgeStop, WeighingStable,
  TransferPressure, ReceiverPressure, OpenWeigher, Transferring, CloseWeigher,
- Complete, Stopping, Cancelled, Failed, VentWeigher, VentReceiver, OpenReceiver, FeedingMixer, CloseReceiver, SetMixerRPM, StartMixer, Mixing, StopMixer, FinalizeDose, BeginB, CombineAB, BeginAdditive, WaitAdditive, RecoveryAdmit, RecoveryRun, RecoveryRPM, RecoveryMix, RecoveryRoute, RecoveryClearPressure, RecoveryCloseOutlet, FeedReceiverBaseline, PurgeWeigherBaseline, PurgeReceiverBaseline
+ Complete, Stopping, Cancelled, Failed, VentWeigher, VentReceiver, OpenReceiver, FeedingMixer, CloseReceiver, SetMixerRPM, StartMixer, Mixing, StopMixer, FinalizeDose, BeginB, CombineAB, BeginAdditive, WaitAdditive, RecoveryAdmit, RecoveryRun, RecoveryRPM, RecoveryMix, RecoveryRoute, RecoveryClearPressure, RecoveryCloseOutlet, FeedReceiverBaseline, PurgeWeigherBaseline, PurgeReceiverBaseline, OpenFeedInlet, OpenPurgeInlet, CloseFeedInlet, OpenReceiverInlet, CloseReceiverInlet
 };
 UENUM(BlueprintType)
 enum class EProcessBatchMode : uint8 { Full, TargetMass, SequentialAB, HopperSequence };
@@ -20,6 +20,7 @@ struct FProcessFeedEntry
  UPROPERTY(EditAnywhere) int32 Supplier=INDEX_NONE;
  UPROPERTY(EditAnywhere) bool Enabled=true;
  UPROPERTY(EditAnywhere) bool Additive=false;
+ UPROPERTY(EditAnywhere) bool FullStock=false;
  UPROPERTY(EditAnywhere) FString DisplayName;
  UPROPERTY(EditAnywhere) double TargetKg=0;
  UPROPERTY(EditAnywhere) double ToleranceKg=0;
@@ -63,10 +64,16 @@ struct FProcessAutoSnapshot
 {
  GENERATED_BODY()
  UPROPERTY(BlueprintReadOnly) TArray<FProcessFeedEntry> Entries;
+ TArray<int32> LockedTargetCounts;
  UPROPERTY(BlueprintReadOnly) TArray<double> FinalBySupplierKg;
  const FProcessFeedEntry* EntryFor(int32 Supplier) const
  {
   return Entries.FindByPredicate([Supplier](const FProcessFeedEntry& E){return E.Enabled&&E.Supplier==Supplier;});
+ }
+ bool UsesFullStock(int32 Supplier) const
+ {
+  const auto* E=EntryFor(Supplier);
+  return E?E->FullStock:BatchMode==EProcessBatchMode::Full;
  }
  bool UsesSupplier(int32 Supplier) const
  {
@@ -113,6 +120,9 @@ struct FProcessAutoSnapshot
  UPROPERTY(BlueprintReadOnly) double StopConfirmedSeconds=-1;
  UPROPERTY(BlueprintReadOnly) double RecoverySeconds=-1;
  UPROPERTY(BlueprintReadOnly) double RemainingSupplyKg=0;
+ // Set only by the existing progress watchdog; never used for admission.
+ FString StalledDistribution;
+ EProcessAutoStage StalledStage=EProcessAutoStage::Idle;
  UPROPERTY(BlueprintReadOnly) FString RecoveryReason;
 
  UPROPERTY(BlueprintReadOnly) EProcessBatchMode BatchMode=EProcessBatchMode::Full;

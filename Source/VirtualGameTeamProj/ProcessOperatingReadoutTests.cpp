@@ -93,7 +93,7 @@ bool FOperatingReadoutParity::RunTest(const FString&)
  B.ConnectorCount=P.ResidualCount=0;B.WeighingCount=100;A.Stage=EProcessAutoStage::WeighingStable;
  TestTrue(TEXT("100 arrived but awaiting stability"),Frame(TEXT("stable"),TEXT("none"))->GetStringField(TEXT("dose_status")).Contains(TEXT("칭량 안정 대기")));
  B.DoseFinalized=true;B.TotalCount=100;B.DoseFinalKg=D.TargetKg;A.Stage=EProcessAutoStage::TransferPressure;
- TestEqual(TEXT("worker confirmation"),Frame(TEXT("final"),TEXT("none"))->GetStringField(TEXT("dose_status")),FString(TEXT("WH-101 계량 확정 · 100개 / 4.02 g")));
+ TestEqual(TEXT("worker confirmation"),Frame(TEXT("final"),TEXT("none"))->GetStringField(TEXT("dose_status")),FString(TEXT("WH-101 계량 확정 · 100개 / 4.021 g")));
  A.Active=false;A.RecoveryPending=true;M.StopStage=EProcessStopStage::Closing;A.Stage=EProcessAutoStage::Cancelled;
  S.MixerDrive.Supported=true;S.AppliedRPM=2.1;V.Closed=false;V.AngleDegrees=12;V.AngularSpeedDegrees=-1;
  const auto Slow=Frame(TEXT("stopping"),TEXT("closing"))->GetStringField(TEXT("stop_reason"));
@@ -134,6 +134,64 @@ bool FOperatingReadoutParity::RunTest(const FString&)
  TestTrue(TEXT("same block reason"),Run.CanRecover(M,FPlatformTime::Seconds()).Contains(TEXT("WH-101")));
  Frame(TEXT("foreign"),TEXT("complete"));
  TestFalse(TEXT("stale stop cannot show completion"),Frame(TEXT("stale"),TEXT("complete"),4.)->GetStringField(TEXT("stop_reason")).Contains(TEXT("완료")));
+ // Exercise production readouts and wire formatting against one observed cohort per frame.
+
+ // GPU recording 7484E37F, epoch 2: ID 7 in connector, ID 9 upstream.
+ {
+  const auto SavedRun=A;const auto SavedFrame=S;
+  auto& Material=R.Materials[0];
+  Material.Supplier=0;Material.Source=1;Material.Weighing=9;Material.SupplyConnector=1;
+  Material.PassedIds={0,1,2,3,4,5,6,7,8,10};Material.SupplyConnectorIds={7};
+  R.ForeignIds.Reset();R.ForeignSuppliers.Reset();R.ForeignRegions.Reset();
+  S.SequentialBatch.ActiveSupplier=A.ActiveSupplier=0;
+  A.Entries[0].Supplier=0;A.Entries[0].DisplayName=TEXT("A");A.LockedTargetCounts.Init(0,6);A.LockedTargetCounts[0]=10;
+  B.SourceCount=1;B.ConnectorCount=1;B.WeighingCount=9;B.TotalCount=11;B.DoseFinalized=false;
+  A.StopInventory=R;A.StopConfirmedSeconds=29.583999253;S.PhysicalSeconds=A.StopConfirmedSeconds;
+  R.ObservedSeconds=B.ObservedSimulationSeconds=S.PhysicalSeconds;
+  Frame(TEXT("compute-before"),TEXT("complete"));
+  const int32 HistoryBefore=M.History.Num();
+  S.RequestedRunning=true;S.Execution=EPlantExecutionState::Running;
+  S.PhysicalSeconds=29.603679252;R.ObservedSeconds=B.ObservedSimulationSeconds=S.PhysicalSeconds;
+  auto CheckPreview=[&](const TCHAR* Scenario,const TCHAR* Expected,double Age=0.){
+   Frame(Scenario,TEXT("none"),Age);
+   const auto Info=Review();const FString Hint=Label(TEXT("OperatorActionHint"));
+   TestTrue(Scenario,Hint.Contains(Expected)&&Info->GetStringField(TEXT("movement_summary")).Contains(Expected));
+   TestFalse(TEXT("preview grants no native resume"),CastChecked<UButton>(Widget->GetWidgetFromName(TEXT("ResumeBatch")))->GetIsEnabled());
+   TestFalse(TEXT("preview grants no web review"),Info->GetBoolField(TEXT("checked"))||Info->GetBoolField(TEXT("plan_confirmed")));
+  };
+  CheckPreview(TEXT("compute-after"),TEXT("자동 투입 대기 · A 연결부 → WH-101 · 남은 1개"));
+  Material.SupplyConnectorIds={8};
+  CheckPreview(TEXT("compute-moved"),TEXT("정지 후 원료 위치 또는 입자 목록 변경"));
+  Material.SupplyConnectorIds={7};
+  CheckPreview(TEXT("compute-stale"),TEXT("미확인"),3.);
+  TestEqual(TEXT("reading preview enqueues no commands"),M.History.Num(),HistoryBefore);
+  A=SavedRun;S=SavedFrame;
+ }
+ A.Active=false;A.RecoveryPending=false;A.Stage=EProcessAutoStage::WeighingStable;
+ A.BatchRevision=B.CaptureRevision=21;A.Epoch=S.Epoch;S.SequentialBatch.ActiveSupplier=A.ActiveSupplier=3;
+ A.LockedTargetCounts.Init(0,6);A.LockedTargetCounts[3]=10;
+ S.SequentialBatch.Materials.SetNum(6);
+ auto& Material=S.SequentialBatch.Materials[3];auto& Obs=Material.Weighing;
+ Obs.Capture=A.BatchRevision;Obs.Seconds=Obs.LoadSeconds=S.PhysicalSeconds;
+ auto Result=[&](const TCHAR* File,const TCHAR* Expect){
+  const auto Native=ProcessOperatingReadout::WeighingResult(S,A,3);
+  TestTrue(File,Native.Status.Contains(Expect));
+  const auto Packet=Frame(File,TEXT("none"));
+  const auto* Wire=Packet->GetArrayField(TEXT("materials")).FindByPredicate([](const auto& Value){return Value->AsObject()->GetStringField(TEXT("id"))==TEXT("supply-d");});
+  if(TestNotNull(TEXT("selected supply row published"),Wire)){
+   TestEqual(TEXT("shared native / wire outcome"),(*Wire)->AsObject()->GetStringField(TEXT("weighing_line")),Native.Status);
+   TestTrue(TEXT("UMG shows shared outcome"),Label(TEXT("WeighingComparison")).Contains(Native.Status));
+  }
+ };
+ Obs.ArrivedCount=10;Obs.ArrivedKg=Obs.LoadKg=10*S.SourceKg(3);Material.FinalSimulationSeconds=S.PhysicalSeconds;
+ Result(TEXT("count-exact"),TEXT("목표 일치 · 계량 확정"));
+ Material.FinalSimulationSeconds=-1;Obs.Rejected=true;Obs.ArrivedCount=11;Obs.ArrivedKg=11*S.SourceKg(3);
+ Result(TEXT("count-rejected"),TEXT("1개 초과 · 계량 확정 거부"));
+ Obs.Rejected=false;A.LockedTargetCounts[3]=0;A.Entries[0].TargetKg=.1;A.Entries[0].ToleranceKg=.002;
+ Material.FinalSimulationSeconds=S.PhysicalSeconds;Obs.ArrivedKg=Obs.LoadKg=.0995;
+ Result(TEXT("mass-in-range"),TEXT("0.5 g 미달 · 허용 범위 내"));
+ Material.FinalSimulationSeconds=-1;Obs.Seconds=S.PhysicalSeconds-1;
+ Result(TEXT("unpaired"),TEXT("현재 도착 미확인"));
  TestTrue(TEXT("rendering does not send commands"),M.History.IsEmpty());
  return true;
 }

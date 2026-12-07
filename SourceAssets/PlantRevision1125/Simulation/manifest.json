@@ -1,10 +1,10 @@
 {
   "schema": "plant-hybrid/1",
-  "static_shapes": 251634,
+  "static_shapes": 250506,
   "rotor_shapes": 25244,
   "static_obbs": 9962,
   "rotor_obbs": 0,
-  "source_static_triangles": 274834,
+  "source_static_triangles": 273706,
   "source_rotor_triangles": 25244,
   "patch_half_thickness_m": 2.5e-06,
   "meshes": [
@@ -131,7 +131,27 @@
   ],
   "receiver_discharge_air": "Normally closed downward air ring on the receiver cone above BV272; separate vacuum isolation at AIR_PORT_VAC_RECEIVER",
   "source_sha256": "cf69881fcc17a834a663ff51654a97c579dace0863c7e7b6d83d1ef0ddaaf16d",
-  "fixed_open_inlet_discs": [
+  "flow_cells": 896,
+  "ordered_leaf_index": [
+    {
+      "original_leaves": 32716,
+      "spatial_nodes": 16381
+    },
+    {
+      "original_leaves": 4096,
+      "spatial_nodes": 2047
+    }
+  ],
+  "removed_fixed_disc_triangles": {
+    "V102B_Disc": 188,
+    "V102F_Disc": 188,
+    "V102E_Disc": 188,
+    "V102D_Disc": 188,
+    "V102C_Disc": 188,
+    "V102A_Disc": 188
+  },
+  "gate_count": 15,
+  "moving_wh_inlets": [
     "V102A_Disc",
     "V102B_Disc",
     "V102C_Disc",
@@ -139,15 +159,112 @@
     "V102E_Disc",
     "V102F_Disc"
   ],
-  "flow_cells": 896,
-  "ordered_leaf_index": [
-    {
-      "original_leaves": 32768,
-      "spatial_nodes": 16383
+  "receiver_inlet_enabled": true,
+  "manual_valve_geometry": {
+    "V102A_Disc": {
+      "centre_m": [
+        -0.24999996274709702,
+        -0.30000004172325134,
+        1.909999966621399
+      ],
+      "shaft": [
+        -0.9999999999999716,
+        -2.3841857910155572e-07,
+        0.0
+      ],
+      "radius_m": 0.02150004317344848,
+      "half_thickness_m": 0.001700017942690431,
+      "bore_radius_m": 0.02199999988079071
     },
-    {
-      "original_leaves": 4096,
-      "spatial_nodes": 2047
+    "V102B_Disc": {
+      "centre_m": [
+        0.0,
+        0.0,
+        1.909999966621399
+      ],
+      "shaft": [
+        2.2649369668669684e-07,
+        0.9999999999999745,
+        0.0
+      ],
+      "radius_m": 0.02150004357149939,
+      "half_thickness_m": 0.001700006076134785,
+      "bore_radius_m": 0.02199999988079071
+    },
+    "V102C_Disc": {
+      "centre_m": [
+        0.2500000223517418,
+        -0.29999998211860657,
+        1.909999966621399
+      ],
+      "shaft": [
+        0.9999999999999962,
+        8.742277657347553e-08,
+        0.0
+      ],
+      "radius_m": 0.021500043107011126,
+      "half_thickness_m": 0.0017000156915075136,
+      "bore_radius_m": 0.02199999988079071
+    },
+    "V102D_Disc": {
+      "centre_m": [
+        -0.17999999225139618,
+        -0.15000002086162567,
+        1.9700000286102295
+      ],
+      "shaft": [
+        -0.9999999999999716,
+        -2.3841857910155572e-07,
+        0.0
+      ],
+      "radius_m": 0.02150004510179749,
+      "half_thickness_m": 0.0017000132068857937,
+      "bore_radius_m": 0.02199999988079071
+    },
+    "V102E_Disc": {
+      "centre_m": [
+        2.0081643015146255e-08,
+        -0.23000000417232513,
+        1.9700000286102295
+      ],
+      "shaft": [
+        4.013392640444768e-07,
+        -0.9999999999999196,
+        0.0
+      ],
+      "radius_m": 0.02150004517348119,
+      "half_thickness_m": 0.0017000061343422656,
+      "bore_radius_m": 0.02199999988079071
+    },
+    "V102F_Disc": {
+      "centre_m": [
+        0.18000002205371857,
+        -0.14999999105930328,
+        1.9700000286102295
+      ],
+      "shaft": [
+        0.9999999999999962,
+        8.742277657347553e-08,
+        0.0
+      ],
+      "radius_m": 0.02150004503535971,
+      "half_thickness_m": 0.001700000854390352,
+      "bore_radius_m": 0.02199999988079071
+    },
+    "BV122_210_Disc": {
+      "centre_m": [
+        2.1700000762939453,
+        -1.2526288628578186e-07,
+        2.681999921798706
+      ],
+      "shaft": [
+        0,
+        0,
+        1
+      ],
+      "radius_m": 0.05950003920821591,
+      "half_thickness_m": 0.0020000252407044172,
+      "bore_radius_m": 0.061000000685453415
     }
-  ]
+  }
 }

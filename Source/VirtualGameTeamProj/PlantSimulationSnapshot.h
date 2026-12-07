@@ -165,6 +165,30 @@ struct FPlantFeedBrakeSnapshot
  UPROPERTY(BlueprintReadOnly) double ObservedSimulationSeconds=-1;
 };
 
+// Read-only metering evidence, copied with the worker snapshot. Negative times/counts mean no observation.
+struct FPlantDoseGateReport
+{
+ double RequestSeconds=-1, RequestDegrees=0, PredictedKg=0, ClosedSeconds=-1, AdditionalKg=0;
+ int32 PredictedCount=-1, AdditionalCount=-1;
+ void Requested(double Seconds,double Degrees,int32 Count,double Kg)
+ {
+  *this=FPlantDoseGateReport();
+  RequestSeconds=Seconds;RequestDegrees=Degrees;PredictedCount=Count;PredictedKg=Kg;
+ }
+ void Closed(double Seconds,int32 Count,double Kg)
+ {
+  ClosedSeconds=Seconds;AdditionalCount=Count;AdditionalKg=Kg;
+ }
+};
+struct FPlantWeighingReport
+{
+ int64 Capture=0;
+ double Seconds=-1, ArrivedKg=0, LoadSeconds=-1, LoadKg=0;
+ int32 ArrivedCount=-1;
+ bool AwaitingStability=false, Rejected=false;
+ FPlantDoseGateReport Outlet, Inlet;
+};
+
 // Worker-owned original-charge ID cohorts; per-material mass cannot offset another material's error.
 USTRUCT(BlueprintType)
 struct FPlantMaterialBatchSnapshot
@@ -172,6 +196,7 @@ struct FPlantMaterialBatchSnapshot
  GENERATED_BODY()
  UPROPERTY(BlueprintReadOnly) int32 InitialCount=0;
  UPROPERTY(BlueprintReadOnly) int32 SourceCount=0;
+ FPlantWeighingReport Weighing;
  UPROPERTY(BlueprintReadOnly) int32 SelectedCount=0;
  UPROPERTY(BlueprintReadOnly) int32 ReceiverCount=0;
  UPROPERTY(BlueprintReadOnly) int32 MixerCount=0;
@@ -190,6 +215,8 @@ struct FPlantSequentialBatchSnapshot
 {
  GENERATED_BODY()
  UPROPERTY(BlueprintReadOnly) TArray<FPlantMaterialBatchSnapshot> Materials;
+ // The regular cohort stays combined while the additive has its own supply capture.
+ bool HasIndividualWeighingSource() const {return !Combined||AdditiveActive;}
  bool RegularsInMixer() const
  {
   if(Materials.IsEmpty())return A.SelectedCount==A.MixerCount&&B.SelectedCount==B.MixerCount;
@@ -358,6 +385,8 @@ USTRUCT(BlueprintType)
 struct FPlantSimulationSnapshot
 {
     GENERATED_BODY()
+    // Bits correspond to runtime valve order. Only set by an actual clearance refusal.
+    uint32 ClosureGuardMask=0;
     UPROPERTY(BlueprintReadOnly) bool EquipmentOnly=false;
     UPROPERTY(BlueprintReadOnly) int32 TotalParticleCount=0;
     UPROPERTY(BlueprintReadOnly) TArray<FPlantValveActuatorSnapshot> ValveActuators;
@@ -398,11 +427,23 @@ struct FPlantSimulationSnapshot
     UPROPERTY(BlueprintReadOnly) int32 InMixer = 0;
     UPROPERTY(BlueprintReadOnly) TArray<int32> InitialSupplierCounts;
     UPROPERTY(BlueprintReadOnly) TArray<bool> RequestedSuppliers;
+    int32 InletCount=0;
+    bool ReceiverInletUnrated=false;
+    uint32 RequestedInlets=0;
+    int32 ExpectedValveCount()const{return RequestedSuppliers.Num()+2+InletCount;}
+    bool IsInletOpen(int32 Index)const
+    {
+        if(!HasInlet(Index)||!(RequestedInlets&(1u<<Index)))return false;
+        const auto& Valve=ValveActuators[RequestedSuppliers.Num()+2+Index];
+        return Valve.Open&&!Valve.Tripped;
+    }
+    bool HasInlet(int32 Index)const{return Index>=0&&Index<InletCount&&ValveActuators.IsValidIndex(RequestedSuppliers.Num()+2+Index);}
     UPROPERTY(BlueprintReadOnly) int32 AppliedSupplierMask = 0;
     UPROPERTY(BlueprintReadOnly) bool RequestedHopperOpen = false;
     UPROPERTY(BlueprintReadOnly) bool AppliedHopperOpen = false;
     UPROPERTY(BlueprintReadOnly) bool RequestedReceiverOpen = false;
     UPROPERTY(BlueprintReadOnly) bool AppliedReceiverOpen = false;
+    UPROPERTY(BlueprintReadOnly) bool AwaitingOperationStart = false;
     UPROPERTY(BlueprintReadOnly) bool RequestedRunning = false;
     UPROPERTY(BlueprintReadOnly) bool RequestedMixerEnabled = false;
     UPROPERTY(BlueprintReadOnly) double RequestedRPM = 0;
@@ -438,6 +479,12 @@ struct FPlantSimulationSnapshot
     // Boundary settings successfully uploaded by the worker, not measured chamber pressure.
     UPROPERTY(BlueprintReadOnly) FVector AppliedGaugePressurePa = FVector::ZeroVector;
     UPROPERTY(BlueprintReadOnly) bool AppliedPressureValid = false;
+    // Worker-owned inlet cutoff and paired load/ID evidence for this capture.
+    int64 InletDoseCapture=0;
+    int32 InletDoseSupplier=INDEX_NONE;
+    bool InletCloseRequested=false, InletLoadReady=false, InletDoseFault=false;
+    FString InletDoseReason;
+    int64 ScopedPressureAppliedRevision=-1; // Exact live-pressure upload, separate from the aggregate mailbox revision.
     UPROPERTY(BlueprintReadOnly) int64 PressureAppliedRevision = 0;
     UPROPERTY(BlueprintReadOnly) double PressureAppliedSimulationSeconds = -1;
     UPROPERTY(BlueprintReadOnly) int64 TransferPressureRejectedRevision = 0;
@@ -455,6 +502,7 @@ struct FPlantSimulationSnapshot
     UPROPERTY(BlueprintReadOnly) double MixerMassKg=0;
     UPROPERTY(BlueprintReadOnly) TArray<double> SupplierParticleMassKg;
     double SourceKg(int32 I) const {return SupplierParticleMassKg.IsValidIndex(I)?SupplierParticleMassKg[I]:ModelParticleMassKg;}
+    UPROPERTY(BlueprintReadOnly) TArray<double> SupplierDiametersMm;
     UPROPERTY(BlueprintReadOnly) double ModelParticleMassKg = 0;
     UPROPERTY(BlueprintReadOnly) FString MassDiagnostic;
     UPROPERTY(BlueprintReadOnly) FPlantTransferSnapshot Transfer;
@@ -482,6 +530,7 @@ struct FProcessEquipmentSnapshot
     GENERATED_BODY()
     UPROPERTY(BlueprintReadOnly) FPlantMixerDriveSnapshot MixerDrive;
     UPROPERTY(BlueprintReadOnly) bool HasValveActuator=false;
+    UPROPERTY(BlueprintReadOnly) bool MeteredClosing=false;
     UPROPERTY(BlueprintReadOnly) FPlantValveActuatorSnapshot ValveActuator;
 
     UPROPERTY(BlueprintReadOnly) FString EquipmentId;
@@ -500,6 +549,8 @@ struct FProcessEquipmentSnapshot
     UPROPERTY(BlueprintReadOnly) FProcessStateValue ValveAppliedOpen;
     UPROPERTY(BlueprintReadOnly) FProcessStateValue RequestedRPM;
     UPROPERTY(BlueprintReadOnly) FProcessStateValue AppliedRPM;
+    UPROPERTY(BlueprintReadOnly) FProcessStateValue HopperFlow;
+    UPROPERTY(BlueprintReadOnly) FString HopperFlowRoute;
     UPROPERTY(BlueprintReadOnly) FProcessStateValue RequestedPressurePa;
     UPROPERTY(BlueprintReadOnly) FProcessStateValue AppliedPressurePa;
     UPROPERTY(BlueprintReadOnly) FString PressureScope;
@@ -538,7 +589,7 @@ inline bool PlantDoseValveReady(const FPlantSimulationSnapshot& S,int32 I)
 {
  if(I<0||I>=6)return false;
  if(S.ValveActuators.IsEmpty())return PlantBrakeFor(S,I).Supported&&PlantBrakeFor(S,I).Valid;
- if(!S.DoseCutoff.Supported||S.ValveActuators.Num()!=8)return false;
+ if(!S.DoseCutoff.Supported||S.ValveActuators.Num()!=S.ExpectedValveCount())return false;
  const auto& V=S.ValveActuators[I];
  return V.Closed&&!V.Open&&!V.Tripped&&FMath::IsFinite(V.AngleDegrees)&&FMath::IsFinite(V.AngularSpeedDegrees);
 }
@@ -550,4 +601,10 @@ inline bool AnyPlantPurge(const FPlantSimulationSnapshot& S,Predicate Matches)
  return false;
 }
 
+inline bool PlantMeteredClosing(const FPlantSimulationSnapshot& S,int32 I)
+{
+ const auto& Cut=S.DoseCutoff;
+ return I>=0&&I<6&&S.ValveActuators.IsValidIndex(I)&&Cut.Valid&&Cut.Triggered&&!Cut.Cancelled&&Cut.Epoch==S.Epoch&&Cut.Supplier==I&&
+        !S.ValveActuators[I].Closed&&!S.ValveActuators[I].Tripped&&S.ValveActuators[I].AngularSpeedDegrees<0;
+}
 inline FString PlantValveStatus(const FPlantValveActuatorSnapshot& A){return A.Tripped?TEXT("과부하 정지"):A.Closed?TEXT("닫힘"):A.Open?TEXT("열림"):FString::Printf(TEXT("회전 중 %.1f°"),A.AngleDegrees);}

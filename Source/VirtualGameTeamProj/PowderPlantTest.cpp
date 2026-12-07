@@ -1,4 +1,5 @@
 #include "PowderPlantTest.h"
+#include "UObject/Package.h"
 #include "powder/demo_plant.hpp"
 #include "Engine/GameViewportClient.h"
 #include <iomanip>
@@ -15,6 +16,7 @@
 #include "PlantDoseValidation.h"
 #include "PlantDoseTrace.h"
 #include "PlantWorkerDose.h"
+#include "PlantInletDose.h"
 #include "PlantTransferDiagnostics.h"
 #include "PlantBendDiagnostics.h"
 #include "PlantMixerObstacles.h"
@@ -42,6 +44,7 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Text/STextBlock.h"
+#include <algorithm>
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -59,13 +62,13 @@ void FillParticleTransforms(const std::vector<powder::Grain>& Points,const TArra
 }
 
 
-powder::PlantPressureTargets Reservoirs(const FPlantControlTargets& C)
+powder::PlantPressureTargets Reservoirs(const FVector& GaugePa,const TArray<double>& SupplierPa)
 {
- powder::PlantPressureTargets P{C.GaugePressurePa.X,C.GaugePressurePa.Y,C.GaugePressurePa.Z};
- P.individual=!C.SupplierPa.IsEmpty();
+ powder::PlantPressureTargets P{GaugePa.X,GaugePa.Y,GaugePa.Z};
+ P.individual=!SupplierPa.IsEmpty();
  if(P.individual){
-  if(C.SupplierPa.Num()!=6)throw std::invalid_argument("six supplier pressure targets required");
-  for(int I=0;I<6;++I)P.sources[I]=C.SupplierPa[I];
+  if(SupplierPa.Num()!=6)throw std::invalid_argument("six supplier pressure targets required");
+  for(int I=0;I<6;++I)P.sources[I]=SupplierPa[I];
  }
  return P;
 }
@@ -136,12 +139,17 @@ struct FPlantRuntime {
     FPlantTransferTelemetry Telemetry(C,Routes,TransferSettings);
     FPlantFeedPreparation Preparation(C,Routes,Telemetry,TransferSettings.StableSimulationSeconds,GuardOpening&&C.count>0);
     FPlantSupplyABatch Batch(C,SupplierById,Telemetry,Preparation,Regulated&&GuardOpening);
+    FPlantInletDose InletDose;
     FPlantWorkerDose DoseCutoff(Regulated&&GuardOpening);
     int64 LastBatchCaptureAttempt=0,AuthorizedMixerRevision=0,LastDoseAttempt=0,LastTransitionAttempt=0;
     int64 ObservationConnection=Control.ObservationConnection;Telemetry.ResetConnection(ObservationConnection);
     Telemetry.Observe(P,0,false,false);
     double AppliedPressure=Control.Pressure;auto Gates=powder::plant_supplier_gates(C.plant_data);
     int HopperGate=powder::plant_weighing_gate(C.plant_data),ReceiverGate=powder::plant_receiver_gate(C.plant_data);bool OpenHopper=false,PreviousHopper=false,OpenReceiver=false,PreviousReceiver=false;
+    const auto Inlets=powder::plant_process_inlets(C.plant_data);
+    if(!Inlets.empty()&&(!Regulated||!C.plant_powered_valves))throw std::invalid_argument("V102 requires regulated flow and powered valve feedback");
+    uint32 AppliedInletTargets=0;
+    uint32 ClosureGuardMask=0;
     uint32 Open=0,PreviousRequest=0,All=Gates.size()==32?~uint32(0):(uint32(1)<<Gates.size())-1;
     powder::PlantPressureState PressureState;
     powder::PlantReceiverAirSelector VacuumIsolation;
@@ -159,7 +167,7 @@ struct FPlantRuntime {
     double SupplyResidualKg[6]{};int32 SupplyResidual[6]={-1,-1,-1,-1,-1,-1};
     auto ObserveResidual=[&](const std::vector<powder::Grain>& Current){if(C.count==0){for(int32& N:SupplyResidual)N=0;}else if(PurgeSupported)Preparation.CountSupplyConnectors(Current,SupplyResidual,SupplyResidualKg);};
     if(Regulated)PressureState=powder::plant_set_regulated_pressures(C.plant_data,Routes,
-        Reservoirs(Control),0,0,false,false,false,{},nullptr,{Control.Running,true,&VacuumIsolation});
+        Reservoirs(AppliedTargets,AppliedSources),0,0,false,false,false,{},nullptr,{Control.Running,true,&VacuumIsolation});
     else {powder::plant_set_manual_valves(C.plant_data,Routes,AppliedPressure,0,0,false,false);powder::plant_set_receiver_valve(C.plant_data,false);}
     FPlantSupplyPressureTelemetry ValvePressure(C.plant_data,Routes);
     int64 ValvePressureRevision=-1;TArray<FPlantSupplyValvePressure> ValvePressureValues;
@@ -172,7 +180,7 @@ struct FPlantRuntime {
     auto ValveStates=GPU.plant_valve_states();std::vector<double> ValveApertures(ValveStates.size(),0),LastValveAngles(ValveStates.size(),0);
     bool LastReceiverAirRequested=false;
     auto ReceiverPermit=[&](){
-     const bool Healthy=!C.plant_powered_valves||(!ValveStates.back().tripped&&!ValveStates[Gates.size()].tripped);
+     const bool Healthy=!C.plant_powered_valves||(!ValveStates[Gates.size()+1].tripped&&!ValveStates[Gates.size()].tripped);
      return powder::PlantReceiverAirPermit{Control.Running,Healthy,&VacuumIsolation,Control.ReceiverAirRequested};
     };
     Preparation.TrackPoweredGates(P,SupplierById,ValveStates,0);
@@ -185,6 +193,13 @@ struct FPlantRuntime {
     };
     auto PhysicalSupplyMask=[&](){uint32 Mask=0;for(size_t I=0;I<Gates.size()&&I<ValveStates.size();++I)if(!ValveStates[I].closed())Mask|=1u<<I;return Mask;};
     auto ValvesClosed=[&](){return std::all_of(ValveStates.begin(),ValveStates.end(),[](const auto& V){return V.closed()&&!V.tripped;});};
+    auto TransferLineReady=[&](){
+     if(Inlets.size()!=7)return ValvesClosed();
+     const size_t receiverInlet=Gates.size()+8;
+     return ValveStates.size()==receiverInlet+1&&(Control.ProcessInletTargets&(1u<<6))&&
+      ValveStates[receiverInlet].open()&&!ValveStates[receiverInlet].tripped&&
+      std::all_of(ValveStates.begin(),ValveStates.begin()+receiverInlet,[](const auto& V){return V.closed()&&!V.tripped;});
+    };
     auto PhysicalHopperOpen=[&](){return C.plant_powered_valves?!ValveStates[Gates.size()].closed():OpenHopper;};
     auto PhysicalReceiverOpen=[&](){return C.plant_powered_valves?!ValveStates[Gates.size()+1].closed():(Control.ReceiverOpen||OpenReceiver);};
     FPlantFeedBrakeSnapshot Brakes[6];powder::PlantFeedBrake BrakeControls[6];int64 BrakePendingRevisions[6]{};
@@ -211,7 +226,9 @@ struct FPlantRuntime {
     auto UseConfirmedSpeed=[&](){
      if(Control.MixRun>0&&Control.MixRun==SpeedRun&&Control.MixerEnabled)Control.RPM=SpeedRPM;
     };
-    double LastMotorCommandRPM=0;double LastRPMStartAngle=0;double LastAppliedRPM=0,LastRPMApplicationTime=-1;int64 LastRPMRevision=0;bool HasAppliedRPM=false,WasPaused=false;
+    double LastMotorCommandRPM=0;double LastRPMStartAngle=0;double LastAppliedRPM=C.plant_powered_mixer?MixerState.rpm():0;
+    double LastRPMApplicationTime=C.plant_powered_mixer?GPU.time():-1;int64 LastRPMRevision=0;
+    bool HasAppliedRPM=C.plant_powered_mixer,WasPaused=false;
     int TransferFlowCell=-1;for(const auto& Route:Routes)if(Route.phase==1&&!Route.cells.empty())TransferFlowCell=Route.cells.front()+2;
     // Telemetry only: called under Mutex, with results from a completed GPU batch.
     auto Publish=[&](EPlantExecutionState Execution){
@@ -220,6 +237,19 @@ struct FPlantRuntime {
      auto& Load=Published.WeighingLoadCell;
      Load.Validity=LoadCell.valid?EPlantValueValidity::Valid:LoadCell.supported?EPlantValueValidity::Initializing:EPlantValueValidity::Unsupported;
      Load.Kg=LoadCell.kg;Load.UpdatedUtc=LoadSampleUtc;
+     if(Published.SupplierDiametersMm.IsEmpty()){
+      for(float Radius:C.plant_supplier_radii){
+       const float R=Radius>0?Radius:C.radius;
+       const double Mm=double(R)*2000., Rounded=FMath::RoundToDouble(Mm*1.e6)/1.e6;
+       Published.SupplierDiametersMm.Add(float(Rounded*.0005)==R?Rounded:Mm);
+      }
+     }
+     const bool CurrentInlet=!Batch.Snapshot().DoseFinalized&&Mailbox.Running&&Mailbox.ObservationConnection==Control.ObservationConnection&&
+         Mailbox.RecoveryRevision==Control.RecoveryRevision&&InletDose.Current(Mailbox.InletDose.Capture,Mailbox.InletDose.Supplier);
+     Published.InletDoseCapture=CurrentInlet?Control.InletDose.Capture:0;
+     Published.InletDoseSupplier=CurrentInlet?Control.InletDose.Supplier:INDEX_NONE;
+     Published.InletCloseRequested=CurrentInlet&&InletDose.Closing;Published.InletLoadReady=CurrentInlet&&InletDose.LoadReady;
+     Published.InletDoseFault=CurrentInlet&&InletDose.Fault;Published.InletDoseReason=CurrentInlet?InletDose.Reason:FString();
      Published.Recovery=Batch.Recovery;
      Published.MixerMassKg=0;
      for(const auto& M:Batch.Recovery.Materials)Published.MixerMassKg+=M.Mixer*Telemetry.ForSource(M.Supplier);
@@ -243,6 +273,9 @@ struct FPlantRuntime {
       Published.Transfer.CarrierFlowValid=FMath::IsFinite(Published.Transfer.CalculatedCarrierFlowM3s)&&(Regulated||Published.Transfer.CalculatedCarrierFlowM3s>=0);
      }
      Published.AppliedSupplierMask=int32(OpenSuppliers);Published.AppliedHopperOpen=HopperOpen;Published.AppliedReceiverOpen=ReceiverOpen;
+     Published.InletCount=int32(Inlets.size());Published.ReceiverInletUnrated=C.receiver_inlet_unrated;
+     Published.RequestedInlets=AppliedInletTargets;
+     Published.ClosureGuardMask=ClosureGuardMask;
      Published.ValveActuators.Empty();
      for(const auto& V:ValveStates){FPlantValveActuatorSnapshot A;A.AngleDegrees=FMath::RadiansToDegrees(V.angle_rad);A.AngularSpeedDegrees=FMath::RadiansToDegrees(V.omega_rad_s);A.MotorTorqueNm=V.motor_nm;A.ContactTorqueNm=V.contact_nm;A.NormalLoadN=V.normal_n;A.ElectricalWatts=V.electrical_w;A.EnergyJoules=V.energy_j;A.Voltage=V.voltage;A.Closed=V.closed();A.Open=V.open();A.Tripped=V.tripped;Published.ValveActuators.Add(A);}
      if(C.plant_powered_valves){Published.AppliedSupplierMask=0;for(size_t I=0;I<Gates.size();++I)if(!ValveStates[I].closed())Published.AppliedSupplierMask|=1<<I;Published.AppliedHopperOpen=!ValveStates[Gates.size()].closed();Published.AppliedReceiverOpen=!ValveStates[Gates.size()+1].closed();}
@@ -265,7 +298,7 @@ struct FPlantRuntime {
       ValvePressureValues=ValvePressure.Observe(C.plant_data,Routes,Published.AppliedGaugePressurePa,C.plant_powered_valves?uint32(Published.AppliedSupplierMask):Open,C.plant_powered_valves?uint32(Published.AppliedSupplierMask):Control.Suppliers,Regulated,PressureState.purge.supplier,PressureState.purge.enabled,Published.AppliedSupplierPa,C.plant_powered_valves?&ValveApertures:nullptr);ValvePressureRevision=Control.Revision;
      }
      Published.SupplyValvePressures=ValvePressureValues;Published.MixerAngleRadians=Angle;Published.AppliedRPMStartAngleRadians=LastRPMStartAngle;
-     Published.PressureAppliedRevision=PressureRevision;Published.PressureAppliedSimulationSeconds=PressureAppliedTime;
+     Published.ScopedPressureAppliedRevision=ScopedPressureUploadedRevision;Published.PressureAppliedRevision=PressureRevision;Published.PressureAppliedSimulationSeconds=PressureAppliedTime;
      Published.TransferPressureRejectedRevision=RejectedTransferPressure;Published.WeighingRegulatorM3s=PressureState.weighing_regulator_m3s;
      Published.ProcessedControlRevision=Control.Revision;Published.WorkerTargetRPM=Control.RPM;Published.WorkerMixerEnabled=Control.MixerEnabled;
      Published.UpdatedUtc=FDateTime::UtcNow();Published.PublishedWallSeconds=FPlatformTime::Seconds();++Published.Sequence;
@@ -277,11 +310,19 @@ struct FPlantRuntime {
     while(!Quit){
      {std::lock_guard<std::mutex>L(Mutex);Control=Mailbox;}
      UseConfirmedSpeed();
+     InletDose.Sync(Control.InletDose,Control.ObservationConnection,Control.RecoveryRevision);
+     const auto EffectiveInlets=[&](const FPlantControlTargets& Targets){
+      uint32 Bits=Targets.ProcessInletTargets;
+      if(!Batch.Snapshot().DoseFinalized&&InletDose.Closing&&InletDose.Current(Targets.InletDose.Capture,Targets.InletDose.Supplier))
+       Bits&=~(1u<<Targets.InletDose.Supplier);
+      return Bits;
+     };
+     Control.ProcessInletTargets=EffectiveInlets(Control);
      if(Control.RecoveryRevision==0)Batch.RecoveryRevoked();
      if(Control.RecoveryRevision>0&&Control.RecoveryRevision>FMath::Max(Batch.Recovery.AcceptedRevision,Batch.Recovery.RejectedRevision)){
       auto Current=ReadParticles();std::lock_guard<std::mutex>L(Mutex);
       if(Quit||Mailbox.Revision!=Control.Revision||Mailbox.RecoveryRevision!=Control.RecoveryRevision||Mailbox.RecoveryRequestId!=Control.RecoveryRequestId||Mailbox.ObservationConnection!=Control.ObservationConnection)continue;
-      const bool Safe=ValvesClosed()&&!Control.Running&&Open==0&&!OpenHopper&&!OpenReceiver&&Control.Suppliers==0&&!Control.WeighingOpen&&!Control.ReceiverOpen&&
+      const bool Safe=ValvesClosed()&&!Control.ProcessInletTargets&&!AppliedInletTargets&&!Control.Running&&Open==0&&!OpenHopper&&!OpenReceiver&&Control.Suppliers==0&&!Control.WeighingOpen&&!Control.ReceiverOpen&&
        !Control.MixerEnabled&&HasAppliedRPM&&LastAppliedRPM==0&&SuppliesAtAtmosphere()&&AppliedTargets==FVector::ZeroVector&&Control.GaugePressurePa==FVector::ZeroVector&&
        !PressureState.purge.enabled&&PressureState.purge.gauge_pa==0&&PressureState.purge_m3s==0&&!Control.SupplyAPurgeEnabled&&Control.SupplyAPurgeGaugePa==0&&FPlatformTime::Seconds()<=Control.RecoveryDeadline;
       if(Safe)Batch.AdmitRecovery(Current,GPU.time(),Control.RecoveryCapture,Control.RecoveryRevision,Control.RecoveryRequestId);
@@ -317,13 +358,17 @@ struct FPlantRuntime {
           !Control.SupplyAPurgeEnabled&&Control.SupplyAPurgeGaugePa==0;
       ObserveResidual(Current);
       Batch.Observe(Current,GPU.time());
+      const bool NeedInletProof=!Inlets.empty()&&C.plant_powered_valves;
+      const bool InletVerified=!NeedInletProof||(InletDose.Current(Control.DoseCaptureRevision,Supplier)&&
+          !((AppliedInletTargets|Mailbox.ProcessInletTargets)&(1u<<Supplier))&&
+          InletDose.LoadReady&&InletDose.PairedTime==GPU.time()&&!InletDose.Fault);
       const bool Settling=Ready&&Batch.Snapshot().Valid&&!Batch.Snapshot().ForeignCount&&Batch.Recovery.ForeignIds.IsEmpty()&&
         !Batch.Snapshot().UnknownCount&&SupplyResidual[Supplier]>=0&&
-        (SupplyResidual[Supplier]>0||Batch.Snapshot().WeighingStableSeconds<TransferSettings.StableSimulationSeconds);
+        (!InletVerified||SupplyResidual[Supplier]>0||Batch.Snapshot().WeighingStableSeconds<TransferSettings.StableSimulationSeconds);
       // Keep stepping while a late arrival settles. Stop/reset revokes the token in the mailbox.
       if(!Settling){
        LastDoseAttempt=Control.DoseFinalizeRevision;
-       if(Ready&&SupplyResidual[Supplier]==0)Batch.FinalizeDose(Current,GPU.time(),Control.DoseCaptureRevision,Control.DoseFinalizeRevision,Control.DoseTargetKg,Control.DoseToleranceKg);
+       if(Ready&&InletVerified&&SupplyResidual[Supplier]==0)Batch.FinalizeDose(Current,GPU.time(),Control.DoseCaptureRevision,Control.DoseFinalizeRevision,Control.DoseTargetKg,Control.DoseToleranceKg,Control.DoseFullStock,NeedInletProof?Control.InletDose.Count:0);
        else Batch.RejectDose(Control.DoseFinalizeRevision,TEXT("최종 계량 취소/만료 또는 실제 공급·출구 닫힘/공기 차단 미확인"));
        const auto& Dose=Batch.Snapshot();
        PlantDoseTrace::Write(TEXT("dose_finalized"),Batch.ActiveSupplier(),GPU.time(),Published.Sequence,Control.Revision,Dose.CaptureRevision,Dose.DoseFinalKg,Brakes[Batch.ActiveSupplier()].PredictedSpillKg);
@@ -373,10 +418,17 @@ struct FPlantRuntime {
      // Even a paused worker removes a revoked gas boundary before acknowledging the pause.
      if(!Control.Running&&(PressureState.purge.enabled||PressureState.purge.gauge_pa!=0||PressureState.discharge_m3s>0||PressureState.vacuum_active)){
       auto Cleared=powder::plant_set_regulated_pressures(C.plant_data,Routes,
-          Reservoirs(Control),Open,PreviousRequest,OpenHopper,PreviousHopper,OpenReceiver,{},C.plant_powered_valves?&ValveApertures:nullptr,ReceiverPermit());
+          Reservoirs(AppliedTargets,AppliedSources),Open,PreviousRequest,OpenHopper,PreviousHopper,OpenReceiver,{},C.plant_powered_valves?&ValveApertures:nullptr,ReceiverPermit());
       if(C.plant_powered_valves)GPU.update_plant_controls(C.plant_data);else GPU.update_plant_field(C.plant_data);PressureState=Cleared;ValvePressureRevision=-1;PurgeAppliedRevision=Control.Revision;
      }
-     if(Control.ObservationConnection!=ObservationConnection){ObservationConnection=Control.ObservationConnection;Batch.InvalidateCapture();LastBatchCaptureAttempt=LastDoseAttempt=LastTransitionAttempt=0;AuthorizedMixerRevision=0;Telemetry.ResetConnection(ObservationConnection);Telemetry.Observe(ReadParticles(),GPU.time(),PhysicalHopperOpen(),PhysicalReceiverOpen());}
+     if(Control.ObservationConnection!=ObservationConnection){
+      ObservationConnection=Control.ObservationConnection;Batch.InvalidateCapture();
+      LastBatchCaptureAttempt=LastDoseAttempt=LastTransitionAttempt=0;AuthorizedMixerRevision=0;
+      Telemetry.ResetConnection(ObservationConnection);
+      auto Current=ReadParticles();
+      Batch.Observe(Current,GPU.time());
+      Telemetry.Observe(Current,GPU.time(),PhysicalHopperOpen(),PhysicalReceiverOpen());
+     }
      if(PhysicalReceiverOpen())Telemetry.ReceiverDischarging();
      if(!Control.Running){
       auto Now=std::chrono::steady_clock::now();
@@ -400,12 +452,31 @@ struct FPlantRuntime {
       const bool BatchMatches=Control.PressureCapture==0||(Batch.Snapshot().CaptureRevision==Control.PressureCapture&&Batch.ActiveSupplier()==Control.PressureSource);
       const bool Feeding=Control.TransferPressureId==0;
       const uint32 SourceBit=Control.PressureSource>=0&&Control.PressureSource<6?1u<<Control.PressureSource:0;
+      const auto OpeningOrOpen=[&](size_t I){
+       if(I>=ValveStates.size())return false;
+       const auto& V=ValveStates[I];
+       return !V.closed()&&!V.tripped&&std::isfinite(V.angle_rad)&&V.angle_rad>0&&std::isfinite(V.omega_rad_s)&&V.omega_rad_s>=0;
+      };
+      const bool Healthy=!C.plant_powered_valves||std::none_of(ValveStates.begin(),ValveStates.end(),[](const auto& V){return V.tripped;});
       const bool FeedOpen=(Control.DoseCutoffRevision||Batch.Snapshot().SourceCount>0)&&SourceBit&&Open==SourceBit&&Control.Suppliers==SourceBit&&!OpenHopper&&!Control.WeighingOpen&&
-        (!Control.DoseCutoffRevision||(DoseCutoff.State.Armed&&!DoseCutoff.State.Triggered&&!DoseCutoff.State.Cancelled));
-      const bool Transferring=OpenHopper&&Control.WeighingOpen&&Open==0&&!Control.Suppliers&&Current.Transfer.Id==Control.TransferPressureId&&
-        Current.Transfer.State!=EPlantTransferState::Complete&&Current.Transfer.State!=EPlantTransferState::Indeterminate&&!Current.Transfer.AdditionalInflowCount;
-      const bool Admit=Control.TransferPressureRevision>RejectedTransferPressure&&Control.Running&&BatchMatches&&!OpenReceiver&&!Control.ReceiverOpen&&
-       !DesiredPurge.enabled&&FPlatformTime::Seconds()<=Control.TransferPressureDeadline&&(Feeding?FeedOpen:Transferring);
+        (!Control.DoseCutoffRevision||(DoseCutoff.State.Armed&&!DoseCutoff.State.Triggered&&!DoseCutoff.State.Cancelled))&&
+        (!C.plant_powered_valves||OpeningOrOpen(Control.PressureSource));
+      const bool FeedInlet=Control.PressureAtFeedInlet&&C.plant_powered_valves&&SourceBit&&
+       Open==0&&Control.Suppliers==0&&PhysicalSupplyMask()==0&&!OpenHopper&&!Control.WeighingOpen&&
+       (!Control.DoseCutoffRevision||(!DoseCutoff.State.Triggered&&!DoseCutoff.State.Cancelled));
+      const bool Transferring=OpenHopper&&Control.WeighingOpen&&Open==0&&!Control.Suppliers&&
+        (!C.plant_powered_valves||PhysicalSupplyMask()==0)&&Current.Transfer.Validity==EPlantValueValidity::Valid&&Current.Transfer.Id==Control.TransferPressureId&&
+        Current.Transfer.State!=EPlantTransferState::Complete&&Current.Transfer.State!=EPlantTransferState::Indeterminate&&!Current.Transfer.AdditionalInflowCount&&
+        (!C.plant_powered_valves||(OpeningOrOpen(Gates.size())&&(Control.PressureAxis==1||ValveStates[Gates.size()].open())));
+      const int32 Inlet=Feeding?Control.PressureSource:6;
+      const bool HasControlledInlet=Feeding?!Inlets.empty():Inlets.size()==7;
+      const size_t Drive=Gates.size()+2+size_t(FMath::Max(0,Inlet));
+      const bool InletReady=!HasControlledInlet||(Inlet>=0&&size_t(Inlet)<Inlets.size()&&Drive<ValveStates.size()&&
+       (Control.ProcessInletTargets&(1u<<Inlet))&&(AppliedInletTargets&(1u<<Inlet))&&
+       (FeedInlet?OpeningOrOpen(Drive):ValveStates[Drive].open()&&!ValveStates[Drive].tripped));
+      const bool Admit=Control.TransferPressureRevision>RejectedTransferPressure&&Control.Running&&BatchMatches&&Healthy&&InletReady&&!OpenReceiver&&!Control.ReceiverOpen&&!PhysicalReceiverOpen()&&
+       (!Feeding||!PhysicalHopperOpen())&&
+       !DesiredPurge.enabled&&FPlatformTime::Seconds()<=Control.TransferPressureDeadline&&(Feeding?(Control.PressureAtFeedInlet?FeedInlet:FeedOpen):Transferring);
       if(!Admit){
        RejectedTransferPressure=FMath::Max(RejectedTransferPressure,Control.TransferPressureRevision);
        Control.GaugePressurePa=AppliedTargets;Control.SupplierPa=AppliedSources;
@@ -416,9 +487,14 @@ struct FPlantRuntime {
      uint32 Request=Control.Suppliers&All;
      if((Open&(1u<<Batch.ActiveSupplier()))&&!(Request&(1u<<Batch.ActiveSupplier()))&&Batch.Snapshot().CaptureRevision>0&&Batch.Snapshot().SupplyCloseRequestedRevision==0){
       Batch.SupplyCloseRequested(ReadParticles(),GPU.time(),Control.Revision);const auto& B=Batch.Snapshot();
+      if(C.plant_powered_valves&&B.SupplyCloseRequestedRevision>0){
+       // A guarded/manual close can have a real request with no metering forecast.
+       auto& Gate=Batch.WeighingReport().Outlet;
+       if(Gate.RequestSeconds<0)Gate.Requested(GPU.time(),FMath::RadiansToDegrees(ValveStates[Batch.ActiveSupplier()].angle_rad),INDEX_NONE,0);
+      }
       UE_LOG(LogTemp,Display,TEXT("A_CLOSE_REQUEST_WORKER revision=%lld time=%.9f weighing_kg=%.12g connector_kg=%.12g passed_kg=%.12g"),Control.Revision,GPU.time(),B.CloseRequestedWeighingKg,B.CloseRequestedConnectorKg,B.CloseRequestedPassedKg);
      }
-     if(RefreshReceiverAir||PurgeChanged||PressureChanged||Request!=PreviousRequest||(!Preparing&&WantHopper!=PreviousHopper)||(Preparing&&Control.WeighingOpenRevision!=LastPreparationRevision)||WantReceiver!=PreviousReceiver||((Preparing||Open!=Request||OpenHopper!=WantHopper||OpenReceiver!=WantReceiver)&&std::chrono::duration<double>(Begin-LastControl).count()>.1)){
+     if(RefreshReceiverAir||Control.ProcessInletTargets!=AppliedInletTargets||PurgeChanged||PressureChanged||Request!=PreviousRequest||(!Preparing&&WantHopper!=PreviousHopper)||(Preparing&&Control.WeighingOpenRevision!=LastPreparationRevision)||WantReceiver!=PreviousReceiver||((Preparing||Open!=Request||OpenHopper!=WantHopper||OpenReceiver!=WantReceiver)&&std::chrono::duration<double>(Begin-LastControl).count()>.1)){
       std::vector<powder::Grain> BeforePreparedOpen;
       bool ResumingStroke=false;
       double CapturedBaselineTime=GPU.time();
@@ -445,9 +521,9 @@ struct FPlantRuntime {
         if(!OpeningCommit.owns_lock())OpeningCommit.lock();
         if(Quit||Mailbox.Revision!=Control.Revision||Mailbox.ObservationConnection!=Control.ObservationConnection||
            Mailbox.WeighingOpenRevision!=Control.WeighingOpenRevision||!Mailbox.WeighingOpen||!Mailbox.Running)continue;
-        Control=Mailbox;UseConfirmedSpeed(); // latest service lease; same command revision/connection
+        Control.WeighingOpenLeaseUntil=Mailbox.WeighingOpenLeaseUntil; // retain worker cutoff and pressure admission results
         WantHopper=Preparation.Evaluate(BeforePreparedOpen,GPU.time(),FPlatformTime::Seconds(),Control,C.plant_powered_valves?PhysicalSupplyMask():Open,Continuing,PressureState.purge.enabled,PressureState.purge_m3s,PressureState.purge.gauge_pa,ResumingStroke);
-        if(WantHopper&&Control.RequiredABatchRevision>0&&(!ValvesClosed()||!Batch.VerifyOpening(BeforePreparedOpen,GPU.time(),Control.RequiredABatchRevision)))
+        if(WantHopper&&Control.RequiredABatchRevision>0&&(!TransferLineReady()||!Batch.VerifyOpening(BeforePreparedOpen,GPU.time(),Control.RequiredABatchRevision)))
             WantHopper=Preparation.RejectOpening(TEXT("A 배치 ID·총량과 개방 직전 칭량 원료가 일치하지 않습니다."));
        }
       }
@@ -464,8 +540,19 @@ struct FPlantRuntime {
        }else WantReceiver=Batch.BeginMixerFeed(Before,GPU.time(),Control.AutomaticBatchRevision,Control.AutomaticActionRevision);
       }
       uint32 NextOpen=Open|Request,Closing=Open&~Request;bool NextHopper=OpenHopper||WantHopper,NextReceiver=OpenReceiver||WantReceiver;
-      if(!C.plant_powered_valves&&(Closing||(OpenHopper&&!WantHopper)||(OpenReceiver&&!WantReceiver))){auto Current=ReadParticles();if(OpenReceiver&&!WantReceiver&&powder::plant_supplier_closure_clear(C.plant_data[ReceiverGate],Current,C.radius))NextReceiver=false;if(OpenHopper&&!WantHopper&&powder::plant_supplier_closure_clear(C.plant_data[HopperGate],Current,C.radius))NextHopper=false;for(size_t i=0;i<Gates.size();++i)if(Closing&(uint32(1)<<i)){
+      ClosureGuardMask=0;
+      if(!C.plant_powered_valves&&(Closing||(OpenHopper&&!WantHopper)||(OpenReceiver&&!WantReceiver))){auto Current=ReadParticles();
+       if(OpenReceiver&&!WantReceiver){
+        if(powder::plant_supplier_closure_clear(C.plant_data[ReceiverGate],Current,C.radius))NextReceiver=false;
+        else if(Gates.size()<31)ClosureGuardMask|=1u<<(Gates.size()+1);
+       }
+       if(OpenHopper&&!WantHopper){
+        if(powder::plant_supplier_closure_clear(C.plant_data[HopperGate],Current,C.radius))NextHopper=false;
+        else if(Gates.size()<32)ClosureGuardMask|=1u<<Gates.size();
+       }
+       for(size_t i=0;i<Gates.size();++i)if(Closing&(uint32(1)<<i)){
        const bool Clear=powder::plant_supplier_closure_clear(C.plant_data[Gates[i]],Current,C.radius);
+       if(!Clear)ClosureGuardMask|=1u<<i;
        if(i<6&&Brakes[i].Supported){auto& Brake=Brakes[i];
         Brake.GateOccupancyCount=powder::plant_closure_occupancy(C.plant_data[Gates[i]],Current,C.radius);
         if(!Clear){++Brake.GuardDeferrals;if(Brake.GuardDeferrals==1)UE_LOG(LogTemp,Display,TEXT("FEED_GATE_GUARD supplier=%d revision=%lld time=%.9f occupancy=%d closed=0"),int32(i),Control.Revision,GPU.time(),Brake.GateOccupancyCount);}
@@ -478,7 +565,12 @@ struct FPlantRuntime {
        if(Clear)NextOpen&=~(uint32(1)<<i);
       }}
       if(C.plant_powered_valves){NextOpen=Request;NextHopper=WantHopper;NextReceiver=WantReceiver;}
-      if(RefreshReceiverAir||PurgeChanged||NextOpen!=Open||Request!=PreviousRequest||PressureChanged||NextHopper!=OpenHopper||WantHopper!=PreviousHopper||NextReceiver!=OpenReceiver||WantReceiver!=PreviousReceiver){
+      if(RefreshReceiverAir||Control.ProcessInletTargets!=AppliedInletTargets||PurgeChanged||NextOpen!=Open||Request!=PreviousRequest||PressureChanged||NextHopper!=OpenHopper||WantHopper!=PreviousHopper||NextReceiver!=OpenReceiver||WantReceiver!=PreviousReceiver){
+       if((InletDose.Closing&&Control.ProcessInletTargets!=AppliedInletTargets)||(Control.ProcessInletTargets&~AppliedInletTargets)||(NextOpen&~Open)||(!OpenHopper&&NextHopper)||(!OpenReceiver&&NextReceiver)){
+        if(!OpeningCommit.owns_lock())OpeningCommit.lock();
+        if(Quit||!Mailbox.Running||Mailbox.Revision!=Control.Revision||EffectiveInlets(Mailbox)!=Control.ProcessInletTargets||
+           Mailbox.ObservationConnection!=Control.ObservationConnection)continue;
+       }
        if(PurgeChanged&&(DesiredPurge.enabled||DesiredPurge.gauge_pa!=0)){
         if(!OpeningCommit.owns_lock())OpeningCommit.lock();
         if(Quit||Mailbox.Revision!=Control.Revision||Mailbox.ObservationConnection!=Control.ObservationConnection||
@@ -502,7 +594,7 @@ struct FPlantRuntime {
        const bool LiveUpload=Control.TransferPressureRevision>PressureRevision&&Control.TransferPressureRevision>RejectedTransferPressure;
        if(Regulated){
         try{
-         NextPressure=powder::plant_set_regulated_pressures(C.plant_data,Routes,Reservoirs(Control),NextOpen,Request,NextHopper,WantHopper,NextReceiver,DesiredPurge,C.plant_powered_valves?&ValveApertures:nullptr,ReceiverPermit());
+         NextPressure=powder::plant_set_regulated_pressures(C.plant_data,Routes,Reservoirs(Control.GaugePressurePa,Control.SupplierPa),NextOpen,Request,NextHopper,WantHopper,NextReceiver,DesiredPurge,C.plant_powered_valves?&ValveApertures:nullptr,ReceiverPermit());
         }catch(const std::invalid_argument& Error){
          if(!LiveUpload)throw;
          // The solver validates all branches before changing the field. Keep the last field on rejection.
@@ -512,7 +604,14 @@ struct FPlantRuntime {
         }
        }
        else {powder::plant_set_manual_valves(C.plant_data,Routes,D,NextOpen,Request,NextHopper,WantHopper);powder::plant_set_receiver_valve(C.plant_data,NextReceiver);}
+       for(size_t I=0;I<Inlets.size();++I){
+        auto& Target=C.plant_data[Inlets[I]+1];Target.y=(Control.ProcessInletTargets&(1u<<I))?1.f:0.f;Target.z=1;
+       }
        if(C.plant_powered_valves)GPU.update_plant_controls(C.plant_data);else GPU.update_plant_field(C.plant_data);
+       if(InletDose.Closing&&Control.InletDose.Supplier>=0&&
+          ((AppliedInletTargets&~Control.ProcessInletTargets)&(1u<<Control.InletDose.Supplier)))
+        UE_LOG(LogTemp,Display,TEXT("V102_CLOSE_UPLOAD capture=%lld source=%d sim=%.9f revision=%lld"),Control.InletDose.Capture,Control.InletDose.Supplier,GPU.time(),Control.Revision);
+       AppliedInletTargets=Control.ProcessInletTargets;
        if(C.plant_powered_valves&&DoseCutoff.State.Triggered&&Open!=NextOpen&&(Open&~NextOpen))
         UE_LOG(LogTemp,Display,TEXT("MOTOR_DOSE_CLOSE_UPLOAD supplier=%d sim_s=%.9f mask=%u"),DoseCutoff.State.Supplier,GPU.time(),NextOpen);
        for(int Supplier=0;Supplier<6;++Supplier)if(!C.plant_powered_valves&&!(Open&(1u<<Supplier))&&(NextOpen&(1u<<Supplier)))DoseCutoff.Opened(Supplier,GPU.time());
@@ -582,12 +681,12 @@ struct FPlantRuntime {
      if(C.plant_powered_valves){
       auto PreviousValves=ValveStates;ValveStates=GPU.plant_valve_states();
       const auto wh=Gates.size();
-      RefreshGas=PreviousValves[wh].tripped!=ValveStates[wh].tripped||PreviousValves.back().tripped!=ValveStates.back().tripped;
+      RefreshGas=PreviousValves[wh].tripped!=ValveStates[wh].tripped||PreviousValves[Gates.size()+1].tripped!=ValveStates[Gates.size()+1].tripped;
       for(size_t I=0;I<Gates.size();++I){
        if(!ValveStates[I].tripped&&!ValveStates[I].closed()&&(Open&(1u<<I)))DoseCutoff.Opened(int(I),GPU.time());
        if(!PreviousValves[I].closed()&&ValveStates[I].closed()&&!ValveStates[I].tripped){DoseCutoff.Closed(int(I),GPU.time());if(Batch.ActiveSupplier()==int(I))Batch.SupplyClosed(ReadParticles(),GPU.time(),Control.Revision);}
       }
-      if(!PreviousValves.back().closed()&&ValveStates.back().closed())Batch.ReceiverClosed(GPU.time(),Control.Revision);
+      if(!PreviousValves[Gates.size()+1].closed()&&ValveStates[Gates.size()+1].closed())Batch.ReceiverClosed(GPU.time(),Control.Revision);
       for(size_t I=0;I<ValveStates.size();++I){const auto& V=ValveStates[I];if(std::abs(V.angle_rad-LastValveAngles[I])>.002||(V.closed()&&LastValveAngles[I]!=0)||(V.open()&&LastValveAngles[I]!=V.angle_rad)){RefreshGas=true;}}
       if(RefreshGas){for(size_t I=0;I<ValveStates.size();++I){ValveApertures[I]=ValveStates[I].aperture();LastValveAngles[I]=ValveStates[I].angle_rad;}
       }
@@ -598,7 +697,7 @@ struct FPlantRuntime {
      }
      if(Regulated&&RefreshGas){
       auto LastReceiverPa=PressureState.applied.receiver;
-      PressureState=powder::plant_set_regulated_pressures(C.plant_data,Routes,Reservoirs(Control),Open,Open,OpenHopper,OpenHopper,
+      PressureState=powder::plant_set_regulated_pressures(C.plant_data,Routes,Reservoirs(AppliedTargets,AppliedSources),Open,Open,OpenHopper,OpenHopper,
          OpenReceiver,PressureState.purge,C.plant_powered_valves?&ValveApertures:nullptr,ReceiverPermit());
       if(C.plant_powered_valves)GPU.update_plant_controls(C.plant_data);else GPU.update_plant_field(C.plant_data);
       if(LastReceiverPa!=PressureState.applied.receiver)PressureAppliedTime=GPU.time();
@@ -646,15 +745,25 @@ struct FPlantRuntime {
        if(C.plant_powered_valves){
         const int32 I=Batch.ActiveSupplier();
         const auto& Valve=ValveStates[I];
-        const double Kg=Telemetry.ForSource(I);
         if(Valve.tripped)DoseCutoff.Fault(TEXT("공급 전동 밸브 과부하 · 닫힘 미확인"));
         else if(!Forecast.Valid)DoseCutoff.Fault(TEXT("공급 밸브 닫기 예측의 위치·속도·구동 상태 미확인"));
         else if(!B.Valid||B.UnknownCount||B.ForeignCount||!Batch.Recovery.ForeignIds.IsEmpty()||
                 !ValveStates[Gates.size()].closed()||ValveStates[Gates.size()].tripped)
          DoseCutoff.Fault(TEXT("공급원·통과 입자 또는 칭량 출구 닫힘 미확인"));
         else {
-         const int32 Passed=Batch.Recovery.Materials[I].PassedIds.Num();
-         DoseTriggered=DoseCutoff.ObserveMotor(Passed*Kg,Forecast.Kg,B.InventorySourceCount,GPU.time(),FPlatformTime::Seconds(),Published.Sequence+1);
+         const auto& PassedIds=Batch.Recovery.Materials[I].PassedIds;
+         const int32 Passed=PassedIds.Num();double PassedKg=0;
+         for(int32 Id:PassedIds)PassedKg+=Telemetry.ForId(Id);
+         TOptional<bool> CountCutoff;
+         if(InletDose.Current(B.CaptureRevision,I)){
+          const int32 Goal=Control.InletDose.FullStock?B.InitialCount:Control.InletDose.Count;
+          if(Goal>0)CountCutoff=Goal==B.InitialCount?Passed>=Goal:Passed+Forecast.Count>=Goal;
+         }
+         DoseTriggered=DoseCutoff.ObserveMotor(PassedKg,Forecast.Kg,B.InventorySourceCount,GPU.time(),FPlatformTime::Seconds(),Published.Sequence+1,CountCutoff);
+         if(DoseTriggered)Batch.WeighingReport().Outlet.Requested(GPU.time(),FMath::RadiansToDegrees(Valve.angle_rad),Forecast.Count,Forecast.Kg);
+         if(DoseTriggered)UE_LOG(LogTemp,Display,TEXT("V101_CLOSE capture=%lld source=%d sim=%.9f v101_deg=%.6f v102_deg=%.6f load_kg=%.12g load_s=%.9f passed_ids=[%s] passed_kg=%.12g expected_extra_kg=%.12g expected_count=%d predicted_ids=[%s] wh_count=%d connector_count=%d supply_pa=%.9g wh_pa=%.9g"),
+             B.CaptureRevision,I,GPU.time(),FMath::RadiansToDegrees(Valve.angle_rad),Inlets.empty()?0.:FMath::RadiansToDegrees(ValveStates[Gates.size()+2+I].angle_rad),
+             LoadCell.kg,LoadCell.sample_seconds,*FString::JoinBy(PassedIds,TEXT(","),[](int32 Id){return FString::FromInt(Id);}),PassedKg,Forecast.Kg,Forecast.Count,*FString::JoinBy(Forecast.Ids,TEXT(","),[](int32 Id){return FString::FromInt(Id);}),B.WeighingCount,B.ConnectorCount,PressureState.applied.source(I),PressureState.applied.weighing);
          if(DoseTriggered&&Forecast.FirstId>=0){
           const auto& Position=DosePoints[Forecast.FirstId];const auto& Velocity=DoseVelocity[Forecast.FirstId];
           UE_LOG(LogTemp,Display,TEXT("MOTOR_DOSE_APPROACH id=%d sim_s=%.9f xyz=(%.9f,%.9f,%.9f) velocity_m_s=(%.9f,%.9f,%.9f) dt_s=%.9g"),Forecast.FirstId,GPU.time(),Position.x,Position.y,Position.z,Velocity.x,Velocity.y,Velocity.z,C.dt);
@@ -669,6 +778,24 @@ struct FPlantRuntime {
        if(DoseTriggered)PlantDoseTrace::Write(TEXT("worker_cutoff"),DoseCutoff.State.Supplier,GPU.time(),Published.Sequence+1,
          Control.Revision,B.CaptureRevision,DoseCutoff.State.PassedKg,DoseCutoff.State.SpillKg,DoseCutoff.State.EstimatedKg,0,DoseCutoff.State.RequestId.ToString());
       }
+     }
+     // A pressure upload and this sample share the solver clock. Never use pending boundary settings.
+     const auto& Target=Control.InletDose;
+     if(PurgeSupported&&C.plant_powered_valves&&C.count&&Target.Capture>0&&Target.Supplier>=0&&size_t(Target.Supplier)<Inlets.size()&&
+        Target.Supplier<6&&InletDose.Current(Batch.Snapshot().CaptureRevision,Batch.ActiveSupplier())&&!Batch.Snapshot().DoseFinalized&&
+        (DoseObserved||Batch.Snapshot().SupplyCloseRequestedRevision>0||InletDose.Closing||Control.RecoveryRevision>0)){
+      const int I=Target.Supplier;
+      if(!DoseObserved){DosePoints=ReadParticles();DoseVelocity=GPU.velocity_snapshot();Batch.Observe(DosePoints,GPU.time());DoseObserved=true;}
+      const auto& Path=PurgePaths[I];
+      const int Cell=Routes[Path.route].cells[Path.first_cell];
+      const bool Before=InletDose.Closing,Failed=InletDose.Fault;
+      const bool Safe=Control.Running&&!Control.WeighingOpen&&ValveStates[Gates.size()].closed()&&
+          !ValveStates[Gates.size()].tripped&&(AppliedInletTargets&(1u<<I))&&!(Open&(1u<<I));
+      InletDose.Observe(C,Inlets[I],C.plant_data[Cell+2].x,PressureState,ValveStates[I],ValveStates[Gates.size()+2+I],
+          LoadCell,GPU.time(),Batch,Telemetry,Preparation,TransferSettings,DosePoints,DoseVelocity,Safe,DoseTriggered);
+      // Only the effective target on the next mailbox read can apply this decision.
+      // Stop, disconnect and explicit recovery invalidate its scope before the upload.
+      DoseTriggered|=Before!=InletDose.Closing||Failed!=InletDose.Fault;
      }
      // Equipment-only mode advances real drive dynamics at wall-clock 1x; never dispatch particles.
      if(C.count==0){EmptyDeadline+=std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(16*double(C.dt)));std::this_thread::sleep_until(EmptyDeadline);}
@@ -740,7 +867,12 @@ void APowderPlantTest::ApplySimulationFrameRate(){
   FPS->Set(AppliedMaxFPS,ECVF_SetByCode);
  }
 }
-void APowderPlantTest::ResetSimulation(){if(DemoRealtime){ResetDemoSimulation();return;}AutomaticCancelStopPending=false;ControlTargets=FPlantControlTargets();++SnapshotEpoch;InitialSupplierCounts.Empty();Stop();Error.Empty();ParticleCount=0;PhysicalSeconds=ActualRate=0;Generation=0;CurrentPhase=0;AppliedSupplierMask=0;WeighingHopperOpen=AppliedHopperOpen=false;ReceiverOpen=AppliedReceiverOpen=MixerEnabled=false;InWeighingHopper=InReceiver=InMixer=0;try{
+void APowderPlantTest::ResetSimulation(){if(DemoRealtime){ResetDemoSimulation();return;}
+ // Create the solver and publish its initial inventory, without taking a physics step.
+ AwaitingOperationStart=GetWorld()&&GetWorld()->IsGameWorld()&&SectionTest==0&&
+     UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName())==ProcessPlantBinding::LowPolyMap;
+ if(AwaitingOperationStart)Running=false;
+ AutomaticCancelStopPending=false;ControlTargets=FPlantControlTargets();++SnapshotEpoch;InitialSupplierCounts.Empty();Stop();Error.Empty();ParticleCount=0;PhysicalSeconds=ActualRate=0;Generation=0;CurrentPhase=0;AppliedSupplierMask=0;WeighingHopperOpen=AppliedHopperOpen=false;ReceiverOpen=AppliedReceiverOpen=MixerEnabled=false;InWeighingHopper=InReceiver=InMixer=0;try{
   InitializeSuppliers();for(int i=0;i<SupplierOpen.Num();++i)SupplierOpen[i]=false;
   if(!std::isfinite(FixedDt)||FixedDt<1e-6||FixedDt>2.5e-5||ContactIterations<4||ContactIterations>32||!std::isfinite(StageTimeoutSeconds)||StageTimeoutSeconds<=0)throw std::runtime_error("invalid plant test controls");
   powder::plant_discharge_ready(0,1,0,MinimumReceiverFraction,ReceiverTransferSeconds);
@@ -756,7 +888,32 @@ void APowderPlantTest::ResetSimulation(){if(DemoRealtime){ResetDemoSimulation();
   double Diameter=Mesh->GetBounds().BoxExtent.GetMax()*2;for(size_t Id=0;Id<P.size();++Id){const auto& A=P[Id];Groups[int(A.w)]->AddInstance(FTransform(FQuat::Identity,FVector(A.x,-A.y,A.z)*100,FVector((200.*LoadedRadiiM[Id])/Diameter)));}
   Stage=FString::Printf(TEXT("Initial charge: %d particles"),ParticleCount);if(HasActorBegunPlay()){powder::GranularConfig C;C.backend=static_cast<powder::GranularBackend>(ComputeBackend);C.cuda_ptx_file=TCHAR_TO_UTF8(*FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("SourceAssets/PowderCUDA/plant_sm89.ptx")));C.plant=true;C.plant_threaded=true;C.kernel_optimize=true;C.plant_data=powder::read_plant_data(TCHAR_TO_UTF8(*(Root/TEXT("runtime.plant"))));RotorPivotCm=FVector(C.plant_data[1].x,-C.plant_data[1].y,C.plant_data[1].z)*100;C.plant_wall_mode=(C.plant_data[10].x==2&&C.plant_data[13].z>0&&C.plant_data[13].w>0)?(P.size()>=3000?5u:3u):0u;if(int(C.plant_data[11].x)!=SectionTest)throw std::runtime_error("section mode/data mismatch");if(C.backend!=powder::GranularBackend::OpenCL&&C.plant_wall_mode==3)C.plant_wall_mode=5;C.plant_powered_mixer=PoweredMixer;C.mixer_drive.input_w=MixerInputPowerW;C.mixer_drive.torque_nm=MixerMaxTorqueNm;C.mixer_drive.inertia_kg_m2=MixerInertiaKgM2;C.mixer_drive.efficiency=MixerDriveEfficiency;C.mixer_drive.supply_fraction=MixerPowerFraction;C.mixer_drive.ramp_seconds=MixerRampSeconds;C.mixer_drive.brake_nm=MixerBrakeTorqueNm;C.mixer_drive.trip_seconds=MixerTripSeconds;C.plant_powered_valves=PoweredValves&&C.backend==powder::GranularBackend::OpenCL;C.small_valve.torque_nm=SmallValveTorqueNm;C.small_valve.holding_nm=SmallValveTorqueNm;C.large_valve.torque_nm=LargeValveTorqueNm;C.large_valve.holding_nm=LargeValveTorqueNm;C.small_valve.electrical_w=SmallValveElectricalW;C.large_valve.electrical_w=LargeValveElectricalW;C.small_valve.travel_seconds=SmallValveTravelSeconds;C.large_valve.travel_seconds=LargeValveTravelSeconds;C.small_valve.supply_fraction=C.large_valve.supply_fraction=ValvePowerFraction;
   ConfigureFixedMixerObstacles(GetWorld(),C);
-  ValvePivotsCm.Empty();for(int I=0;I<int(C.plant_data[5].y);++I){auto G=C.plant_data[int(C.plant_data[5].x)+2*I];ValvePivotsCm.Add(FVector(G.x,-G.y,G.z)*100);}
+  C.wh_inlet_valve.torque_nm=C.wh_inlet_valve.holding_nm=WHInletTorqueNm;
+  C.wh_inlet_valve.travel_seconds=WHInletTravelSeconds;
+  C.wh_inlet_valve.supply_fraction=C.rh_inlet_valve.supply_fraction=ValvePowerFraction;
+  if(powder::plant_process_inlets(C.plant_data).size()==7){
+   if(RHInletTorqueNm==0&&RHInletTravelSeconds==0&&RHInletElectricalW==0){
+    // The on-disk asset contains the measured BV122 geometry. Until a rating
+    // is selected, expose only the commissioned drives and inhibit WH discharge.
+    C.receiver_inlet_unrated=true;
+    auto& Data=C.plant_data;
+    const size_t GateBase=size_t(Data[5].x);
+    for(size_t I=0;I<6;++I)Data[GateBase+28+I]=Data[GateBase+30+I];
+    Data[5].y=14;
+   }else{
+    if(RHInletTorqueNm<=0||RHInletTravelSeconds<=0||RHInletElectricalW<=0)
+     throw std::invalid_argument("BV122 requires positive torque, stroke time and electrical power");
+    C.rh_inlet_valve.torque_nm=C.rh_inlet_valve.holding_nm=RHInletTorqueNm;
+    C.rh_inlet_valve.travel_seconds=RHInletTravelSeconds;C.rh_inlet_valve.electrical_w=RHInletElectricalW;
+   }
+  }
+  ValvePivotsCm.Empty();ValveAxesUE.Empty();
+  for(int I=0;I<int(C.plant_data[5].y);++I){
+   const int K=int(C.plant_data[5].x)+2*I;const auto G=C.plant_data[K],Target=C.plant_data[K+1];
+   ValvePivotsCm.Add(FVector(G.x,-G.y,G.z)*100);
+   const double Yaw=Target.x==3?double(Target.w):0.;
+   ValveAxesUE.Add(Target.x==4?FVector::UpVector:FVector(FMath::Cos(Yaw),-FMath::Sin(Yaw),0));
+  }
   C.radius=ParticleRadiusM;C.plant_supplier_radii=SupplierRadii;
   if(!LoadedRadiiM.IsEmpty() && LoadedRadiiM.ContainsByPredicate([this](float R){return R!=ParticleRadiusM;})){
    if(C.backend!=powder::GranularBackend::OpenCL)throw std::runtime_error("different hopper diameters require OpenCL");
@@ -780,7 +937,7 @@ void APowderPlantTest::BeginPlay(){if(DemoRealtime){BeginDemoPlay();return;}Supe
   if(FParse::Value(FCommandLine::Get(),TEXT("PlantPIEChargeDir="),Fixture)&&!Fixture.IsEmpty())DataDirectory=Fixture;
  }
 #endif
- TArray<int32> SavedParticleCounts;EPlantSimulationMode SavedMode;if(UProcessControlService::LoadParticleSettings(DataDirectory,SavedParticleCounts,SavedMode)){OverrideParticleCounts=true;InitialParticleCountsOverride=MoveTemp(SavedParticleCounts);SimulationMode=SavedMode;ComputeBackend=EPlantComputeBackend::OpenCL;}if(GEngine)GEngine->RemoveOnScreenDebugMessage(3101);if(auto*FPS=IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"))){PreviousMaxFPS=FPS->GetFloat();}FParse::Value(FCommandLine::Get(),TEXT("PlantSmokeSeconds="),SmokeSeconds);FParse::Value(FCommandLine::Get(),TEXT("PlantWallLimit="),SmokeWallLimit);SmokeStart=FPlatformTime::Seconds();CacheRotor();ValveVisuals.Empty();for(TActorIterator<AActor>It(GetWorld());It;++It){if(auto*C=Cast<APlantVisibilityController>(*It))Display=C;const FString N=It->GetActorNameOrLabel();if((N.StartsWith(TEXT("V101"))&&N.EndsWith(TEXT("_Disc")))||N==TEXT("ASSUMED_VT_MovingGate")||N==TEXT("BV272_210_Disc")||N==TEXT("BV272_212_Disc_hub")||N==TEXT("BV122_210_Disc")||N==TEXT("BV122_212_Disc_hub")){ValveVisuals.Add(*It);if(auto* Mesh=It->GetComponentByClass<UStaticMeshComponent>())Mesh->SetMobility(EComponentMobility::Movable);}}ResetSimulation();}
+ TArray<int32> SavedParticleCounts;EPlantSimulationMode SavedMode;if(UProcessControlService::LoadParticleSettings(DataDirectory,SavedParticleCounts,SavedMode,&NextChargeDiameterMm)){OverrideParticleCounts=true;InitialParticleCountsOverride=MoveTemp(SavedParticleCounts);SimulationMode=SavedMode;ComputeBackend=EPlantComputeBackend::OpenCL;}if(GEngine)GEngine->RemoveOnScreenDebugMessage(3101);if(auto*FPS=IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"))){PreviousMaxFPS=FPS->GetFloat();}FParse::Value(FCommandLine::Get(),TEXT("PlantSmokeSeconds="),SmokeSeconds);FParse::Value(FCommandLine::Get(),TEXT("PlantWallLimit="),SmokeWallLimit);SmokeStart=FPlatformTime::Seconds();CacheRotor();ValveVisuals.Empty();for(TActorIterator<AActor>It(GetWorld());It;++It){if(auto*C=Cast<APlantVisibilityController>(*It))Display=C;const FString N=It->GetActorNameOrLabel();if((N.StartsWith(TEXT("V101"))&&N.EndsWith(TEXT("_Disc")))||N==TEXT("ASSUMED_VT_MovingGate")||N==TEXT("BV272_210_Disc")||N==TEXT("BV272_212_Disc_hub")||N==TEXT("BV122_210_Disc")||N==TEXT("BV122_212_Disc_hub")||(N.Len()==10&&N.StartsWith(TEXT("V102"))&&N.EndsWith(TEXT("_Disc"))&&N[4]>='A'&&N[4]<='F')){ValveVisuals.Add(*It);if(auto* Mesh=It->GetComponentByClass<UStaticMeshComponent>())Mesh->SetMobility(EComponentMobility::Movable);}}ResetSimulation();}
 void APowderPlantTest::Show(){
  if(DemoRealtime){ShowDemo();return;}
  if(!Runtime)return;
@@ -831,19 +988,28 @@ void APowderPlantTest::Show(){
   if(!Transforms[Index].IsEmpty())Groups[Index]->BatchUpdateInstancesTransforms(0,Transforms[Index],false,true,true);
  }
  for(auto V:ValveVisuals)if(V){const FString N=V->GetActorNameOrLabel();int I=N.StartsWith(TEXT("V101"))?int(N[4]-TCHAR('A')):N.StartsWith(TEXT("ASSUMED"))?SupplierOpen.Num():N.StartsWith(TEXT("BV272"))?SupplierOpen.Num()+1:INDEX_NONE;
-  if(Actuators.IsValidIndex(I)&&ValvePivotsCm.IsValidIndex(I)){auto& Initial=ValveInitialTransforms.FindOrAdd(V,V->GetActorTransform());const auto& A=Actuators[I];FQuat Q(FVector::XAxisVector,-FMath::DegreesToRadians(A.AngleDegrees));FTransform ValveTransform=Initial;ValveTransform.SetLocation(ValvePivotsCm[I]+Q.RotateVector(Initial.GetLocation()-ValvePivotsCm[I]));ValveTransform.SetRotation(Q*Initial.GetRotation());V->SetActorTransform(ValveTransform);V->SetActorHiddenInGame(Display&&Display->ViewMode==EPlantViewMode::Hidden);}
+  const bool ReceiverInlet=N.StartsWith(TEXT("BV122"));
+  if(ReceiverInlet)I=SupplierOpen.Num()+8;
+  const bool Inlet=N.StartsWith(TEXT("V102"));
+  if(Inlet){
+   I=SupplierOpen.Num()+2+int(N[4]-TCHAR('A'));
+   if(!ValvePivotsCm.IsValidIndex(I))continue; // Fixed-open source model.
+  }
+  if(Actuators.IsValidIndex(I)&&ValvePivotsCm.IsValidIndex(I)&&ValveAxesUE.IsValidIndex(I)){auto& Initial=ValveInitialTransforms.FindOrAdd(V,V->GetActorTransform());const auto& A=Actuators[I];FQuat Q(ValveAxesUE[I],-FMath::DegreesToRadians(A.AngleDegrees-((Inlet||ReceiverInlet)?90.:0.)));FTransform ValveTransform=Initial;ValveTransform.SetLocation(ValvePivotsCm[I]+Q.RotateVector(Initial.GetLocation()-ValvePivotsCm[I]));ValveTransform.SetRotation(Q*Initial.GetRotation());V->SetActorTransform(ValveTransform);V->SetActorHiddenInGame(Display&&Display->ViewMode==EPlantViewMode::Hidden);}
   else {const bool LegacyOpen=N.StartsWith(TEXT("BV122"))||(N.StartsWith(TEXT("V101"))&&I>=0&&(OpenMask&(1u<<I)))||(N.StartsWith(TEXT("ASSUMED"))&&DisplayHopperOpen)||(N.StartsWith(TEXT("BV272"))&&DisplayReceiverOpen);V->SetActorHiddenInGame(LegacyOpen||(Display&&Display->ViewMode==EPlantViewMode::Hidden));}
  }
  FQuat Q(FVector(1,0,0),-RotorAngle);const FVector Pivot=RotorPivotCm;for(auto V:Rotor)if(V.Actor){FTransform X=V.Initial;X.SetLocation(Pivot+Q.RotateVector(V.Initial.GetLocation()-Pivot));X.SetRotation(Q*V.Initial.GetRotation());V.Actor->SetActorTransform(X);}}
 void APowderPlantTest::Tick(float D){if(DemoRealtime){TickDemoRuntime(D);return;}Super::Tick(D);
  // Finish a service-requested stop even if that UI owner has detached. Never pause before actual closure.
  if(AutomaticCancelStopPending&&Runtime){
-  const auto S=GetSimulationSnapshot();const auto& P=S.SupplyAPurge;
+  const auto S=GetSimulationSnapshot();
   if(S.Validity==EPlantValueValidity::Valid&&S.ProcessedControlRevision>=ControlTargets.Revision&&
-     !ControlTargets.Suppliers&&!ControlTargets.WeighingOpen&&!ControlTargets.ReceiverOpen&&!ControlTargets.MixerEnabled&&
+     (!S.InletCount||S.ValveActuators.Num()==S.ExpectedValveCount())&&
+     !ControlTargets.ProcessInletTargets&&!S.RequestedInlets&&!ControlTargets.Suppliers&&!ControlTargets.WeighingOpen&&!ControlTargets.ReceiverOpen&&!ControlTargets.MixerEnabled&&
      S.AppliedSupplierMask==0&&!S.AppliedHopperOpen&&!S.AppliedReceiverOpen&&S.AppliedRPMValid&&S.AppliedRPM==0&&
      S.AppliedPressureValid&&S.SuppliersVented()&&S.AppliedGaugePressurePa.IsZero()&&ControlTargets.GaugePressurePa.IsZero()&&
-     P.Valid&&!P.RequestedEnabled&&!P.AppliedEnabled&&P.RequestedGaugePa==0&&P.AppliedGaugePa==0&&P.FlowM3s==0){
+     !S.ValveActuators.ContainsByPredicate([](const auto& V){return V.Tripped||!V.Closed;})&&
+     !AnyPlantPurge(S,[](const auto& P){return P.Supported&&(!P.Valid||P.RequestedEnabled||P.AppliedEnabled||P.RequestedGaugePa!=0||P.AppliedGaugePa!=0||P.FlowM3s!=0);})){
    AutomaticCancelStopPending=false;Running=ControlTargets.Running=false;++ControlTargets.Revision;PublishControls();
   }
  }
@@ -937,9 +1103,13 @@ FPlantSimulationSnapshot APowderPlantTest::GetSimulationSnapshot() const {
   Result.FeedPreparation=FPlantFeedPreparationSnapshot();Result.SupplyAPurge.Valid=false;Result.SupplyBPurge.Valid=false;Result.SupplyCPurge.Valid=false;Result.SupplyDPurge.Valid=Result.SupplyEPurge.Valid=Result.SupplyFPurge.Valid=false;Result.SupplyABatch.Valid=false;Result.MixerFeed.Valid=false;
  }
  Result.Epoch=SnapshotEpoch;Result.SourceActorPath=GetPathName();Result.RequestedControlRevision=ControlTargets.Revision;
- Result.EquipmentOnly=ParticleCount==0;Result.TotalParticleCount=ParticleCount;Result.InitialSupplierCounts=InitialSupplierCounts;Result.RequestedSuppliers=SupplierOpen;
+ Result.EquipmentOnly=ParticleCount==0;Result.TotalParticleCount=ParticleCount;Result.InitialSupplierCounts=InitialSupplierCounts;Result.RequestedSuppliers=SupplierOpen;Result.RequestedInlets=ControlTargets.ProcessInletTargets;
+ if(Result.InletCloseRequested&&ControlTargets.InletDose.Capture>0&&Result.InletDoseCapture==ControlTargets.InletDose.Capture&&
+    Result.InletDoseSupplier==ControlTargets.InletDose.Supplier)
+  Result.RequestedInlets&=~(1u<<Result.InletDoseSupplier);
  Result.RequestedHopperOpen=WeighingHopperOpen;Result.RequestedReceiverOpen=ReceiverOpen;
  Result.RequestedReceiverDischargeAir=ControlTargets.ReceiverAirRequested;
+ Result.AwaitingOperationStart=AwaitingOperationStart;
  Result.RequestedRunning=Running;Result.RequestedMixerEnabled=MixerEnabled;Result.RequestedRPM=ControlTargets.SpeedRevision>0?ControlTargets.SpeedRPM:MixerRPM;
  Result.RequestedSupplierPa=ControlTargets.SupplierPa;Result.RequestedGaugePressurePa=ControlTargets.GaugePressurePa;
  for(int I=0;I<6;++I){auto& Purge=PlantPurgeFor(Result,I);Purge.RequestedEnabled=ControlTargets.SupplyPurgeSupplier==I&&ControlTargets.SupplyAPurgeEnabled;Purge.RequestedGaugePa=ControlTargets.SupplyPurgeSupplier==I?ControlTargets.SupplyAPurgeGaugePa:0;}
@@ -953,7 +1123,7 @@ FPlantSimulationSnapshot APowderPlantTest::GetSimulationSnapshot() const {
 }
 
 
-bool APowderPlantTest::LegacyControlsAllowed() const { return !ControlOwner.IsValid(); }
+bool APowderPlantTest::LegacyControlsAllowed() const { return !ControlOwner.IsValid() && !AwaitingOperationStart; }
 
 bool APowderPlantTest::ClaimControl(UProcessControlService* ServiceOwner)
 {
@@ -981,9 +1151,9 @@ void APowderPlantTest::ReleaseControl(UProcessControlService* ServiceOwner)
  RevokeDoseCutoff();RevokePreparedOpening();RevokeSupplyAPurge();
  if(ControlTargets.AutomaticAction==1)ReceiverOpen=ControlTargets.ReceiverOpen=false;
  if(ControlTargets.AutomaticAction==2)MixerEnabled=ControlTargets.MixerEnabled=false;
- ControlTargets.DoseFinalizeRevision=ControlTargets.DoseCaptureRevision=0;ControlTargets.DoseDeadline=0;
+ ControlTargets.DoseFinalizeRevision=ControlTargets.DoseCaptureRevision=0;ControlTargets.DoseDeadline=0;ControlTargets.DoseFullStock=false;
  ControlTargets.BatchTransitionRevision=ControlTargets.BatchTransitionCapture=0;ControlTargets.AutomaticAction=0;ControlTargets.AutomaticActionRevision=ControlTargets.AutomaticBatchRevision=0;
- ControlTargets.ManualWeighingOpen=false;ControlOwner.Reset();++ControlTargets.ObservationConnection;PublishControls();
+ ControlTargets.ManualWeighingOpen=false;ControlTargets.InletDose={};ControlTargets.ProcessInletTargets=0;ControlOwner.Reset();++ControlTargets.ObservationConnection;PublishControls();
 }
 
 bool APowderPlantTest::ValidateControl(int64 Epoch,FString& Reason) const
@@ -1012,6 +1182,18 @@ void APowderPlantTest::RevokeDoseCutoff()
  }
  ControlTargets.DoseCutoffRevision=0;ControlTargets.DoseCutoffBatch=0;ControlTargets.DoseCutoffRequestId.Invalidate();
 }
+bool APowderPlantTest::SetProcessInlet(int32 Index,bool Open,int64 Epoch,int64& Revision,FString& Reason,FPlantInletDoseTarget Meter)
+{
+ if(!ValidateControl(Epoch,Reason))return false;
+ if(!GetSimulationSnapshot().HasInlet(Index)){Reason=TEXT("선택한 입구 구동기 위치 미확인");return false;}
+ if(Open&&Meter.Capture>0&&Meter.Supplier==Index)ControlTargets.InletDose=Meter;
+ const uint32 Bit=uint32(1)<<Index;
+ if(Open)ControlTargets.ProcessInletTargets|=Bit;
+ else ControlTargets.ProcessInletTargets&=~Bit;
+ Revision=++ControlTargets.Revision;
+ PublishControls();
+ return true;
+}
 bool APowderPlantTest::SetSupplierValve(int32 Index,bool Open,int64 Epoch,int64& Revision,FString& Reason,double TargetKg,double ToleranceKg,int64 BatchRevision,FGuid RequestId,double Deadline)
 {
  if(!ValidateControl(Epoch,Reason))return false;
@@ -1019,6 +1201,13 @@ bool APowderPlantTest::SetSupplierValve(int32 Index,bool Open,int64 Epoch,int64&
  if(!SupplierOpen.IsValidIndex(Index)){Reason=TEXT("지원하지 않는 공급기입니다.");return false;}
  if(Open&&(ControlTargets.SupplyAPurgeEnabled||AnyPlantPurge(GetSimulationSnapshot(),[](const auto& P){return P.AppliedEnabled;}))){Reason=TEXT("연결부 공기 정지 확인 후 공급 밸브를 여세요.");return false;}
  const bool Dose=Open&&BatchRevision>0;
+ if(Dose){
+  const auto S=GetSimulationSnapshot();
+  if(S.InletCount&&(!S.HasInlet(Index)||!S.ValveActuators[S.RequestedSuppliers.Num()+2+Index].Open||
+      S.ValveActuators[S.RequestedSuppliers.Num()+2+Index].Tripped||!(ControlTargets.ProcessInletTargets&(1u<<Index)))){
+   Reason=TEXT("선택한 WH-101 입구의 실제 열림 확인 필요");return false;
+  }
+ }
  if(Dose){
   const auto S=GetSimulationSnapshot();
   Reason=PlantDose::Validate(TargetKg,ToleranceKg,S.SourceKg(Index),S.SupplyABatch.InitialKg);
@@ -1046,6 +1235,10 @@ bool APowderPlantTest::SetWeighingValve(bool Open,int64 Epoch,int64& Revision,FS
 {
  if(!ValidateControl(Epoch,Reason))return false;
  const auto S=GetSimulationSnapshot();
+ if(Open&&S.ReceiverInletUnrated){Reason=TEXT("BV122 구동 사양 설정 후 WH-101 출구를 여세요.");return false;}
+ if(Open&&RequiredBatchRevision>0&&S.InletCount==7&&!S.IsInletOpen(6)){
+  Reason=TEXT("BV122 수취호퍼 입구의 실제 열림 확인 필요");return false;
+ }
  if(Manual&&Open&&(ControlTargets.SupplyAPurgeEnabled||AnyPlantPurge(S,[](const auto& P){return P.AppliedEnabled;}))){
   Reason=TEXT("공급 연결부 공기 정지 확인 후 칭량 밸브를 여세요.");return false;
  }
@@ -1137,7 +1330,7 @@ bool APowderPlantTest::SetMixerRPM(double RPM,int64 Epoch,int64& Revision,FStrin
  if(!FMath::IsFinite(RPM)||RPM<PlantControl::MinRPM||RPM>PlantControl::MaxRPM){Reason=TEXT("목표 회전속도는 유한한 0~30 rpm이어야 합니다.");return false;}
  MixerRPM=ControlTargets.RPM=RPM;Revision=++ControlTargets.Revision;PublishControls();return true;
 }
-bool APowderPlantTest::SetGaugePressure(int32 Target,double Pa,int64 Epoch,int64& Revision,FString& Reason,int64 TransferId,double Deadline,int32 Supplier,int64 Capture,int32 ActiveSource)
+bool APowderPlantTest::SetGaugePressure(int32 Target,double Pa,int64 Epoch,int64& Revision,FString& Reason,int64 TransferId,double Deadline,int32 Supplier,int64 Capture,int32 ActiveSource,bool AtFeedInlet)
 {
  if(!ValidateControl(Epoch,Reason))return false;
  const auto S=GetSimulationSnapshot();
@@ -1155,7 +1348,14 @@ bool APowderPlantTest::SetGaugePressure(int32 Target,double Pa,int64 Epoch,int64
  if(Capture>0){
   const bool SourceValid=ActiveSource>=0&&ActiveSource<6;
   const bool FeedTarget=SourceValid&&((Target==0&&Supplier==ActiveSource)||Target==1);
-  if(!SourceValid||(TransferId==0&&(!FeedTarget||ControlTargets.Suppliers!=(1u<<ActiveSource)||S.AppliedSupplierMask!=(1u<<ActiveSource)||
+  const uint32 SourceBit=SourceValid?1u<<ActiveSource:0;
+  const bool InletStroke=SourceValid&&S.HasInlet(ActiveSource)&&(ControlTargets.ProcessInletTargets&SourceBit)&&
+     !ControlTargets.Suppliers&&!S.AppliedSupplierMask&&S.ValveActuators[ActiveSource].Closed&&
+     !S.ValveActuators[S.RequestedSuppliers.Num()+2+ActiveSource].Closed;
+  const bool SupplyStroke=SourceValid&&ControlTargets.Suppliers==SourceBit&&S.AppliedSupplierMask==int32(SourceBit)&&
+     (!S.InletCount||S.IsInletOpen(ActiveSource));
+  if(S.ValveActuators.ContainsByPredicate([](const auto& V){return V.Tripped;})){Reason=TEXT("밸브 과부하 · 압력 조절 취소");return false;}
+  if(!SourceValid||(TransferId==0&&(!FeedTarget||!(AtFeedInlet?InletStroke:SupplyStroke)||
      S.RequestedHopperOpen||S.AppliedHopperOpen||S.RequestedReceiverOpen||S.AppliedReceiverOpen||
      (ControlTargets.DoseCutoffRevision>0&&(S.DoseCutoff.Cancelled||S.DoseCutoff.Triggered))))){
    Reason=TEXT("현재 공급원이 바뀌었거나 보호 닫힘이 시작되었습니다.");return false;
@@ -1163,7 +1363,7 @@ bool APowderPlantTest::SetGaugePressure(int32 Target,double Pa,int64 Epoch,int64
  }
  auto Next=ControlTargets.GaugePressurePa;Next[Target]=Pa;
  try{powder::validate_plant_pressure_targets({Next.X,Next.Y,Next.Z});}
- catch(const std::exception&){Reason=TEXT("압력 거부: 공급 공통·칭량 -1~+1, 수취 -1~0 kPa(g)의 유한한 값만 지원합니다.");return false;}
+ catch(const std::exception&){Reason=TEXT("압력 거부: 각 공급호퍼·칭량 -1~+1, 수취 -1~0 kPa(g)의 유한한 값만 지원합니다.");return false;}
  if(Target==0){
   if(Supplier==INDEX_NONE)ControlTargets.SupplierPa.Reset();
   else{
@@ -1171,7 +1371,7 @@ bool APowderPlantTest::SetGaugePressure(int32 Target,double Pa,int64 Epoch,int64
    ControlTargets.SupplierPa[Supplier]=Pa;
   }
  }
- ControlTargets.PressureSource=ActiveSource;ControlTargets.PressureCapture=Capture;ControlTargets.PressureAxis=Target;
+ ControlTargets.PressureAtFeedInlet=AtFeedInlet;ControlTargets.PressureSource=ActiveSource;ControlTargets.PressureCapture=Capture;ControlTargets.PressureAxis=Target;
  if(Next.Z<0)ControlTargets.ReceiverAirRequested=false;
  ControlTargets.GaugePressurePa=Next;Revision=++ControlTargets.Revision;ControlTargets.GaugePressureRevision=Revision;
  ControlTargets.TransferPressureId=TransferId;ControlTargets.TransferPressureRevision=(TransferId>0||Capture>0)?Revision:0;ControlTargets.TransferPressureDeadline=Deadline;
@@ -1192,21 +1392,24 @@ void APowderPlantTest::RevokeTransferPressure()
  const double Applied=Uploaded?Runtime->ScopedPressureUploadedPa:Axis==0?Last.SupplierPressure(Source,true):Last.AppliedGaugePressurePa[Axis];
  ControlTargets.GaugePressurePa[Axis]=Applied;
  if(Axis==0&&ControlTargets.SupplierPa.IsValidIndex(Source))ControlTargets.SupplierPa[Source]=Applied;
- ControlTargets.PressureCapture=0;ControlTargets.GaugePressureRevision=0;
+ ControlTargets.PressureAtFeedInlet=false;ControlTargets.PressureCapture=0;ControlTargets.GaugePressureRevision=0;
  ControlTargets.TransferPressureId=ControlTargets.TransferPressureRevision=0;ControlTargets.TransferPressureDeadline=0;
  ++ControlTargets.Revision;Runtime->Mailbox=ControlTargets;
 }
-bool APowderPlantTest::SetSimulationRunning(bool Run,int64 Epoch,int64& Revision,FString& Reason)
+bool APowderPlantTest::SetSimulationRunning(bool Run,int64 Epoch,int64& Revision,FString& Reason,FPlantInletDoseTarget Meter)
 {
  if(!ValidateControl(Epoch,Reason))return false;
+ if(!Run&&ControlTargets.InletDose.Capture>0)
+  ControlTargets.ProcessInletTargets&=~(1u<<ControlTargets.InletDose.Supplier);
+ ControlTargets.InletDose=Run?Meter:FPlantInletDoseTarget();
  if(!Run){ControlTargets.ReceiverAirRequested=false;RevokeTransferPressure();if(ControlTargets.MixRun)MixerEnabled=ControlTargets.MixerEnabled=false;
  ControlTargets.SpeedRevision=ControlTargets.MixRun=0;
  ControlTargets.RecoveryRevision=0;ControlTargets.AutomaticMixClock=false;RevokeDoseCutoff();RevokePreparedOpening();RevokeSupplyAPurge();
   if(ControlTargets.AutomaticAction==1)ReceiverOpen=ControlTargets.ReceiverOpen=false;
   if(ControlTargets.AutomaticAction==2)MixerEnabled=ControlTargets.MixerEnabled=false;
-  ControlTargets.DoseFinalizeRevision=ControlTargets.DoseCaptureRevision=0;ControlTargets.DoseDeadline=0;
+  ControlTargets.DoseFinalizeRevision=ControlTargets.DoseCaptureRevision=0;ControlTargets.DoseDeadline=0;ControlTargets.DoseFullStock=false;
  ControlTargets.BatchTransitionRevision=ControlTargets.BatchTransitionCapture=0;ControlTargets.AutomaticAction=0;ControlTargets.AutomaticActionRevision=ControlTargets.AutomaticBatchRevision=0;}
- if(Run)AutomaticCancelStopPending=false; // only a fresh explicit resume can supersede the cancelled run
+ if(Run){AutomaticCancelStopPending=false;AwaitingOperationStart=false;} // only a fresh explicit resume can supersede the cancelled run
  Running=ControlTargets.Running=Run;Revision=++ControlTargets.Revision;PublishControls();return true;
 }
 bool APowderPlantTest::RequestAllClosed(int64 Epoch,int64& Revision,FString& Reason)
@@ -1218,10 +1421,10 @@ bool APowderPlantTest::RequestAllClosed(int64 Epoch,int64& Revision,FString& Rea
  RevokeDoseCutoff();
  ControlTargets.WeighingOpenRevision=0;ControlTargets.WeighingOpenLeaseUntil=0;
  ControlTargets.BatchCaptureRevision=ControlTargets.RequiredABatchRevision=0;
- ControlTargets.DoseFinalizeRevision=ControlTargets.DoseCaptureRevision=0;ControlTargets.DoseDeadline=0;
+ ControlTargets.DoseFinalizeRevision=ControlTargets.DoseCaptureRevision=0;ControlTargets.DoseDeadline=0;ControlTargets.DoseFullStock=false;
  ControlTargets.BatchTransitionRevision=ControlTargets.BatchTransitionCapture=0;ControlTargets.AutomaticAction=0;ControlTargets.AutomaticActionRevision=ControlTargets.AutomaticBatchRevision=0;ControlTargets.AutomaticDeadline=0;
  for(int32 I=0;I<SupplierOpen.Num();++I)SupplierOpen[I]=false;
- ControlTargets.ManualWeighingOpen=false;ControlTargets.Suppliers=0;WeighingHopperOpen=ControlTargets.WeighingOpen=false;
+ ControlTargets.ManualWeighingOpen=false;ControlTargets.InletDose={};ControlTargets.ProcessInletTargets=0;ControlTargets.Suppliers=0;WeighingHopperOpen=ControlTargets.WeighingOpen=false;
  ControlTargets.TransferPressureId=ControlTargets.TransferPressureRevision=0;ControlTargets.TransferPressureDeadline=0;
  // Cancel every previous pressure target in the same mailbox as closing/stop/resume.
  // The source pressure model already cuts requested-closed flow before the occupied disk can close.
@@ -1229,6 +1432,7 @@ bool APowderPlantTest::RequestAllClosed(int64 Epoch,int64& Revision,FString& Rea
  ControlTargets.SupplyAPurgeEnabled=false;ControlTargets.SupplyAPurgeGaugePa=0;ControlTargets.SupplyAPurgeRevision=0;ControlTargets.SupplyAPurgeLeaseUntil=0;
  ControlTargets.ReceiverAirRequested=false;ReceiverOpen=ControlTargets.ReceiverOpen=false;MixerEnabled=ControlTargets.MixerEnabled=false;
  // One atomic mailbox update: no running batch can see the old opening/rotation targets with this resume.
+ AwaitingOperationStart=false;
  Running=ControlTargets.Running=true;Revision=++ControlTargets.Revision;PublishControls();return true;
 }
 
@@ -1279,7 +1483,7 @@ void APowderPlantTest::CancelAutomaticControls()
  int64 Revision;FString Reason;if(RequestAllClosed(SnapshotEpoch,Revision,Reason))AutomaticCancelStopPending=true;
 }
 
-bool APowderPlantTest::FinalizeADose(double TargetKg,double ToleranceKg,int64 CaptureRevision,int64 Epoch,int64& Revision,FString& Reason,double Deadline)
+bool APowderPlantTest::FinalizeADose(double TargetKg,double ToleranceKg,int64 CaptureRevision,int64 Epoch,int64& Revision,FString& Reason,double Deadline,bool FullStock)
 {
  if(!ValidateControl(Epoch,Reason))return false;const auto S=GetSimulationSnapshot();
  Reason=PlantDose::Validate(TargetKg,ToleranceKg,S.ModelParticleMassKg,S.SupplyABatch.InitialKg);if(!Reason.IsEmpty())return false;
@@ -1287,7 +1491,7 @@ bool APowderPlantTest::FinalizeADose(double TargetKg,double ToleranceKg,int64 Ca
     !FMath::IsFinite(Deadline)||Deadline<=FPlatformTime::Seconds()||!Running||S.Execution!=EPlantExecutionState::Running)
  {Reason=TEXT("현재 배치의 실행·초기화·계량 확정 조건을 확인할 수 없습니다.");return false;}
  Revision=++ControlTargets.Revision;ControlTargets.DoseFinalizeRevision=Revision;ControlTargets.DoseCaptureRevision=CaptureRevision;
- ControlTargets.DoseTargetKg=TargetKg;ControlTargets.DoseToleranceKg=ToleranceKg;ControlTargets.DoseDeadline=Deadline;PublishControls();return true;
+ ControlTargets.DoseFullStock=FullStock;ControlTargets.DoseTargetKg=TargetKg;ControlTargets.DoseToleranceKg=ToleranceKg;ControlTargets.DoseDeadline=Deadline;PublishControls();return true;
 }
 
 bool APowderPlantTest::TransitionBatch(bool Combine,int64 CaptureRevision,int64 Epoch,int64& Revision,FString& Reason,double Deadline,int32 Supplier)

@@ -125,11 +125,27 @@ void PrepareReadOnlyPanel(UUserWidget* W)
     HideUnavailableControls(W);
 }
 
+FString ValveCaption(const FProcessEquipmentSnapshot& S)
+{
+    if (!S.HasValveActuator)
+        return S.ValveAppliedOpen.Validity!=EPlantValueValidity::Valid?TEXT("미확인"):S.ValveAppliedOpen.Value!=0?TEXT("열림"):TEXT("닫힘");
+    const auto& V=S.ValveActuator;
+    if (V.Tripped || V.Open || V.Closed) return PlantValveStatus(V);
+    const TCHAR* Motion=V.AngularSpeedDegrees<0?(S.MeteredClosing?TEXT("계량을 위해 닫는 중"):TEXT("닫는 중")):
+        V.AngularSpeedDegrees>0?TEXT("여는 중"):TEXT("중간 위치");
+    return FString::Printf(TEXT("%s %.1f°"),Motion,V.AngleDegrees);
+}
+
 FString TileText(const FProcessEquipmentSnapshot& S)
 {
-    if(S.EquipmentId==TEXT("weigher"))
-        return TEXT("현재 담긴 양\n")+UProcessUIStateAdapter::FormatMass(S.CurrentMass)+
-            (S.ValveAppliedOpen.Validity==EPlantValueValidity::Valid?(S.ValveAppliedOpen.Value!=0?TEXT("\n밸브 열림"):TEXT("\n밸브 닫힘")):TEXT(""));
+    if(S.EquipmentId==TEXT("weigher") && S.Validity==EPlantValueValidity::Valid)
+    {
+        const FString Count=S.RegionParticleCount.Validity==EPlantValueValidity::Valid
+            ? FString::Printf(TEXT("%d개"),int32(S.RegionParticleCount.Value)):FString(TEXT("개수 미확인"));
+        return TEXT("로드셀 ")+ProcessDisplay::LoadCell(S.WeighingLoadCell.Kg,S.WeighingLoadCell.Validity==EPlantValueValidity::Valid)
+            +TEXT("\n")+Count+TEXT(" · ")+UProcessUIStateAdapter::FormatMass(S.CurrentMass)
+            +TEXT("\n밸브 ")+ValveCaption(S);
+    }
 
     switch (S.Validity)
     {
@@ -143,9 +159,9 @@ FString TileText(const FProcessEquipmentSnapshot& S)
     }
     if (S.EquipmentId == TEXT("mixer"))
         return S.AppliedRPM.Validity == EPlantValueValidity::Valid ? TEXT("계산 적용\n")+ProcessDisplay::Number(S.AppliedRPM.Value)+TEXT(" RPM") : TEXT("회전수\n확인 대기");
-    const TCHAR* Valve = S.ValveAppliedOpen.Value != 0 ? TEXT("열림") : TEXT("닫힘");
+    const FString Valve=ValveCaption(S);
     return S.InitialParticleCount.Validity == EPlantValueValidity::Valid && S.InitialParticleCount.Value == 0 ?
-        FString::Printf(TEXT("밸브 %s\n초기 0개"), Valve) : FString::Printf(TEXT("밸브\n%s"), Valve);
+        FString::Printf(TEXT("밸브 %s\n초기 0개"), *Valve) : FString::Printf(TEXT("밸브\n%s"), *Valve);
 }
 
 FProcessStateValue Value(double Number, const TCHAR* Unit, EPlantValueValidity Validity)
@@ -208,6 +224,26 @@ FProcessEquipmentSnapshot UProcessUIStateAdapter::BuildEquipment(const FString& 
     if(PressureTarget!=INDEX_NONE&&S->PressureControlEnabled)
     {
         R.PressureScope=PressureTarget==0?TEXT("선택 공급호퍼"):PressureTarget==1?TEXT("칭량호퍼"):TEXT("수취호퍼 흡입");
+        int32 Source=ProcessPlantBinding::SupplierIndex(Id);
+        // WH-101 shares the active supply branch. With no single inlet, identify its outlet explicitly.
+        if(PressureTarget==1&&!S->AppliedHopperOpen)
+            for(int32 I=0;I<6;++I)if(S->AppliedSupplierMask==(1<<I))Source=I;
+        double Flow=0;
+        bool Known=false;
+        if(Source!=INDEX_NONE){
+            R.HopperFlowRoute=FString::Printf(TEXT("공급 %c → WH-101"),'A'+Source);
+            if(S->SupplyValvePressures.IsValidIndex(Source)){
+                const auto& P=S->SupplyValvePressures[Source];
+                Known=P.Supplier==Source&&P.FlowValid;
+                Flow=P.FlowM3s;
+            }
+        }else{
+            R.HopperFlowRoute=TEXT("WH-101 → RH-201");
+            Known=S->Transfer.CarrierFlowValid;
+            Flow=S->Transfer.CalculatedCarrierFlowM3s;
+        }
+        R.HopperFlow=Value(Flow,TEXT("m3/s"),Validity!=EPlantValueValidity::Valid?Validity:
+            Known&&FMath::IsFinite(Flow)?EPlantValueValidity::Valid:EPlantValueValidity::Unknown);
         R.RequestedPressurePa=Value(PressureTarget==0?S->SupplierPressure(ProcessPlantBinding::SupplierIndex(Id),false):S->RequestedGaugePressurePa[PressureTarget],TEXT("Pa(g)"),Validity);
         R.AppliedPressurePa=Value(PressureTarget==0?S->SupplierPressure(ProcessPlantBinding::SupplierIndex(Id),true):S->AppliedGaugePressurePa[PressureTarget],TEXT("Pa(g) boundary setting"),
             Validity!=EPlantValueValidity::Valid?Validity:S->AppliedPressureValid?Validity:EPlantValueValidity::Unknown);
@@ -215,7 +251,9 @@ FProcessEquipmentSnapshot UProcessUIStateAdapter::BuildEquipment(const FString& 
     R.SimulationTime = Value(S->PhysicalSeconds, TEXT("s"), Validity);
     int32 ValveIndex=ProcessPlantBinding::SupplierIndex(Id);if(Id==TEXT("weigher"))ValveIndex=S->RequestedSuppliers.Num();if(Id==TEXT("receiver"))ValveIndex=S->RequestedSuppliers.Num()+1;
     if(Id==TEXT("mixer"))R.MixerDrive=S->MixerDrive;
-    if(S->ValveActuators.IsValidIndex(ValveIndex)){R.HasValveActuator=true;R.ValveActuator=S->ValveActuators[ValveIndex];}
+    if(S->ValveActuators.IsValidIndex(ValveIndex)){R.HasValveActuator=true;R.ValveActuator=S->ValveActuators[ValveIndex];
+        R.MeteredClosing=PlantMeteredClosing(*S,ValveIndex);
+    }
     if (Id.StartsWith(TEXT("supply-")))
     {
         const int32 Index = Id[7] - TCHAR('a');
@@ -587,14 +625,14 @@ bool UProcessUIStateSubsystem::IsReadOnlyScreenActive() const
 
 bool UProcessUIStateSubsystem::IsObservationViewActive() const
 {
-    const auto* Is3D = StatusWidget ? FindFProperty<FBoolProperty>(StatusWidget->GetClass(), TEXT("Is3D")) : nullptr;
-    return IsReadOnlyScreenActive() && Is3D && Is3D->GetPropertyValue_InContainer(StatusWidget);
+    return IsReadOnlyScreenActive() && ControlUI && ControlUI->IsObservingScene();
 }
 
 void UProcessUIStateSubsystem::HandleObservationViewRequested(bool ShowObservation)
 {
     auto* PC = StatusWidget ? StatusWidget->GetOwningPlayer() : nullptr;
     if (!PC) return;
+    if (ControlUI) ControlUI->CloseViewPanels();
     if (auto* Camera = Cast<APowderCameraController>(PC)) Camera->CancelNavigation();
     if (ShowObservation)
     {

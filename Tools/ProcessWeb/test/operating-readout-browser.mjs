@@ -8,7 +8,7 @@ import {startServer} from '../server.mjs';
 const out=path.resolve(process.env.PROCESS_WEB_REPORT??'../../Saved/OperatorMeteringUI');
 await mkdir(path.join(out,'screens'),{recursive:true});
 const frames={};
-for(const name of ['closing','residual','stable','final','stopping','trip','resume','foreign','stale']){
+for(const name of ['closing','residual','stable','final','stopping','trip','resume','foreign','stale','count-exact','mass-in-range','count-rejected','unpaired']){
  frames[name]=JSON.parse(await readFile(path.join(out,'frames',name+'.json'),'utf8'));
 }
 const browser=await chromium.launch({headless:true,channel:process.env.PROCESS_WEB_BROWSER_CHANNEL||undefined,args:['--disable-gpu','--no-sandbox']});
@@ -68,8 +68,16 @@ try{
    select('foreign');await wait('#recovery-reason','WH-101');
    assert.ok(await page.locator('#batch-resume').isDisabled());
    select('stale');await wait('#stop-detail','정지 상태 미확인');
+   await wait('#weighing-results','미확인');
    for(const id of ['#stage','#stage-reason','#stop-detail','#recovery-reason','#batch-feedback','#block-reason']){
     assert.doesNotMatch(await page.locator(id).textContent(),/정지 완료|배치 완료/);
+   }
+   for(const state of ['count-exact','count-rejected','mass-in-range','unpaired']){
+    select(state);
+    const row=frames[state].snapshot.batch.materials.find(m=>m.id==='supply-d');
+    await wait('#weighing-results',row.weighing_line);
+    assert.equal(await page.locator('#weighing-results').innerText(),row.weighing_line);
+    if(state==='count-rejected')await capture('weighing-rejected','#weighing-results');
    }
    assert.deepEqual(errors,[]);assert.deepEqual(commands,[]);
    results.push({viewport,frames:Object.keys(frames),deviceCommands:commands.length});

@@ -11,8 +11,14 @@
 #include "Serialization/JsonWriter.h"
 namespace {
 FString ParticleSettingsFile(){return FPaths::ProjectSavedDir()/TEXT("ProcessUI/ParticleCounts.json");}
-bool SaveParticleSettings(const FString& Directory,const TArray<int32>& Counts,EPlantSimulationMode Mode){
- auto Json=MakeShared<FJsonObject>();Json->SetNumberField(TEXT("version"),2);Json->SetStringField(TEXT("simulation_mode"),Mode==EPlantSimulationMode::Simplified?TEXT("simplified"):TEXT("formal"));Json->SetStringField(TEXT("data_directory"),Directory);TArray<TSharedPtr<FJsonValue>> Values;for(int32 N:Counts)Values.Add(MakeShared<FJsonValueNumber>(N));Json->SetArrayField(TEXT("counts"),Values);FString Text;FJsonSerializer::Serialize(Json,TJsonWriterFactory<>::Create(&Text));
+bool SaveParticleSettings(const FString& Directory,const TArray<int32>& Counts,EPlantSimulationMode Mode,const TArray<double>& Diameters){
+ auto Json=MakeShared<FJsonObject>();Json->SetNumberField(TEXT("version"),Diameters.IsEmpty()?2:3);
+ if(!Diameters.IsEmpty()){
+  TArray<TSharedPtr<FJsonValue>> Values;
+  for(double Mm:Diameters)Values.Add(MakeShared<FJsonValueNumber>(Mm));
+  Json->SetArrayField(TEXT("diameters_mm"),Values);
+ }
+ Json->SetStringField(TEXT("simulation_mode"),Mode==EPlantSimulationMode::Simplified?TEXT("simplified"):TEXT("formal"));Json->SetStringField(TEXT("data_directory"),Directory);TArray<TSharedPtr<FJsonValue>> Values;for(int32 N:Counts)Values.Add(MakeShared<FJsonValueNumber>(N));Json->SetArrayField(TEXT("counts"),Values);FString Text;FJsonSerializer::Serialize(Json,TJsonWriterFactory<>::Create(&Text));
  const FString Path=ParticleSettingsFile(),Temp=Path+TEXT(".tmp");IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path),true);
  return FFileHelper::SaveStringToFile(Text,*Temp,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)&&IFileManager::Get().Move(*Path,*Temp,true,true);
 }
@@ -20,12 +26,21 @@ bool SaveParticleSettings(const FString& Directory,const TArray<int32>& Counts,E
 bool UProcessControlService::LoadParticleCounts(const FString& Directory,TArray<int32>& Counts){
  EPlantSimulationMode Mode;return LoadParticleSettings(Directory,Counts,Mode);
 }
-bool UProcessControlService::LoadParticleSettings(const FString& Directory,TArray<int32>& Counts,EPlantSimulationMode& Mode){
+bool UProcessControlService::LoadParticleSettings(const FString& Directory,TArray<int32>& Counts,EPlantSimulationMode& Mode,TArray<double>* Diameters){
  FString Text,Stored;TSharedPtr<FJsonObject> Json;double Version=0;const TArray<TSharedPtr<FJsonValue>>* Values=nullptr;
- if(!FFileHelper::LoadFileToString(Text,*ParticleSettingsFile())||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Json)||!Json.IsValid()||!Json->TryGetNumberField(TEXT("version"),Version)||(Version!=1&&Version!=2)||!Json->TryGetStringField(TEXT("data_directory"),Stored)||Stored!=Directory||!Json->TryGetArrayField(TEXT("counts"),Values)||!ProcessPlantBinding::SupportedCount(Values->Num()))return false;
+ if(!FFileHelper::LoadFileToString(Text,*ParticleSettingsFile())||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Json)||!Json.IsValid()||!Json->TryGetNumberField(TEXT("version"),Version)||(Version!=1&&Version!=2&&Version!=3)||!Json->TryGetStringField(TEXT("data_directory"),Stored)||Stored!=Directory||!Json->TryGetArrayField(TEXT("counts"),Values)||!ProcessPlantBinding::SupportedCount(Values->Num()))return false;
  EPlantSimulationMode ParsedMode=EPlantSimulationMode::Formal;
- if(Version==2){FString Name;if(!Json->TryGetStringField(TEXT("simulation_mode"),Name)||(Name!=TEXT("formal")&&Name!=TEXT("simplified")))return false;ParsedMode=Name==TEXT("simplified")?EPlantSimulationMode::Simplified:EPlantSimulationMode::Formal;}
- TArray<int32> Parsed;for(const auto& Value:*Values){double N=0;if(!Value.IsValid()||!Value->TryGetNumber(N)||!FMath::IsFinite(N)||N<0||N>100000||N!=FMath::FloorToDouble(N))return false;Parsed.Add(int32(N));}Counts=MoveTemp(Parsed);Mode=ParsedMode;return true;
+ if(Version>=2){FString Name;if(!Json->TryGetStringField(TEXT("simulation_mode"),Name)||(Name!=TEXT("formal")&&Name!=TEXT("simplified")))return false;ParsedMode=Name==TEXT("simplified")?EPlantSimulationMode::Simplified:EPlantSimulationMode::Formal;}
+ TArray<double> Sizes;
+ if(Version==3){
+  const TArray<TSharedPtr<FJsonValue>>* Raw=nullptr;
+  if(!Json->TryGetArrayField(TEXT("diameters_mm"),Raw)||Raw->Num()!=Values->Num())return false;
+  for(const auto& V:*Raw){
+   if(!V.IsValid()||V->Type!=EJson::Number||!ProcessRecipe::ValidDiameter(V->AsNumber()))return false;
+   Sizes.Add(V->AsNumber());
+  }
+ }
+ TArray<int32> Parsed;for(const auto& Value:*Values){double N=0;if(!Value.IsValid()||!Value->TryGetNumber(N)||!FMath::IsFinite(N)||N<0||N>100000||N!=FMath::FloorToDouble(N))return false;Parsed.Add(int32(N));}Counts=MoveTemp(Parsed);Mode=ParsedMode;if(Diameters)*Diameters=MoveTemp(Sizes);return true;
 }
 
 bool UProcessControlService::Attach(APowderPlantTest* Actor)
@@ -39,7 +54,8 @@ bool UProcessControlService::Attach(APowderPlantTest* Actor)
     State.TimeoutPolicy=StopFailurePolicy==TEXT("Freeze")?EProcessTimeoutPolicy::Freeze:StopFailurePolicy==TEXT("KeepClosing")?EProcessTimeoutPolicy::KeepClosing:EProcessTimeoutPolicy::Unspecified;
     State.PausePolicy=ManualPausePolicy==TEXT("PreserveRequests")?EProcessPausePolicy::PreserveRequests:ManualPausePolicy==TEXT("CloseThenPause")?EProcessPausePolicy::CloseThenPause:EProcessPausePolicy::Unspecified;
     State.PausedClosePolicy=PausedClosePolicy==TEXT("StopAll")?EProcessPausedClosePolicy::StopAll:PausedClosePolicy==TEXT("RequireStopButton")?EProcessPausedClosePolicy::RequireStopButton:EProcessPausedClosePolicy::Unspecified;
-    State.Connect(Actor->GetSimulationSnapshot());AutoRun.Settings=AutoSettings;return true;
+    State.Connect(Actor->GetSimulationSnapshot());AutoRun.Settings=AutoSettings;
+    ObserveOperatorWarnings(FPlatformTime::Seconds());return true;
 }
 
 void UProcessControlService::Detach()
@@ -57,14 +73,25 @@ FProcessControlTransport UProcessControlService::Transport()
     {
         auto* A=Source.Get();
         if(!A || A->ControlOwner.Get()!=this){Error=TEXT("제어 대상 연결이 끊겼습니다.");return false;}
+        FPlantInletDoseTarget Meter;
+        const auto& Run=AutoRun.State;
+        if(State.AutomationDispatch&&Run.Active&&Run.BatchRevision>0&&!Run.DoseFinalized){
+            Meter.Capture=Run.BatchRevision;Meter.Supplier=Run.ActiveSupplier;
+            Meter.ResumeIsolated=Run.Stage==EProcessAutoStage::RecoveryRun&&(Run.RecoveryNext==EProcessAutoStage::RecoveryClearPressure||
+                Run.RecoveryNext==EProcessAutoStage::WeighingStable);
+            Meter.Count=Run.LockedTargetCounts.IsValidIndex(Meter.Supplier)?Run.LockedTargetCounts[Meter.Supplier]:0;
+            Meter.FullStock=Run.UsesFullStock(Meter.Supplier);Meter.Kg=Run.TargetMassKg;Meter.ToleranceKg=Run.WeighingToleranceKg;
+        }
         switch(C){
         case EProcessCommand::Valve:
+            if(const int32 Inlet=ProcessPlantBinding::InletIndex(Id);Inlet!=INDEX_NONE)
+                return A->SetProcessInlet(Inlet,V!=0,Epoch,Revision,Error,Meter);
             if(Id==TEXT("weigher"))return A->SetWeighingValve(V!=0,Epoch,Revision,Error,!State.AutomationDispatch,State.DispatchDeadline,State.AutomationDispatch?AutoRun.State.BatchRevision:0);
             if(Id==TEXT("receiver"))return A->SetReceiverValve(V!=0,Epoch,Revision,Error,State.AutomationDispatch?AutoRun.State.BatchRevision:0,State.DispatchDeadline);
             if(ProcessPlantBinding::SupplierIndex(Id)!=INDEX_NONE){
-                const bool Dose=State.AutomationDispatch&&V!=0&&AutoRun.State.BatchMode!=EProcessBatchMode::Full;
+                const bool Dose=State.AutomationDispatch&&V!=0&&(State.Snapshot.InletCount||!Run.UsesFullStock(ProcessPlantBinding::SupplierIndex(Id)));
                 return A->SetSupplierValve(ProcessPlantBinding::SupplierIndex(Id),V!=0,Epoch,Revision,Error,
-                  Dose?AutoRun.State.TargetMassKg:-1,Dose?AutoRun.State.WeighingToleranceKg:0,Dose?AutoRun.State.BatchRevision:0,
+                  Dose?(Meter.FullStock?State.Snapshot.SupplyABatch.InitialKg:Run.TargetMassKg):-1,Dose&&!Meter.FullStock?Run.WeighingToleranceKg:0,Dose?AutoRun.State.BatchRevision:0,
                   Dose?State.DispatchRequestId:FGuid(),Dose?FPlatformTime::Seconds()+AutoRun.Settings.StageWallSeconds:0);
             }
             break;
@@ -73,10 +100,11 @@ FProcessControlTransport UProcessControlService::Transport()
             if(State.DispatchMixRun)return A->SetLiveMixerRPM(V,Epoch,State.DispatchMixRun,AutoRun.State.MixingDeadlineSimulationSeconds,State.DispatchDeadline,Revision,Error);
             return A->SetMixerRPM(V,Epoch,Revision,Error);
         case EProcessCommand::Pressure:return A->SetGaugePressure(PlantControl::PressureTarget(Id),V,Epoch,Revision,Error,
-            State.StagePressureDispatch&&AutoRun.State.Stage==EProcessAutoStage::Transferring?AutoRun.State.TransferId:0,State.DispatchDeadline,
-            State.AutomationDispatch?ProcessPlantBinding::SupplierIndex(Id):INDEX_NONE,
-            State.StagePressureDispatch?AutoRun.State.BatchRevision:0,AutoRun.State.ActiveSupplier);
-        case EProcessCommand::FinalizeADose:return A->FinalizeADose(AutoRun.State.TargetMassKg,AutoRun.State.WeighingToleranceKg,AutoRun.State.BatchRevision,Epoch,Revision,Error,State.DispatchDeadline);
+            State.StagePressureDispatch?AutoRun.PressureTransferId(State.Snapshot):0,State.DispatchDeadline,
+            ProcessPlantBinding::SupplierIndex(Id),
+            State.StagePressureDispatch?AutoRun.State.BatchRevision:0,AutoRun.State.ActiveSupplier,
+            State.StagePressureDispatch&&AutoRun.State.Stage==EProcessAutoStage::OpenFeedInlet);
+        case EProcessCommand::FinalizeADose:return A->FinalizeADose(Meter.FullStock?State.Snapshot.SupplyABatch.InitialKg:Run.TargetMassKg,Meter.FullStock?0.:Run.WeighingToleranceKg,AutoRun.State.BatchRevision,Epoch,Revision,Error,State.DispatchDeadline,AutoRun.State.UsesFullStock(AutoRun.State.ActiveSupplier));
         case EProcessCommand::BeginAdditive:return A->BeginAdditive(AutoRun.State.AdditiveScheduled,AutoRun.State.AdditiveDelaySeconds,AutoRun.State.BatchRevision,Epoch,Revision,Error,State.DispatchDeadline,AutoRun.State.AdditiveSupplier);
         case EProcessCommand::BeginB:case EProcessCommand::CombineAB:return A->TransitionBatch(C==EProcessCommand::CombineAB,AutoRun.State.BatchRevision,Epoch,Revision,Error,State.DispatchDeadline,AutoRun.State.NextRegular(AutoRun.State.ActiveSupplier));
         case EProcessCommand::RecoverBatch:return A->RecoverBatch(AutoRun.State.BatchRevision,Epoch,State.DispatchRequestId,Revision,Error,State.DispatchDeadline);
@@ -85,7 +113,7 @@ FProcessControlTransport UProcessControlService::Transport()
         case EProcessCommand::ReceiverDischargeAir:return A->SetReceiverDischargeAir(V!=0,Epoch,Revision,Error);
         case EProcessCommand::PurgeEnabled:return A->SetSupplyAPurge(false,V,Epoch,Revision,Error,ProcessPlantBinding::SupplierIndex(Id));
         case EProcessCommand::StopAll:return A->RequestAllClosed(Epoch,Revision,Error);
-        case EProcessCommand::Resume:return A->SetSimulationRunning(true,Epoch,Revision,Error);
+        case EProcessCommand::Resume:return A->SetSimulationRunning(true,Epoch,Revision,Error,Meter);
         case EProcessCommand::Pause:return A->SetSimulationRunning(false,Epoch,Revision,Error);
         }
         Error=TEXT("지원하지 않는 명령입니다.");return false;
@@ -140,6 +168,7 @@ void UProcessControlService::Tick()
     }
     if(WasActive&&!AutoRun.State.Active&&AutoRun.State.Stage==EProcessAutoStage::Cancelled)
         if(auto* A=Source.Get())A->CancelAutomaticControls();
+    ObserveOperatorWarnings(FPlatformTime::Seconds());
 }
 
 FProcessCommandRecord UProcessControlService::Request(const FString& Equipment,EProcessCommand Command,double Value,FGuid Id)
@@ -157,8 +186,6 @@ FProcessCommandRecord UProcessControlService::RequestForEpoch(FGuid Id,int64 Epo
     // Reject/replay before any Tick or automatic cancellation: an old request has no side effects.
     if(State.History.Contains(Id)||Epoch!=State.Snapshot.Epoch)return State.Submit(Id,Epoch,Equipment,Command,Value,FPlatformTime::Seconds(),Transport());
     if(Command!=EProcessCommand::StopAll&&!WebDispatch&&WebOwnsControl())return State.Submit(Id,Epoch,Equipment,Command,Value,FPlatformTime::Seconds(),Transport(),LocalOperatorReason());
-    if(Command==EProcessCommand::Pressure&&Equipment==TEXT("receiver")&&AutoRun.State.Active)
-        return RequestTransferReceiverPressure(Id,Epoch,AutoRun.State.TransferId,Value);
     if(Command==EProcessCommand::StopAll||Command==EProcessCommand::Pause)CancelAutomatic(TEXT("전체 정지 요청으로 자동 실행과 대기 명령을 취소했습니다."));
     Tick();
     // Snapshot observation can cross a lease deadline or connection/reset boundary.
@@ -387,7 +414,7 @@ FProcessCommandRecord UProcessControlService::RequestStagePressure(FGuid Id,int6
  if(WebLease&&(!WebOwnsControl()||*WebLease!=WebLeaseId))Why=TEXT("웹 제어권을 다시 확인하세요.");
  else if(!WebLease&&WebOwnsControl())Why=LocalOperatorReason();
  else if(!A.Active||!Stage.IsValid()||Stage!=A.PressureStageToken||Batch!=A.RunId||Epoch!=A.Epoch||Supplier!=A.ActiveSupplier||
-         TransferId!=(A.Stage==EProcessAutoStage::Transferring?A.TransferId:0))Why=TEXT("압력 요청의 배치·공급원·단계가 변경되었습니다. 현재 구간에서 다시 입력하세요.");
+         TransferId!=AutoRun.PressureTransferId(State.Snapshot))Why=TEXT("압력 요청의 배치·공급원·단계가 변경되었습니다. 현재 구간에서 다시 입력하세요.");
  if(!Why.IsEmpty())return State.Submit(Id,Epoch,Equipment,EProcessCommand::Pressure,Pa,FPlatformTime::Seconds(),Transport(),Why);
  return AutoRun.RequestStagePressure(Id,Epoch,TransferId,Pa,State,FPlatformTime::Seconds(),Transport(),Equipment);
 }
@@ -395,7 +422,7 @@ FProcessCommandRecord UProcessControlService::RequestStagePressure(FGuid Id,int6
 bool UProcessControlService::ApplyParticleCounts(const TArray<int32>& Counts,FString& Reason){
  return ApplyParticleSettings(Counts,Source.IsValid()?Source->SimulationMode:EPlantSimulationMode::Formal,Reason);
 }
-bool UProcessControlService::ApplyParticleSettings(const TArray<int32>& Counts,EPlantSimulationMode Mode,FString& Reason){
+bool UProcessControlService::ApplyParticleSettings(const TArray<int32>& Counts,EPlantSimulationMode Mode,FString& Reason,const TArray<double>& Diameters){
  check(IsInGameThread());auto* Actor=Source.Get();
  if(!Actor){Reason=TEXT("연결된 설비가 없습니다.");return false;}
  if(WebOwnsControl()&&!WebDispatch){Reason=LocalOperatorReason();return false;}
@@ -403,10 +430,15 @@ bool UProcessControlService::ApplyParticleSettings(const TArray<int32>& Counts,E
  if(Counts.Num()!=Actor->GetInitialParticleCounts().Num()||Counts.ContainsByPredicate([](int32 N){return N<0||N>100000;})){
   Reason=TEXT("호퍼별 0~100,000개 정수가 필요합니다.");return false;
  }
- if(!Actor->SetParticleSimulationSettings(Counts,Mode,Reason))return false;
+ if(!Diameters.IsEmpty()&&(Diameters.Num()!=Counts.Num()||Diameters.ContainsByPredicate([](double Mm){return !ProcessRecipe::ValidDiameter(Mm);}))){
+  Reason=TEXT("각 호퍼의 입자 지름을 2 mm 이상 20 mm 미만으로 입력하세요.");return false;
+ }
+ const auto Previous=Actor->NextChargeDiameterMm;
+ if(!Diameters.IsEmpty())Actor->NextChargeDiameterMm=Diameters;
+ if(!Actor->SetParticleSimulationSettings(Counts,Mode,Reason)){Actor->NextChargeDiameterMm=Previous;return false;}
  // The actor reset changes the epoch and cancels old pending/automatic operations.
  AutoRun.Cancel(TEXT("입자·시뮬레이션 설정 변경으로 초기화했습니다."));State.AutomationActive=false;
  Tick();
- if(!SaveParticleSettings(Actor->DataDirectory,Counts,Mode)){Reason=TEXT("입자·시뮬레이션 설정은 적용했지만 설정 파일 저장에 실패했습니다.");return true;}
+ if(!SaveParticleSettings(Actor->DataDirectory,Counts,Mode,Actor->NextChargeDiameterMm)){Reason=TEXT("입자·시뮬레이션 설정은 적용했지만 설정 파일 저장에 실패했습니다.");return true;}
  Reason=TEXT("입자·시뮬레이션 설정 적용·초기화 완료. 레시피는 유지됩니다.");return true;
 }

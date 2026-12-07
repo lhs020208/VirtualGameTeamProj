@@ -22,7 +22,7 @@ FString UProcessControlService::ChargeComparison(int32 I,double Now) const
  double Kg=0;
  bool Enabled=false,Full=false;
  if(R.Entries.Num()){
-  for(const auto& E:R.Entries)if(E.Enabled&&E.Supplier==I){Enabled=true;Kg=E.TargetKg;break;}
+  for(const auto& E:R.Entries)if(E.Enabled&&E.Supplier==I){Enabled=true;Full=E.FullStock;Kg=E.TargetKg;break;}
  }else{
   Enabled=I==0||(R.Mode==EProcessBatchMode::SequentialAB&&(I==1||(I==2&&R.AdditiveEnabled)));
   Full=I==0&&R.Mode==EProcessBatchMode::Full;
@@ -32,16 +32,16 @@ FString UProcessControlService::ChargeComparison(int32 I,double Now) const
  const double RecipeMm=R.DiameterMm.IsValidIndex(I)?R.DiameterMm[I]:0;
  const double Grain=RecipeMm>0?ProcessRecipe::GrainKg(RecipeMm):LoadedKg;
  FString Goal=TEXT("사용 안 함");
- if(Full)Goal=TEXT("전량");
+ if(Full)Goal=RecipeRevision==0?TEXT("기본 목표 · 전량"):TEXT("전량");
  else if(Enabled){
   const int32 N=R.TargetCounts.IsValidIndex(I)?R.TargetCounts[I]:0;
-  Goal=N>0?Count(N)+TEXT(" / ")+ProcessDisplay::Mass(Kg):ProcessDisplay::Mass(Kg);
-  if(!N&&Grain>0)Goal+=FString::Printf(TEXT(" (예상 약 %lld개)"),FMath::RoundToInt64(Kg/Grain));
+  Goal=N>0?Count(N)+TEXT(" · 약 ")+ProcessDisplay::Mass(Kg):Kg>0?ProcessDisplay::Mass(Kg):FString(TEXT("목표 미설정"));
+  if(!N&&Grain>0&&Kg>0)Goal+=FString::Printf(TEXT(" (예상 약 %lld개)"),FMath::RoundToInt64(Kg/Grain));
  }
  FString Row=FString::Printf(TEXT("%c · 처음 담을 양 %s · 현재 재고 %s · 이번 배치에서 보낼 양 %s"),'A'+I,*Count(Initial),*Count(Stock),*Goal);
  if(LoadedKg>0)Row+=TEXT(" · 장입 지름 ")+ProcessDisplay::Number(2000.*std::cbrt(LoadedKg/(1200.*4.*UE_DOUBLE_PI/3.)))+TEXT(" mm");
  if(RecipeMm>0&&(LoadedKg<=0||FMath::Abs(LoadedKg-Grain)>1e-13))
-  Row+=TEXT(" · ")+ProcessDisplay::Number(RecipeMm)+TEXT(" mm 새 장입 시 적용");
+  Row+=TEXT(" · ")+ProcessDisplay::Number(RecipeMm)+TEXT(" mm 레시피 · 호퍼별 장입 지름으로 목표 환산 필요");
  return Row;
 }
 
@@ -75,7 +75,7 @@ FString UProcessControlService::ScaleStatus(double Now) const
  const double LoadKg=ScaleStage==EScaleStage::Loaded?.1:0.;
  const FString Reading=TEXT("시험 표시값 ")+ProcessDisplay::Mass(State.Snapshot.WeighingMass.Kg+LoadKg);
  switch(ScaleStage){
- case EScaleStage::ZeroChecked:return TEXT("빈 호퍼 0 g 확인 · ")+Reading;
+ case EScaleStage::ZeroChecked:return TEXT("빈 호퍼 0 g 확인 · ")+Reading+TEXT(" · 다음 단계는 가상 추 100 g 확인입니다.");
  case EScaleStage::Loaded:return TEXT("가상 기준 하중 100 g · ")+Reading+TEXT(" · 비교 후 추를 제거하세요.");
  case EScaleStage::Removed:return TEXT("추 제거 · ")+Reading+TEXT(" · 0 g 복귀를 확인하세요.");
  case EScaleStage::Complete:return TEXT("모델 계량 확인 완료 · ")+Reading;

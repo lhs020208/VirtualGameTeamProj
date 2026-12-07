@@ -189,6 +189,9 @@ if args.analytic_necks:report['pipe_geometry']='experimental analytic supplier o
 open_discs=sorted(name for name in manifest['selected_meshes'] if name.startswith('V102') and name.endswith('_Disc'))
 if any(r['id']=='RH201-DISCHARGE-AIR->MX301' for r in routes):
     report['receiver_discharge_air']='Normally closed downward air ring on the receiver cone above BV272; separate vacuum isolation at AIR_PORT_VAC_RECEIVER'
+if manifest.get('moving_wh_inlets'):
+    report.update(moving_wh_inlets=manifest['moving_wh_inlets'],source_sha256=manifest['source_sha256'],
+                  flow_cells=len(manifest['flow_cells']))
 if open_discs:
     report.update(source_sha256=manifest['source_sha256'],fixed_open_inlet_discs=open_discs,flow_cells=len(manifest['flow_cells']),
                   pressure='source-aligned inlet cells in the full pressure network')

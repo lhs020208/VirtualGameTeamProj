@@ -9,7 +9,7 @@ export function validateCommand(c){
  if(isBatch(c.kind)){validateBatchCommand(c);return c;}
  const {kind:k,equipment:e,value:v,unit:u}=c;let valid=false;
  if(['stop_all','resume','pause'].includes(k))valid=e==='plant'&&u==='none'&&v===0;
- else if(k==='valve')valid=(supply(e)||['weigher','receiver'].includes(e))&&u==='bool'&&[0,1].includes(v);
+ else if(k==='valve')valid=(supply(e)||/^inlet-[a-f]$/.test(e)||['receiver-inlet','weigher','receiver'].includes(e))&&u==='bool'&&[0,1].includes(v);
  else if(k==='mixer_enabled')valid=e==='mixer'&&u==='bool'&&[0,1].includes(v);
  else if(k==='purge_enabled')valid=purge(e)&&u==='bool'&&[0,1].includes(v);
  else if(k==='mix_rpm'){
@@ -22,11 +22,11 @@ export function validateCommand(c){
   const target=scoped?uuid(c.stage_token)&&supply(c.supplier_id)&&(supply(e)||['weigher','receiver'].includes(e)):e==='receiver'&&c.transfer_id!=='0';
   valid=target&&u==='kPa(g)'&&v>=-1&&v<=(e==='receiver'?0:1)&&uuid(c.batch_id)&&typeof c.transfer_id==='string'&&/^(0|[1-9]\d{0,18})$/.test(c.transfer_id)&&BigInt(c.transfer_id)<=9223372036854775807n;
  }
- else if(k==='pressure')valid=(supply(e)||['weigher','receiver'].includes(e))&&u==='kPa(g)'&&v>=-1&&v<=(e==='receiver'?0:1);
+ else if(k==='pressure')valid=(c.stop_request_id===undefined||c.stop_request_id===''||uuid(c.stop_request_id))&&(supply(e)||['weigher','receiver'].includes(e))&&u==='kPa(g)'&&v>=-1&&v<=(e==='receiver'?0:1);
  else if(k==='purge_pressure')valid=purge(e)&&u==='kPa(g)'&&v>=0&&v<=1;
  if(!valid)throw Error('지원하지 않는 대상·명령·단위 또는 범위 밖 입력입니다. 값은 보정하지 않습니다.');return c;
 }
-export const fingerprint=c=>JSON.stringify([c.run_id,c.epoch,c.equipment,c.kind,c.value,c.unit,c.recipe_json,c.file_id,c.file_version,c.recipe_revision,c.recipe_fingerprint,c.batch_id,c.check_token,c.confirm,c.transfer_id,c.stage_token,c.supplier_id,c.mix_run,c.counts]);
+export const fingerprint=c=>JSON.stringify([c.run_id,c.epoch,c.equipment,c.kind,c.value,c.unit,c.stop_request_id,c.recipe_json,c.file_id,c.file_version,c.recipe_revision,c.recipe_fingerprint,c.batch_id,c.check_token,c.confirm,c.transfer_id,c.stage_token,c.supplier_id,c.mix_run,c.counts,c.simulation_mode,c.diameters_mm]);
 export function commandReason(packet,control,equipment,kind,value=0){
  if(!packet||packet.connection?.status!=='connected')return '언리얼 연결 없음 · 연결 설정을 확인하세요.';
  if(packet.data_stale||packet.envelope?.snapshot?.validity!=='valid')return '최신 공정 데이터 대기 · 갱신 후 다시 확인하세요.';

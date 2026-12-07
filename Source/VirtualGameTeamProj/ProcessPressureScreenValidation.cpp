@@ -78,7 +78,7 @@ void PressurePIE(UWorld* World)
                 if(auto* T=FindFProperty<FTextProperty>(F,N))T->SetPropertyValue_InContainer(D,FText::FromString(Name));if(auto* T=FindFProperty<FStrProperty>(F,N))T->SetPropertyValue_InContainer(D,Name);}
             FindFProperty<FBoolProperty>(F,TEXT("IsMixer"))->SetPropertyValue_InContainer(D,FString(Id)==TEXT("mixer"));Widget->ProcessEvent(F,D);UI->Adapter->Refresh();UI->ControlUI->Refresh();return true;};
         auto Click=[&](const TCHAR* Name){auto* B=Cast<UButton>(Widget->GetWidgetFromName(Name));if(!B||!B->GetIsEnabled())return false;B->OnClicked.Broadcast();LastRequest=M.LastRequest;return true;};
-        auto Set=[&](const TCHAR* Name,const TCHAR* Value){auto* I=Cast<UEditableTextBox>(Widget->GetWidgetFromName(Name));if(!I)return false;I->SetText(FText::FromString(Value));return true;};
+        auto Set=[&](const TCHAR* Name,const TCHAR* Value){auto* I=Cast<UEditableTextBox>(Widget->GetWidgetFromName(Name));if(!I)return false;I->SetText(FText::FromString(Value));UI->ControlUI->Refresh();return true;};
         auto Pressure=[&](const TCHAR* Id,const TCHAR* KPa){return Select(Id)&&Set(TEXT("PressureInput"),KPa)&&Click(TEXT("ApplyPressure"));};
         auto Applied=[&](){auto* R=M.History.Find(LastRequest);return R&&R->Status==EProcessCommandStatus::Applied;};
         auto Event=[&](const FString& E){Append(TEXT("pie_events.csv"),FString::Printf(TEXT("%.3f,%.9g,%d,%s\n"),Now-Start,S.PhysicalSeconds,Step,*E));};
@@ -95,12 +95,12 @@ void PressurePIE(UWorld* World)
         case 3:if(!Applied())return true;Action=Pressure(TEXT("supply-a"),TEXT("0.125"));break;
         case 4:
             if(!Applied())return true;
-            if(S.AppliedGaugePressurePa.X!=125)return End(TEXT("FAIL"),TEXT("UI kPa/Pa conversion mismatch"));
+            if(S.SupplierPressure(0,true)!=125)return End(TEXT("FAIL"),TEXT("UI kPa/Pa conversion mismatch"));
             OldRequest=LastRequest;BeforeRevision=S.RequestedControlRevision;
             Service->Request(TEXT("supply-a"),EProcessCommand::Pressure,125,OldRequest);
             if(Service->GetSource()->GetSimulationSnapshot().RequestedControlRevision!=BeforeRevision)return End(TEXT("FAIL"),TEXT("Duplicate pressure transmitted twice"));
             Action=Select(TEXT("supply-f"));
-            if(UI->Adapter->ReadEquipment(TEXT("supply-f")).AppliedPressurePa.Value!=125)return End(TEXT("FAIL"),TEXT("Supply common mapping mismatch"));
+            if(UI->Adapter->ReadEquipment(TEXT("supply-f")).AppliedPressurePa.Value!=0)return End(TEXT("FAIL"),TEXT("Changing A also changed F"));
             BeforeHistory=M.History.Num();Action=Action&&Set(TEXT("PressureInput"),TEXT("0.75"));break;
         case 5:
             if(M.History.Num()!=BeforeHistory||S.RequestedControlRevision!=BeforeRevision)return End(TEXT("FAIL"),TEXT("Text edit or read caused pressure command"));
@@ -112,13 +112,13 @@ void PressurePIE(UWorld* World)
         case 7:
             if(M.History.Num()!=BeforeHistory||S.RequestedControlRevision!=BeforeRevision)return End(TEXT("FAIL"),TEXT("2D view caused command"));
             if(auto* P=FindFProperty<FBoolProperty>(Widget->GetClass(),TEXT("Is3D"));!P||P->GetPropertyValue_InContainer(Widget))return End(TEXT("FAIL"),TEXT("2D view flag did not change"));
-            Action=Select(TEXT("supply-f"))&&Set(TEXT("PressureInput"),TEXT("1.001"))&&Click(TEXT("ApplyPressure"));break;
+            Action=Select(TEXT("supply-f"))&&Set(TEXT("PressureInput"),TEXT("1.001"))&&!Click(TEXT("ApplyPressure"));break;
         case 8:
-            if(M.History[LastRequest].Status!=EProcessCommandStatus::Rejected||S.RequestedControlRevision!=BeforeRevision)return End(TEXT("FAIL"),TEXT("Range input not rejected atomically"));
-            Action=Set(TEXT("PressureInput"),TEXT("invalid"))&&Click(TEXT("ApplyPressure"));break;
+            if(M.History.Num()!=BeforeHistory||S.RequestedControlRevision!=BeforeRevision)return End(TEXT("FAIL"),TEXT("Range input not rejected atomically"));
+            Action=Set(TEXT("PressureInput"),TEXT("invalid"))&&!Click(TEXT("ApplyPressure"));break;
         case 9:
-            if(M.History[LastRequest].Status!=EProcessCommandStatus::Rejected||S.RequestedControlRevision!=BeforeRevision)return End(TEXT("FAIL"),TEXT("Invalid text not rejected"));
-            Event(TEXT("125 Pa common mapping; duplicate; invalid/range; typing and 2D/3D no commands verified"));Action=Pressure(TEXT("weigher"),TEXT("-0.25"));break;
+            if(M.History.Num()!=BeforeHistory||S.RequestedControlRevision!=BeforeRevision)return End(TEXT("FAIL"),TEXT("Invalid text not rejected"));
+            Event(TEXT("125 Pa individual supplier mapping; duplicate; invalid/range; typing and 2D/3D no commands verified"));Action=Pressure(TEXT("weigher"),TEXT("-0.25"));break;
         case 10:if(!Applied())return true;Action=Pressure(TEXT("receiver"),TEXT("-0.5"));break;
         case 11:if(!Applied())return true;Action=Select(TEXT("mixer"))&&Set(TEXT("RPMInput"),TEXT("7"))&&Click(TEXT("SetRPM"));break;
         case 12:if(!Applied())return true;Action=Click(TEXT("MixerStart"));break;

@@ -9,3 +9,11 @@ test('charge has six bounded integers and retains the applied recipe identity',(
  assert.throws(()=>validateCommand({...command,recipe_revision:''}));
  assert.notEqual(fingerprint(command),fingerprint({...command,counts:[0,0,0,60,0,100000]}));
 });
+
+test('charge accepts six actual hopper sizes and fingerprints size-only changes',()=>{
+ const sizes=[2,3,4,5,6,7];
+ assert.ok(validateCommand({...command,diameters_mm:sizes}));
+ assert.notEqual(fingerprint({...command,diameters_mm:sizes}),fingerprint({...command,diameters_mm:[2,3,4,4,6,7]}));
+ for(const invalid of [null,[],[2,3,4],...[0,1.99,20,'4',NaN,Infinity].map(x=>[x,3,4,5,6,7])])
+  assert.throws(()=>validateCommand({...command,diameters_mm:invalid}));
+});

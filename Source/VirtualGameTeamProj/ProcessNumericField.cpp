@@ -10,6 +10,9 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Components/TextBlock.h"
 #include "Components/SizeBox.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
+#include "Components/Border.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 
 bool UProcessNumericField::Attach(UUserWidget* W,const TCHAR* N,const FString& U,double S,double Min,double Max,bool Pos)
@@ -28,7 +31,13 @@ bool UProcessNumericField::Attach(UUserWidget* W,const TCHAR* N,const FString& U
   ProcessDisplay::MouseOnly(B);B->AddChild(Text(Caption,26));auto Style=B->GetStyle();Style.Normal=FSlateRoundedBoxBrush(FLinearColor(.83f,.90f,.95f),6.f);Style.Hovered=FSlateRoundedBoxBrush(FLinearColor(.70f,.83f,.92f),6.f);Style.Pressed=FSlateRoundedBoxBrush(FLinearColor(.58f,.75f,.87f),6.f);Style.NormalPadding=Style.PressedPadding=FMargin(12,8);B->SetStyle(Style);
   auto* Box=Tree->ConstructWidget<USizeBox>();Box->SetWidthOverride(54);Box->SetMinDesiredHeight(58);Box->SetContent(B);Row->AddChildToHorizontalBox(Box)->SetVerticalAlignment(VAlign_Center);return B;};
  Minus=MakeButton(TEXT("Minus"),TEXT("−"));Minus->OnClicked.AddDynamic(this,&UProcessNumericField::Decrease);
- auto* Size=Tree->ConstructWidget<USizeBox>();Size->SetMinDesiredHeight(58);Size->SetContent(Input);
+ auto* Size=Tree->ConstructWidget<USizeBox>();Size->SetMinDesiredHeight(58);auto* Layers=Tree->ConstructWidget<UOverlay>();Size->SetContent(Layers);
+ auto Fill=[](UOverlaySlot* Slot){Slot->SetHorizontalAlignment(HAlign_Fill);Slot->SetVerticalAlignment(VAlign_Fill);};
+ Fill(Layers->AddChildToOverlay(Input));
+ Preview=Tree->ConstructWidget<UBorder>();Preview->SetBrushColor(FLinearColor(.96f,.98f,.99f));
+ Preview->SetVerticalAlignment(VAlign_Center);Preview->SetPadding(FMargin(10,4));
+ PreviewText=Text(TEXT(""),23);Preview->SetContent(PreviewText);Fill(Layers->AddChildToOverlay(Preview));
+ Preview->SetVisibility(ESlateVisibility::Collapsed);
  auto* Slot=Row->AddChildToHorizontalBox(Size);Slot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));Slot->SetPadding(FMargin(6,0));
  auto Style=Input->GetWidgetStyle();auto Font=Style.TextStyle.Font;Font.Size=23;Style.SetFont(Font);Style.Padding=FMargin(10,9);Style.SetForegroundColor(FLinearColor(.04f,.09f,.15f));Input->SetWidgetStyle(Style);
  Input->SetClearKeyboardFocusOnCommit(false);Input->SetSelectAllTextOnCommit(false);Input->SetSelectAllTextWhenFocused(false);
@@ -65,6 +74,10 @@ void UProcessNumericField::Refresh(double Applied,bool HasApplied,const FString&
  if(!ProcessDisplay::Parse(T,V))Error=T.IsEmpty()?TEXT("값을 입력하세요."):TEXT("유한한 숫자를 입력하세요. 단위는 입력하지 않습니다.");
  else if(V<Minimum||V>Maximum||(Positive&&V==0))Error=ProcessDisplay::Number(Minimum)+(Positive?TEXT(" 초과"):TEXT(" 이상"))+(Maximum<1.e10?TEXT(", ")+ProcessDisplay::Number(Maximum)+TEXT(" 이하"):FString())+TEXT("로 입력하세요.");
  else Error=CrossError;
+ // The original editor owns the exact string and caret. This overlay is paint only.
+ const bool Shorten=!Input->HasKeyboardFocus()&&!Input->HasFocusedDescendants()&&ProcessDisplay::Parse(T,V)&&T!=ProcessDisplay::Number(V);
+ Preview->SetVisibility(Shorten?ESlateVisibility::HitTestInvisible:ESlateVisibility::Collapsed);
+ if(Shorten)PreviewText->SetText(FText::FromString(ProcessDisplay::Number(V)));
  const bool Diff=HasApplied&&Error.IsEmpty()&&V!=Applied;
  const FString AppliedText=HasApplied?TEXT("적용 ")+ProcessDisplay::Number(Applied)+TEXT(" ")+Unit:TEXT("적용값 미확인");
  const FString Message=(!Error.IsEmpty()&&Touched)?Error:Error.IsEmpty()?(Diff?TEXT("편집값 · 미적용 / ")+AppliedText:TEXT("적용값과 같음")):AppliedText+TEXT(" · 직접 입력 가능");

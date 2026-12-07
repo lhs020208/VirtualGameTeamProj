@@ -29,11 +29,11 @@ bool FProcessLowPolyMappingTest::RunTest(const FString&)
     S.WeighingLoadCell.Validity=EPlantValueValidity::Valid;S.WeighingLoadCell.Kg=.000071;
     FText Status,Quantity,Valve;
     UProcessUIStateAdapter::Format(UProcessUIStateAdapter::BuildEquipment(TEXT("weigher"),&S,101),Status,Quantity,Valve);
-    TestTrue(TEXT("new level displays model mass"),Quantity.ToString().Contains(TEXT("0.12 g")));
+    TestTrue(TEXT("new level displays model mass"),Quantity.ToString().Contains(TEXT("0.123 g")));
     TestTrue(TEXT("count remains visible beside the independent load cell"),Quantity.ToString().Contains(TEXT("123개"))&&Quantity.ToString().Contains(TEXT("0.071 g")));
     S.WeighingLoadCell.Validity=EPlantValueValidity::Initializing;
     UProcessUIStateAdapter::Format(UProcessUIStateAdapter::BuildEquipment(TEXT("weigher"),&S,101),Status,Quantity,Valve);
-    TestTrue(TEXT("missing sensor sample preserves valid inventory"),Quantity.ToString().Contains(TEXT("0.12 g"))&&Quantity.ToString().Contains(TEXT("미확인")));
+    TestTrue(TEXT("missing sensor sample preserves valid inventory"),Quantity.ToString().Contains(TEXT("0.123 g"))&&Quantity.ToString().Contains(TEXT("미확인")));
     for(auto V:{EPlantValueValidity::Initializing,EPlantValueValidity::Error})
     {
         S.Validity=V;

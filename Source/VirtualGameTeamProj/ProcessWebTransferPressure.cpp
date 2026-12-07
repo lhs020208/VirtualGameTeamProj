@@ -18,11 +18,12 @@ TSharedPtr<FJsonObject> ProcessWebTransferPressure::Describe(const UProcessContr
  const auto& M=S.State;const auto& P=M.Snapshot;const auto& A=S.AutoRun.State;auto O=MakeShared<FJsonObject>();
  const bool Fresh=M.Connected&&P.PublishedWallSeconds>0&&P.Validity==EPlantValueValidity::Valid&&P.Error.IsEmpty()&&Now>=P.PublishedWallSeconds&&Now-P.PublishedWallSeconds<=2.;
  const bool SameBatch=A.RunId.IsValid()&&A.Epoch==P.Epoch&&A.Connection==M.Connection;
- const bool SameTransfer=SameBatch&&A.TransferId>0&&P.Transfer.Id==A.TransferId;
+ const int64 Transfer=S.AutoRun.PressureTransferId(P);
+ const bool SameTransfer=SameBatch&&Transfer>0&&P.Transfer.Id==Transfer;
  const auto* Request=M.History.Find(A.ReceiverPressureRequest);
- const bool Scoped=SameTransfer&&A.ReceiverPressureTransferId==A.TransferId&&Request&&Request->Epoch==P.Epoch&&Request->Connection==M.Connection&&Request->Command==EProcessCommand::Pressure&&Request->EquipmentId==TEXT("receiver");
+ const bool Scoped=SameTransfer&&A.ReceiverPressureTransferId==Transfer&&Request&&Request->Epoch==P.Epoch&&Request->Connection==M.Connection&&Request->Command==EProcessCommand::Pressure&&Request->EquipmentId==TEXT("receiver");
  const bool Flow=Fresh&&SameTransfer&&P.AppliedHopperOpen&&!P.AppliedReceiverOpen&&P.Transfer.Validity==EPlantValueValidity::Valid&&P.Transfer.CarrierFlowValid;
- O->SetStringField(TEXT("batch_id"),SameBatch?A.RunId.ToString(EGuidFormats::DigitsWithHyphens):FString());O->SetStringField(TEXT("transfer_id"),SameTransfer&&A.Stage==EProcessAutoStage::Transferring?LexToString(A.TransferId):TEXT("0"));
+ O->SetStringField(TEXT("batch_id"),SameBatch?A.RunId.ToString(EGuidFormats::DigitsWithHyphens):FString());O->SetStringField(TEXT("transfer_id"),SameTransfer?LexToString(Transfer):TEXT("0"));
  O->SetStringField(TEXT("epoch"),LexToString(P.Epoch));O->SetStringField(TEXT("sequence"),LexToString(P.Sequence));Number(O,TEXT("simulation_seconds"),P.PhysicalSeconds,P.Validity==EPlantValueValidity::Valid||P.Validity==EPlantValueValidity::Stale);
  O->SetStringField(TEXT("validity"),Fresh?TEXT("valid"):P.Validity==EPlantValueValidity::Error||!P.Error.IsEmpty()?TEXT("error"):TEXT("stale"));
  const auto Why=Reason(S,Now);O->SetBoolField(TEXT("available"),Why.IsEmpty());O->SetStringField(TEXT("reason"),Why);O->SetStringField(TEXT("stage"),FProcessAutoRun::StageText(A.Stage));
@@ -39,8 +40,7 @@ TSharedPtr<FJsonObject> ProcessWebTransferPressure::Describe(const UProcessContr
  for(int I=0;I<8;++I){
   const FString Id=I<6?ProcessPlantBinding::SupplierId(I):I==6?TEXT("weigher"):TEXT("receiver");
   const int Axis=PlantControl::PressureTarget(Id);
-  const bool Feed=A.Stage==EProcessAutoStage::Feeding;
-  const bool Participates=SameBatch&&A.Active&&(Feed?(I==A.ActiveSupplier||Axis==1):(A.Stage==EProcessAutoStage::Transferring&&Axis>0));
+  const bool Participates=SameBatch&&A.Active&&S.AutoRun.PressureParticipant(Id);
   const auto* TargetRequest=Participates?S.AutoRun.LatestStagePressure(M,Id):nullptr;
   auto Value=MakeShared<FJsonObject>();const FString Reason=S.AutoRun.PressureUnavailable(M,Now,Id);
   Value->SetBoolField(TEXT("available"),Reason.IsEmpty());Value->SetStringField(TEXT("reason"),Reason);

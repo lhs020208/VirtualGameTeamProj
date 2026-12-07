@@ -43,11 +43,21 @@ namespace ProcessRecipe
  }
  inline bool ValidDiameter(double Mm){return FMath::IsFinite(Mm)&&Mm>=2&&Mm<20&&static_cast<float>(Mm*.0005)<.01f;}
 
+ inline bool NeedsDiameterReview(const FProcessRecipe& R,const TArray<double>& Loaded)
+ {
+  if(R.DiameterMm.IsEmpty())return false;
+  if(Loaded.Num()!=R.DiameterMm.Num())return true;
+  for(int32 I=0;I<Loaded.Num();++I)
+   if(static_cast<float>(Loaded[I]*.0005)!=static_cast<float>(R.DiameterMm[I]*.0005))return true;
+  return false;
+ }
+
  FString ValidateEntries(const TArray<FProcessFeedEntry>& Entries,bool WithAdditive);
- FString Validate(const FProcessRecipe& R);
+ TArray<FProcessFeedEntry> OrderedEntries(const FProcessRecipe& R);
+ FString Validate(const FProcessRecipe& R,bool AllowUnnamed=false);
  FString Encode(const FProcessRecipe& R);
  // Failed decode never changes Out. Strict version/units/IDs/order and finite numbers.
- bool Decode(const FString& Json,FProcessRecipe& Out,FString& Error);
+ bool Decode(const FString& Json,FProcessRecipe& Out,FString& Error,bool AllowUnnamed=false);
  bool Same(const FProcessRecipe& A,const FProcessRecipe& B);
  FString Summary(const FProcessRecipe& R);
 }

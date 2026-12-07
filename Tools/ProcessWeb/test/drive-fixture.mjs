@@ -23,6 +23,7 @@ export function driveEnvelope(sequence, position='closed', tripped=false) {
       valve_power:metric(state==='opening'?12.375:0,'W'), valve_torque:metric(1.25,'Nm'),
       valve_energy:metric(6.1256789,'J')
     });
+    if(device.kind==='weigher')m.load_cell=metric(.0375,'kg');
     if(device.kind==='supplier'){
       Object.assign(m,{
         target:metric(0.1,'kg'), final:metric(null,'kg','','unknown'), initial_particles:metric(2000,'particles'),

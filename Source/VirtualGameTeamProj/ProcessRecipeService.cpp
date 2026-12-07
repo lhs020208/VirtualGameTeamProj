@@ -3,7 +3,7 @@
 
 FProcessRecipe UProcessControlService::GetAppliedRecipe() const
 {
- FProcessRecipe R=RecipeMetadata;R.Name=R.Name.IsEmpty()?TEXT("개별 설정"):R.Name;
+ FProcessRecipe R=RecipeMetadata;
  const auto& S=AutoSettings;R.Entries=S.Entries;R.SupplierFeedPa=S.SupplierFeedPa;
  if(!S.Entries.IsEmpty()){
   R.Mode=EProcessBatchMode::HopperSequence;R.MixingSeconds=S.MixingDurationSeconds;R.TargetRPM=S.TargetMixerRPM;
@@ -18,6 +18,13 @@ FProcessRecipe UProcessControlService::GetAppliedRecipe() const
  R.FeedPressurePa=S.FeedPressurePa;R.TransferPressurePa=S.TransferPressurePa;
  R.TargetRPM=S.TargetMixerRPM!=0?S.TargetMixerRPM:State.Snapshot.RequestedRPM;R.MixingSeconds=S.MixingDurationSeconds;return R;
 }
+TArray<double> UProcessControlService::LoadedDiametersMm() const
+{
+ const auto& P=State.Snapshot;
+ if(!State.Connected||P.Validity!=EPlantValueValidity::Valid||P.SupplierDiametersMm.Num()!=6||
+    P.SupplierDiametersMm.ContainsByPredicate([](double Mm){return !ProcessRecipe::ValidDiameter(Mm);}))return {};
+ return P.SupplierDiametersMm;
+}
 bool UProcessControlService::ApplyRecipe(const FProcessRecipe& R,FString& Reason)
 {
  check(IsInGameThread());
@@ -25,7 +32,10 @@ bool UProcessControlService::ApplyRecipe(const FProcessRecipe& R,FString& Reason
  if(AutoRun.State.Active||State.AutomationActive||State.IsStopping()){
   Reason=TEXT("자동 배치 또는 전체 정지 처리 중에는 레시피를 적용할 수 없습니다. 이번 실행 설정은 유지됩니다.");return false;
  }
- Reason=ProcessRecipe::Validate(R);if(!Reason.IsEmpty())return false;
+ Reason=ProcessRecipe::Validate(R,true);if(!Reason.IsEmpty())return false;
+ if(!R.DiameterMm.IsEmpty() && ProcessRecipe::NeedsDiameterReview(R,LoadedDiametersMm())){
+  Reason=TEXT("호퍼별 현재 장입 지름을 확인하고 환산된 목표 개수·g를 적용하세요.");return false;
+ }
  // Validate everything before assigning. Never Tick, Request, access the worker or issue RPM here.
  auto Next=AutoSettings;Next.RequiredTargetCounts=R.TargetCounts;Next.RequiredDiametersMm=R.DiameterMm;Next.BatchMode=R.Mode;Next.TargetMassKg=R.TargetAKg;Next.WeighingToleranceKg=R.ToleranceAKg;
  Next.TargetMassBKg=R.TargetBKg;Next.WeighingToleranceBKg=R.ToleranceBKg;Next.AdditiveEnabled=R.AdditiveEnabled;
@@ -39,7 +49,6 @@ bool UProcessControlService::ApplyRecipe(const FProcessRecipe& R,FString& Reason
    Next.AdditiveSupplier=E.Supplier;Next.AdditiveTargetKg=E.TargetKg;Next.AdditiveToleranceKg=E.ToleranceKg;
   }
  }
- if(auto* Actor=Source.Get())Actor->NextChargeDiameterMm=R.DiameterMm;
  AutoSettings=Next;AutoRun.Settings=Next;RecipeMetadata=R;++RecipeRevision;
  // Inventory and representable particle mass remain checked by the existing CanStart path.
  return true;
@@ -49,7 +58,8 @@ FString UProcessControlService::ParticleChargeReason() const
 {
  if(!Source.IsValid()||!State.Connected)return TEXT("해석 Actor 연결 대기");
  if(AutoRun.State.Active||AutoRun.State.RecoveryPending||State.AutomationActive||State.IsStopping())return TEXT("실행 또는 복구할 배치가 있습니다. 완료하거나 전체 정지 후 배치 포기를 확인하세요.");
- if(State.Snapshot.Execution!=EPlantExecutionState::Paused||State.StopStage!=EProcessStopStage::Complete)return TEXT("전체 정지가 확인된 뒤 새 장입이 가능합니다.");
+ if(Source->SnapshotEpoch!=State.Snapshot.Epoch || Source->Running)return TEXT("계산 중이거나 새 설비 상태 확인 중입니다. 장입은 설정 대기 또는 전체 정지 확인 후 가능합니다.");
+ if(!State.InStartupStandby() && (State.Snapshot.Execution!=EPlantExecutionState::Paused||State.StopStage!=EProcessStopStage::Complete||State.Snapshot.RequestedRunning))return TEXT("전체 정지가 확인된 뒤 새 장입이 가능합니다.");
  const auto& P=State.Snapshot;
  const double Age=FPlatformTime::Seconds()-P.PublishedWallSeconds;
  if(P.Validity!=EPlantValueValidity::Valid||Age<0||Age>2||!P.Error.IsEmpty())return TEXT("최신 설비 상태를 확인하세요.");
@@ -65,6 +75,6 @@ bool UProcessControlService::LoadNewCharge(FString& Reason)
 {
  if(WebOwnsControl()&&!WebDispatch){Reason=LocalOperatorReason();return false;}
  Reason=NewChargeReason();if(!Reason.IsEmpty())return false;
- auto* Actor=Source.Get();Actor->NextChargeDiameterMm=RecipeMetadata.DiameterMm;
+ auto* Actor=Source.Get();
  Actor->ResetSimulation();Reason=Actor->Error;return Reason.IsEmpty();
 }

@@ -15,7 +15,7 @@ export function mockEnvelope(tick=1,scenario='flowing') {
 // Deterministic CPU-only command peer. It models acknowledgements, never GPU dynamics.
 export class MockOperator {
  constructor(scenario='manual'){this.scenario=scenario;this.lease='';this.results=new Map();this.queue=[];this.values=new Map();this.running=scenario!=='paused';this.stopped=false;this.rpm=15;this.mixing=false;this.stopStage='none';this.executions=0;this.seconds=0;}
- receive(f){this.lease=f.lease_id??'';for(const c of f.commands??[]){if(this.results.has(c.request_id))continue;const r={request_id:c.request_id,epoch:c.epoch,status:'processing',message:'모의 작업자 적용 확인 중',revision:String(++this.executions)};this.results.set(c.request_id,r);if(c.kind==='stop_all'||c.kind==='pause'){for(const q of this.queue){this.results.get(q.c.request_id).status='unknown';this.results.get(q.c.request_id).message='전체 정지로 취소';}this.queue=[];this.stopStage='closing';}this.queue.push({c,remaining:3});}}
+ receive(f){this.lease=f.lease_id??'';for(const c of f.commands??[]){if(this.results.has(c.request_id))continue;const r={request_id:c.request_id,epoch:c.epoch,status:'processing',message:'모의 작업자 적용 확인 중',revision:String(++this.executions)};this.results.set(c.request_id,r);if(c.kind==='stop_all'||c.kind==='pause'){for(const q of this.queue){this.results.get(q.c.request_id).status='unknown';this.results.get(q.c.request_id).message='전체 정지로 취소';}this.queue=[];this.stopRequest=c.request_id;this.stopStage='closing';}this.queue.push({c,remaining:3});}}
  tick(n){
   if(this.running)this.seconds+=.025;
   for(const q of [...this.queue]){if(--q.remaining>0)continue;const c=q.c;this.queue=this.queue.filter(x=>x!==q);const r=this.results.get(c.request_id);r.status='applied';r.message='모의 적용 완료 · GPU 동작 증거 아님';
@@ -25,7 +25,6 @@ export class MockOperator {
    else if(c.kind==='mixer_enabled')this.mixing=!!c.value;
    else {
     this.values.set(`${c.equipment}:${c.kind}`,c.value);
-    if(c.kind==='pressure'&&/^supply-[a-f]$/.test(c.equipment))for(const letter of 'abcdef')this.values.set(`supply-${letter}:pressure`,c.value);
     if(c.kind==='purge_enabled'&&c.value===0)this.values.set(`${c.equipment}:purge_pressure`,0);
    }
   }
@@ -42,6 +41,6 @@ export class MockOperator {
   const actions=[],add=(equipment,kind,value=0,unit='none')=>{let reason='';if(s.batch.active&&kind!=='stop_all')reason='자동 배치 실행 중 · 전체 정지 후 수동 조작';else if(this.stopStage==='closing'&&kind!=='stop_all')reason='전체 정지 확인 중';else if(kind!=='stop_all'&&!this.stopped)reason='먼저 전체 정지 완료를 확인하세요.';else if(!this.running&&!['resume','stop_all','pause','rpm'].includes(kind)&&!(['valve','mixer_enabled','purge_enabled'].includes(kind)&&value===0))reason='계산 일시정지 · 계산만 재개를 선택하세요.';if(kind.startsWith('purge')&&!/^supply-[a-c]$/.test(equipment))reason='이 연결부 공기 제어는 미지원입니다.';actions.push({equipment,kind,value,unit,reason});};
   for(const k of ['stop_all','resume','pause'])add('plant',k);
   for(const d of s.equipment){if(d.id==='mixer'){add(d.id,'rpm',this.rpm,'rpm');for(const v of [0,1])add(d.id,'mixer_enabled',v,'bool');}else{for(const v of [0,1])add(d.id,'valve',v,'bool');add(d.id,'pressure',0,'kPa(g)');if(d.kind==='supplier'){add(d.id,'purge_pressure',0,'kPa(g)');for(const v of [0,1])add(d.id,'purge_enabled',v,'bool');}}}
-  e.control={owner:this.lease?'web':'unreal',lease_id:this.lease,web_read_only:false,transfer_supported:true,command_version:1,pause_policy:'CloseThenPause',unconfirmed:this.stopStage==='closing'?'모의 작업자 응답 대기':'',acquire_reason:s.batch.active?'자동 배치 실행 중':this.stopStage==='closing'?'전체 정지 확인 중':'',actions,results:[...this.results.values()]};return e;
+  e.control={stop_request_id:this.stopRequest??'',owner:this.lease?'web':'unreal',lease_id:this.lease,web_read_only:false,transfer_supported:true,command_version:1,pause_policy:'CloseThenPause',unconfirmed:this.stopStage==='closing'?'모의 작업자 응답 대기':'',acquire_reason:s.batch.active?'자동 배치 실행 중':this.stopStage==='closing'?'전체 정지 확인 중':'',actions,results:[...this.results.values()]};return e;
  }
 }

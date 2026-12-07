@@ -6,6 +6,7 @@ class UEditableTextBox;
 class UVerticalBox;
 class UButton;
 class UTextBlock;
+class UBorder;
 
 /** A draft editor around an existing text box. It has no service/actor/command reference. */
 UCLASS()
@@ -28,5 +29,7 @@ public:
  UPROPERTY(Transient) TObjectPtr<UButton> Plus;
  UPROPERTY(Transient) TObjectPtr<UButton> Minus;
 private:
+ UPROPERTY(Transient) TObjectPtr<UBorder> Preview;
+ UPROPERTY(Transient) TObjectPtr<UTextBlock> PreviewText;
  void Adjust(double Direction);
 };

@@ -76,10 +76,13 @@ bool FProcessCommandProtocolTest::RunTest(const FString&)
     FControlFixture Race;Race.Manual();
     Race.Request(TEXT("supply-a"),EProcessCommand::Valve,1);
     Race.M.Snapshot.RequestedControlRevision=1;Race.M.Snapshot.RequestedSuppliers[0]=true;
-    Race.Request(TEXT("supply-a"),EProcessCommand::Valve,0);
+    const auto InFlightClose=Race.Request(TEXT("supply-a"),EProcessCommand::Valve,0);
     Race.M.Snapshot.RequestedControlRevision=2;Race.M.Snapshot.RequestedSuppliers[0]=false;
     // Old published closed state must not acknowledge a close behind an in-flight opening.
-    TestTrue(TEXT("old closed snapshot is not already-closed proof"),Race.Request(TEXT("supply-a"),EProcessCommand::Valve,0).IsPending());
+    TestTrue(TEXT("old closed snapshot is not already-closed proof"),Race.M.History[InFlightClose.RequestId].IsPending());
+    TestTrue(TEXT("same request still awaits worker confirmation"),Race.Request(TEXT("supply-a"),EProcessCommand::Valve,0,InFlightClose.RequestId).IsPending());
+    TestEqual(TEXT("second click cannot supersede pending close"),Race.Request(TEXT("supply-a"),EProcessCommand::Valve,0).Status,EProcessCommandStatus::Rejected);
+    TestEqual(TEXT("only the original open and close were dispatched"),Race.Sent.Num(),2);
     return true;
 }
 

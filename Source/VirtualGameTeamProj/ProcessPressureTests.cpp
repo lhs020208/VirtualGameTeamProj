@@ -34,7 +34,7 @@ bool FPressureProtocolTest::RunTest(const FString&)
     const double Pa=.125*PlantControl::PaPerKPa;
     TestEqual(TEXT("kPa to Pa"),Pa,125.0);TestEqual(TEXT("absolute atmosphere"),PlantControl::AtmosphericPa+Pa,101450.0);
     for(const TCHAR* Id:{TEXT("supply-a"),TEXT("supply-b"),TEXT("supply-c"),TEXT("supply-d"),TEXT("supply-e"),TEXT("supply-f")})
-        TestEqual(TEXT("every supported supply shares reservoir 0"),PlantControl::PressureTarget(Id),0);
+        TestEqual(TEXT("supplier boundary axis is zero with a separate source index"),PlantControl::PressureTarget(Id),0);
     TestEqual(TEXT("WH index"),PlantControl::PressureTarget(TEXT("weigher")),1);
     TestEqual(TEXT("RH index"),PlantControl::PressureTarget(TEXT("receiver")),2);
     for(double V:{-1001.,1001.,std::numeric_limits<double>::infinity(),std::numeric_limits<double>::quiet_NaN()})
@@ -48,13 +48,18 @@ bool FPressureProtocolTest::RunTest(const FString&)
     TestTrue(TEXT("send requires worker confirmation"),R.IsPending());
     F.Request(TEXT("supply-a"),EProcessCommand::Pressure,Pa,R.RequestId);
     TestEqual(TEXT("duplicate sends once"),F.Sent.Num(),1);
-    TestTrue(TEXT("other supply cannot overtake common pending request"),F.Request(TEXT("supply-f"),EProcessCommand::Pressure,500).Status==EProcessCommandStatus::Rejected);
-    F.M.Snapshot.RequestedGaugePressurePa.X=Pa;F.M.Snapshot.AppliedGaugePressurePa.X=Pa;F.Publish();
+    TestTrue(TEXT("A request binds the individual source"),R.IndividualPressure);
+    const auto Other=F.Request(TEXT("supply-f"),EProcessCommand::Pressure,500);
+    TestTrue(TEXT("independent F request accepted"),Other.IsPending());
+    F.M.Snapshot.RequestedSupplierPa.Init(0.,6);F.M.Snapshot.AppliedSupplierPa.Init(0.,6);
+    F.M.Snapshot.RequestedSupplierPa[0]=F.M.Snapshot.AppliedSupplierPa[0]=Pa;
+    F.M.Snapshot.RequestedSupplierPa[5]=500;F.Publish();
     TestTrue(TEXT("value without field upload revision insufficient"),F.M.History[R.RequestId].IsPending());
     F.M.Snapshot.PressureAppliedRevision=R.Revision;F.Publish();
     TestTrue(TEXT("confirmed field upload completes"),F.M.History[R.RequestId].Status==EProcessCommandStatus::Applied);
     const auto E=UProcessUIStateAdapter::BuildEquipment(TEXT("supply-f"),&F.M.Snapshot,F.Now);
-    TestEqual(TEXT("F observes common applied pressure"),E.AppliedPressurePa.Value,Pa);
+    TestEqual(TEXT("A acknowledgement leaves F applied pressure unchanged"),E.AppliedPressurePa.Value,0.);
+    TestTrue(TEXT("F still waiting for its own worker value"),F.M.History[Other.RequestId].IsPending());
     TestTrue(TEXT("boundary meaning"),E.AppliedPressurePa.Unit.Contains(TEXT("boundary")));
     TestTrue(TEXT("stale pressure invalidated"),UProcessUIStateAdapter::BuildEquipment(TEXT("supply-f"),&F.M.Snapshot,F.Now+3).AppliedPressurePa.Validity==EPlantValueValidity::Stale);
     FPlantTransferSnapshot T;T.Validity=EPlantValueValidity::Valid;T.State=EPlantTransferState::Moving;T.CarrierRegulated=true;T.CarrierFlowValid=true;T.OutletAppliedOpen=true;

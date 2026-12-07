@@ -6,6 +6,14 @@ int main(int argc,char**argv){try{
  if(argc!=2)throw std::runtime_error("data directory");std::string root=argv[1];auto d=powder::read_plant_data(root+"/runtime.plant"),original=d;auto routes=powder::read_plant_routes(root+"/runtime.routes");
  unsigned cases=0;
  for(auto p:{powder::PlantPressureTargets{NAN,0,0},{0,INFINITY,0},{1501,0,0},{0,-1501,0},{0,0,1},{0,0,-1501}}){bool rejected=false;try{powder::plant_set_regulated_pressures(d,routes,p,3,3,true,true,false);}catch(const std::invalid_argument&){rejected=true;}if(!rejected||std::memcmp(d.data(),original.data(),d.size()*sizeof(d[0])))throw std::runtime_error("invalid input changed state");++cases;}
+ // The added inlet valves are in series with the legacy outlets. Verify their
+ // closed state, then open them for the existing outlet/pressure sweep.
+ const auto inlets=powder::plant_process_inlets(d);
+ if(!inlets.empty()){
+  powder::plant_set_regulated_pressures(d,routes,{500,0,-500},63,63,true,true,false);
+  for(const auto& r:routes)if((r.phase==0||(r.phase==1&&inlets.size()==7))&&d[r.cells.front()+2].x!=0)throw std::runtime_error("closed process inlet leaked");
+  for(int inlet:inlets)d[inlet+1].y=1;
+ }
  for(int stage=0;stage<6;++stage)for(unsigned mask:{0u,1u,2u,3u,63u})for(bool wh:{false,true})for(bool rh:{false,true}){
   auto p=powder::plant_pressure_preset(stage);auto state=powder::plant_set_regulated_pressures(d,routes,p,mask,mask,wh,wh,rh);double in=0,out=0;unsigned supplier=0;
   if(state.applied.receiver!=(rh?0:p.receiver))throw std::runtime_error("receiver vent override");
@@ -24,7 +32,7 @@ int main(int argc,char**argv){try{
  if(!(vx[0]>0&&vx[1]<0&&std::abs(vx[2])<1e-7))throw std::runtime_error("pressure did not drive signed GPU drag");
  for(int i=0;i<30;++i){auto p=powder::plant_pressure_preset(i%6);powder::plant_set_regulated_pressures(d,routes,p,3,3,i%2!=0,i%2!=0,i%3==0);gpu.update_plant_field(d);gpu.set_state(seed,zero);gpu.advance(16,0,false);auto a=gpu.snapshot()[0];if(!std::isfinite(a.x+a.y+a.z))throw std::runtime_error("repeated GPU update");}
  if(routes.back().phase==2){
-  const auto& jet=routes.back();std::vector<double> angles(8,0);
+  const auto& jet=routes.back();std::vector<double> angles(static_cast<size_t>(d[5].y),0);
   powder::PlantReceiverAirSelector selector;powder::PlantReceiverAirPermit permit{true,true,&selector,true};
   auto apply=[&](double vacuum,bool wh,bool rh){
    auto s=powder::plant_set_regulated_pressures(d,routes,{0,0,vacuum},0,0,wh,wh,rh,{},&angles,permit);

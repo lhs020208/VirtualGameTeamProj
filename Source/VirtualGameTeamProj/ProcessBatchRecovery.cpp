@@ -1,9 +1,16 @@
 #include "ProcessAutoRun.h"
 
 namespace {
+double PassedMass(const FPlantSimulationSnapshot& S)
+{
+ const int32 I=S.SequentialBatch.ActiveSupplier;
+ if(S.InletCount&&S.Recovery.Materials.IsValidIndex(I))return S.Recovery.Materials[I].PassedKg;
+ return (S.SupplyABatch.ConnectorCount+S.SupplyABatch.WeighingCount)*S.SourceKg(I);
+}
 bool Stopped(const FPlantSimulationSnapshot& S){
  if(S.Execution!=EPlantExecutionState::Paused||S.RequestedRunning||S.AppliedSupplierMask||S.AppliedHopperOpen||S.AppliedReceiverOpen||S.RequestedHopperOpen||S.RequestedReceiverOpen||
     !S.AppliedRPMValid||S.AppliedRPM!=0||S.RequestedMixerEnabled||S.WorkerMixerEnabled||!S.AppliedPressureValid||!S.SuppliersVented()||S.AppliedGaugePressurePa!=FVector::ZeroVector||S.RequestedGaugePressurePa!=FVector::ZeroVector)return false;
+ if(S.RequestedInlets||(S.InletCount&&S.ValveActuators.Num()!=S.ExpectedValveCount()))return false;
  for(const auto& V:S.ValveActuators)if(!V.Closed||V.Tripped)return false;
  for(bool Open:S.RequestedSuppliers)if(Open)return false;
  for(int32 I=0;I<6;++I){const auto& P=PlantPurgeFor(S,I);if(P.Supported&&(!P.Valid||P.RequestedEnabled||P.AppliedEnabled||P.RequestedGaugePa||P.AppliedGaugePa||P.FlowM3s))return false;}
@@ -53,13 +60,15 @@ FString FProcessAutoRun::CanRecover(const FProcessControlMachine& M,double Now) 
  const double Target=State.DoseFor(Supplier,false);
  const double Tol=State.DoseFor(Supplier,true);
  if(!B.DoseFinalized){
-  const double Passed=(B.ConnectorCount+B.WeighingCount)*S.SourceKg(S.SequentialBatch.ActiveSupplier);
+  const double Passed=PassedMass(S);
   if(State.StopInventory.Materials.IsValidIndex(Supplier)){
    const TSet<int32> CurrentPassed(R.Materials[Supplier].PassedIds);
    for(int32 Id:State.StopInventory.Materials[Supplier].PassedIds)if(!CurrentPassed.Contains(Id))return FString::Printf(TEXT("정지 시 통과 입자 ID %d의 현재 배치 경로 보존 미확인"),Id);
   }
   if(B.PipeCount||B.ReceiverCount||B.MixerCount||B.MixerConnectorCount||B.SourceCount+B.ConnectorCount+B.WeighingCount!=B.TotalCount)return TEXT("계량 확정 전 예상하지 않은 배출/입자 누락 · 재개 보류");
-  if(State.BatchMode!=EProcessBatchMode::Full&&Passed>Target+Tol)return TEXT("이미 공급한 양이 계량 상한을 초과했습니다. 재개할 수 없습니다.");
+  const int32 Goal=State.LockedTargetCounts.IsValidIndex(Supplier)?State.LockedTargetCounts[Supplier]:0;
+  if(S.InletCount&&R.Materials[Supplier].PassedIds.Num()!=B.ConnectorCount+B.WeighingCount)return TEXT("V101 통과 ID와 WH-101·연결부 위치 불일치 · 재개 보류");
+  if(!State.UsesFullStock(Supplier)&&(S.InletCount&&Goal>0?R.Materials[Supplier].PassedIds.Num()>Goal:Passed>Target+Tol))return TEXT("이미 공급한 양이 계량 상한을 초과했습니다. 재개할 수 없습니다.");
  }else if(B.SourceCount||B.ConnectorCount||B.WeighingCount+B.PipeCount+B.ReceiverCount+B.MixerConnectorCount+B.MixerCount!=B.TotalCount||FMath::Abs(B.ObservedCohortKg-B.TotalKg)>S.Transfer.Criteria.MassErrorKg)return TEXT("확정 입자 목록·질량과 현재 위치 불일치");
  if(State.AdditiveEnabled&&State.AdditiveScheduled&&State.MixerAppliedSimulationSeconds>=0&&State.AdditiveOpenRevision==0&&
    (S.PhysicalSeconds>=State.AdditiveDueSeconds||R.AutomaticMixSeconds>=State.AdditiveDelaySeconds))return TEXT("미실행 예약 시점 경과 · 늦은 자동 투입 금지");
@@ -81,13 +90,14 @@ bool FProcessAutoRun::Recover(FProcessControlMachine& M,double Now)
  }
  State.FinalAKg=Q.A.FinalKg;State.FinalBKg=Q.B.FinalKg;State.FinalAdditiveKg=Q.Additive.FinalKg;
  State.DoseFinalized=B.DoseFinalized;State.DoseFinalizeRevision=B.DoseFinalizeRevision;State.FinalDoseKg=B.DoseFinalKg;State.FinalDoseSimulationSeconds=B.DoseFinalSimulationSeconds;
- const double Passed=(B.ConnectorCount+B.WeighingCount)*S.SourceKg(S.SequentialBatch.ActiveSupplier);
- State.RemainingSupplyKg=B.DoseFinalized?0:FMath::Max(0.,(State.BatchMode==EProcessBatchMode::Full?B.InitialKg:State.TargetMassKg)-Passed);
+ const double Passed=PassedMass(S);
+ State.RemainingSupplyKg=B.DoseFinalized?0:FMath::Max(0.,(State.UsesFullStock(Q.ActiveSupplier)?B.InitialKg:State.TargetMassKg)-Passed);
  if(Q.AdditiveActive&&B.TotalCount>0&&B.MixerCount==B.TotalCount&&S.MixerFeed.State==EPlantTransferState::Complete&&S.MixerFeed.CloseRevision>S.MixerFeed.OpeningRevision&&S.MixerFeed.OpeningRevision>0){State.AdditiveDelivered=true;State.AdditiveClosedSeconds=S.MixerFeed.ClosedSimulationSeconds;}
  State.RecoveryNext=RecoveryPlan(S);
  State.DownstreamStarted=State.RecoveryNext==EProcessAutoStage::OpenReceiver||State.RecoveryNext==EProcessAutoStage::CloseReceiver||State.RecoveryNext==EProcessAutoStage::Mixing;
  // Existing transfer IDs and cohorts are retained. Only new control requests are issued.
  State.TransferId=S.Transfer.Id;State.RemainingKg=S.Transfer.RemainingKg;State.TransitKg=S.Transfer.InTransitKg;State.ArrivedKg=S.Transfer.ArrivedKg;
+ State.StalledStage=EProcessAutoStage::Idle;
  State.RecoveryPending=false;State.Active=true;State.RecoverySeconds=S.PhysicalSeconds;++State.RecoveryCount;M.AutomationActive=true;
  State.RecoveryReason=TEXT("현재 작업자 위치로 남은 단계 계산 · 저장된 명령 복원 없음");LastClockSequence=-1;
  Enter(EProcessAutoStage::RecoveryAdmit,S,Now);return true;
@@ -126,8 +136,9 @@ EProcessAutoStage FProcessAutoRun::RecoveryPlan(const FPlantSimulationSnapshot& 
  const double Target=State.DoseFor(Q.ActiveSupplier,false);
  const double Tol=State.DoseFor(Q.ActiveSupplier,true);
  if(!B.DoseFinalized){
-  const double Passed=(B.WeighingCount+B.ConnectorCount)*S.SourceKg(S.SequentialBatch.ActiveSupplier);
-  const bool Enough=State.BatchMode==EProcessBatchMode::Full?B.SourceCount==0:Passed>=Target-Tol;
+  const int32 Goal=State.LockedTargetCounts.IsValidIndex(Q.ActiveSupplier)?State.LockedTargetCounts[Q.ActiveSupplier]:0;
+  const bool Enough=State.UsesFullStock(Q.ActiveSupplier)?B.SourceCount==0:
+      Goal>0?(B.ConnectorCount+B.WeighingCount)>=Goal:PassedMass(S)>=Target-Tol;
   return Enough?(B.ConnectorCount?EProcessAutoStage::RecoveryClearPressure:EProcessAutoStage::WeighingStable):EProcessAutoStage::SupplyPressure;
  }
  if(B.WeighingCount||B.PipeCount)return EProcessAutoStage::TransferPressure;
