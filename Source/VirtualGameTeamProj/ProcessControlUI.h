@@ -47,6 +47,11 @@ public:
     UFUNCTION() void SaveNewRecipe();
     UFUNCTION() void OverwriteSelectedRecipe();
     UFUNCTION() void ApplyRecipeDraft();
+    UFUNCTION() void ToggleRecipeException();
+    UFUNCTION() void RecipeExecutionModeChanged(FString Selection,ESelectInfo::Type SelectionType);
+    bool ExceptionRunSelected() const;
+    FString ExceptionStartFeedback;
+    int64 ReviewedExecutionRevision=0;
     UFUNCTION() void CopyAppliedRecipe();
     UFUNCTION() void RecipeModeChanged(FString Value,ESelectInfo::Type Type);
     UFUNCTION() void RecipeSelectionChanged(FString Value,ESelectInfo::Type Type);

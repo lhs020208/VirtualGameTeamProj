@@ -42,6 +42,7 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
  {
   const double Age=FMath::Max(0.,Now-S->PublishedWallSeconds);
   auto V=S->Validity;if(V==EPlantValueValidity::Valid&&(S->PublishedWallSeconds<=0||Age>2.))V=EPlantValueValidity::Stale;
+  const auto Discharge=ProcessOperatingReadout::ReceiverDischarge(*S,V==EPlantValueValidity::Valid&&Now>=S->PublishedWallSeconds);
   const FString Status=Validity(V);auto Snap=Obj();Text(Snap,TEXT("epoch"),LexToString(S->Epoch));Text(Snap,TEXT("sequence"),LexToString(S->Sequence));
   if(V==EPlantValueValidity::Valid||V==EPlantValueValidity::Stale)Num(Snap,TEXT("simulation_seconds"),S->PhysicalSeconds);else Snap->SetField(TEXT("simulation_seconds"),MakeShared<FJsonValueNull>());Num(Snap,TEXT("age_ms"),Age*1000.);Text(Snap,TEXT("validity"),Status);Text(Snap,TEXT("execution"),Execution(S->Execution));Text(Snap,TEXT("error"),S->Error);Text(Snap,TEXT("actual_actor_path"),C.ActualActorPath);
   Snap->SetBoolField(TEXT("awaiting_operation_start"),S->AwaitingOperationStart && S->Execution==EPlantExecutionState::Paused && !S->RequestedRunning);
@@ -117,7 +118,7 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
    if(Supply||Id==TEXT("weigher")||Id==TEXT("receiver"))
     Child(M,TEXT("flow"),Metric(E.HopperFlow.Value,TEXT("m3/s"),Validity(E.HopperFlow.Validity),E.HopperFlowRoute,TEXT("계산 이송 유량")));
    if(Id==TEXT("receiver")&&S->ReceiverAssistFitted){
-    Child(M,TEXT("discharge_air"),Metric(S->ReceiverDischargeFlowM3s,TEXT("m3/s"),Status,FString(),TEXT("혼합기 배출 보조 공기")));
+    Child(M,TEXT("discharge_air"),Metric(S->ReceiverDischargeFlowM3s,TEXT("m3/s"),Discharge.FlowKnown?Status:(V==EPlantValueValidity::Valid?TEXT("unknown"):Status),FString(),TEXT("혼합기 배출 보조 공기")));
     Child(M,TEXT("vacuum_isolated"),Metric(S->ReceiverVacuumIsolated?1.:0.,TEXT("bool"),Status,FString(),TEXT("상부 진공관 차단")));
     Child(M,TEXT("vacuum_active"),Metric(S->ReceiverVacuumActive?1.:0.,TEXT("bool"),Status,FString(),TEXT("진공 이젝터 작동")));
    }
@@ -127,6 +128,11 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
     const int32 Index=Supply?I:S->RequestedSuppliers.Num()+(Id==TEXT("receiver")?1:0);
     Text(Q,TEXT("valve_caption"),V==EPlantValueValidity::Valid?ProcessOperatingReadout::Valve(*S,Index):FString(TEXT("현재 위치 미확인")));
    }
+   if(Id==TEXT("receiver")){
+    Text(Q,TEXT("valve_caption"),Discharge.ValvePosition);
+    Text(Q,TEXT("discharge_air_caption"),Discharge.Air);
+   }
+   if(Id==TEXT("mixer"))Text(Q,TEXT("feed_arrival_caption"),Discharge.Arrival);
    if(Id==TEXT("receiver")&&S->ReceiverInletUnrated)Text(Q,TEXT("inlet_notice"),TEXT("BV122 · 구동 사양 미설정 · WH-101 출구 열기 보류"));
    if(!ValvePosition.IsEmpty())Text(Q,TEXT("valve_position"),ValvePosition);
    if(E.MeteredClosing&&ValvePosition==TEXT("closing"))Q->SetBoolField(TEXT("metered_closing"),true);

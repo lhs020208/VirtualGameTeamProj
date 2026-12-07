@@ -186,6 +186,10 @@ struct FPlantWeighingReport
  double Seconds=-1, ArrivedKg=0, LoadSeconds=-1, LoadKg=0;
  int32 ArrivedCount=-1;
  bool AwaitingStability=false, Rejected=false;
+ // Observations for this weighing capture; never used by cutoff or admission.
+ int32 EverArrived=INDEX_NONE, HopperParticles=INDEX_NONE;
+ double EverKg=0,HopperKg=0,DecisionSeconds=-1;
+ FString DecisionReason,DepartedLocations;
  FPlantDoseGateReport Outlet, Inlet;
 };
 
@@ -381,10 +385,45 @@ struct FPlantValveActuatorSnapshot {
  UPROPERTY(BlueprintReadOnly) bool Tripped=false;
 };
 
+// Worker evidence. Negative times denote events which have not been observed.
+USTRUCT(BlueprintType)
+struct FPlantExceptionSnapshot
+{
+ GENERATED_BODY()
+ UPROPERTY(BlueprintReadOnly) FGuid BatchId;
+ UPROPERTY(BlueprintReadOnly) int64 Epoch=-1;
+ UPROPERTY(BlueprintReadOnly) int64 RecipeRevision=0;
+ UPROPERTY(BlueprintReadOnly) FString Kind;
+ UPROPERTY(BlueprintReadOnly) FString Target;
+ UPROPERTY(BlueprintReadOnly) int32 Supplier=INDEX_NONE;
+ UPROPERTY(BlueprintReadOnly) int32 Threshold=0;
+ UPROPERTY(BlueprintReadOnly) double DurationSeconds=0;
+ UPROPERTY(BlueprintReadOnly) double PressurePa=0;
+ UPROPERTY(BlueprintReadOnly) FString Status;
+ UPROPERTY(BlueprintReadOnly) int64 Capture=0;
+ UPROPERTY(BlueprintReadOnly) TArray<int32> TriggerIds;
+ UPROPERTY(BlueprintReadOnly) int32 ObservedArrivals=INDEX_NONE;
+ UPROPERTY(BlueprintReadOnly) int32 EverAtTrigger=INDEX_NONE;
+ UPROPERTY(BlueprintReadOnly) double TriggerSeconds=-1;
+ UPROPERTY(BlueprintReadOnly) double FirstChangeSeconds=-1;
+ UPROPERTY(BlueprintReadOnly) double FirstChangeValue=0;
+ UPROPERTY(BlueprintReadOnly) double RequestedAtTrigger=0;
+ UPROPERTY(BlueprintReadOnly) double ObservedAtTrigger=0;
+ UPROPERTY(BlueprintReadOnly) double EndSeconds=-1;
+ UPROPERTY(BlueprintReadOnly) double Requested=0;
+ UPROPERTY(BlueprintReadOnly) double Observed=0;
+ UPROPERTY(BlueprintReadOnly) bool ReadingValid=false;
+ UPROPERTY(BlueprintReadOnly) FString EndReason;
+};
+
 USTRUCT(BlueprintType)
 struct FPlantSimulationSnapshot
 {
     GENERATED_BODY()
+    FString InitialParticleLayout;
+    UPROPERTY(BlueprintReadOnly) FPlantExceptionSnapshot ExceptionTest;
+    UPROPERTY(BlueprintReadOnly) bool PressureExceptionSupported=false;
+    UPROPERTY(BlueprintReadOnly) bool ValveExceptionSupported=false;
     // Bits correspond to runtime valve order. Only set by an actual clearance refusal.
     uint32 ClosureGuardMask=0;
     UPROPERTY(BlueprintReadOnly) bool EquipmentOnly=false;
@@ -462,6 +501,8 @@ struct FPlantSimulationSnapshot
     UPROPERTY(BlueprintReadOnly) bool ReceiverAssistFitted=false;
     UPROPERTY(BlueprintReadOnly) bool ReceiverVacuumIsolated=false;
     UPROPERTY(BlueprintReadOnly) bool ReceiverVacuumActive=false;
+    // Request sampled by the worker with ReceiverDischargeFlowM3s.
+    UPROPERTY(BlueprintReadOnly) bool WorkerRequestedReceiverDischargeAir=false;
     UPROPERTY(BlueprintReadOnly) double ReceiverDischargeFlowM3s=0;
     UPROPERTY(BlueprintReadOnly) bool PressureControlEnabled = false;
     UPROPERTY(BlueprintReadOnly) TArray<double> RequestedSupplierPa;

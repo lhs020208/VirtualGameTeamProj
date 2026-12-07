@@ -4,7 +4,7 @@ import './charge.mjs';
 import {updateManual} from './manual.mjs';
 import {BrowserCursor,displayMetric,operatorNumber,operatorText} from './protocol.mjs';
 const $=id=>document.getElementById(id),cursor=new BrowserCursor();let packet=null,selected='receiver',unavailable='',controller=null,stopped=false,timer;
-const labels={discharge_air:'믹서 배출 보조 공기 유량',vacuum_isolated:'상부 진공관',vacuum_active:'진공 이젝터',target:'목표량',final:'확정 계량량',connector_mass:"선택 공급 연결부 잔량",connector_particles:"선택 공급 연결부 입자 수",valve_requested:'밸브 요청 상태',valve_applied:'밸브 실제 적용 상태',mass:'현재 모델 질량',load_cell:'가상 로드셀',particles:'현재 입자 수',initial_particles:'초기 장입 입자 수',pressure_requested:'호퍼 요청 압력',pressure_applied:'호퍼 적용 압력 설정',weigher_pressure_applied:'칭량호퍼 적용 압력 설정',valve_before:'밸브 직전 압력 · 모델 추정',valve_after:'밸브 직후 압력 · 모델 추정',valve_difference:'밸브 앞뒤 구간 차압 · 모델 추정 (직전 − 직후)',flow:'계산 이송 유량',purge_requested:'연결부 공기 요청',purge_applied:'연결부 공기 실제 적용',purge_pressure_requested:'연결부 공기 요청 압력',purge_pressure_applied:'연결부 공기 적용 압력',purge_flow:'하류 독립 공기 유량',rpm_target:'목표 RPM',rpm_applied:'계산 적용 RPM'};
+const labels={discharge_air:'배출 보조 공기 유량',vacuum_isolated:'상부 진공관',vacuum_active:'진공 이젝터',target:'목표량',final:'확정 계량량',connector_mass:"선택 공급 연결부 잔량",connector_particles:"선택 공급 연결부 입자 수",valve_requested:'밸브 요청 상태',valve_applied:'밸브 실제 적용 상태',mass:'현재 모델 질량',load_cell:'가상 로드셀',particles:'현재 입자 수',initial_particles:'초기 장입 입자 수',pressure_requested:'호퍼 요청 압력',pressure_applied:'호퍼 적용 압력 설정',weigher_pressure_applied:'칭량호퍼 적용 압력 설정',valve_before:'밸브 직전 압력 · 모델 추정',valve_after:'밸브 직후 압력 · 모델 추정',valve_difference:'밸브 앞뒤 구간 차압 · 모델 추정 (직전 − 직후)',flow:'계산 이송 유량',purge_requested:'연결부 공기 요청',purge_applied:'연결부 공기 실제 적용',purge_pressure_requested:'연결부 공기 요청 압력',purge_pressure_applied:'연결부 공기 적용 압력',purge_flow:'하류 독립 공기 유량',rpm_target:'목표 RPM',rpm_applied:'계산 적용 RPM'};
 const unknown={value:null,unit:'kg',validity:'unknown',source:'모델 계산값',reason:'확정 상태 수신 대기'};
 const blank=()=>[...Array.from({length:6},(_,i)=>({id:`supply-${String.fromCharCode(97+i)}`,kind:'supplier',label:`공급 ${String.fromCharCode(65+i)}`,metrics:{mass:unknown}})),...['weigher','receiver','mixer'].map((kind,i)=>({id:kind,kind,label:['칭량호퍼 WH101','수취호퍼 RH-201','혼합기 MX-301'][i],metrics:{mass:unknown}}))];
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;}
@@ -104,6 +104,36 @@ function refreshNumericPreviews(){
   wrap.classList.toggle('shortened',!!value&&value!==raw);
  }
 }
+let lastTrial;
+function renderTrial(s){
+ const env=packet?.envelope,w=env?.control?.batch_workflow,v=w?.trial_view;
+ const fresh=packet?.connection?.status==='connected'&&!unavailableReading();
+ const bound=packet?.connection?.status==='connected'&&s;
+ if(lastTrial&&bound&&(lastTrial.run!==env.run_id||lastTrial.view.epoch!==s.epoch||
+    (w&&lastTrial.view.batch_id!==w.batch_id)))lastTrial=null;
+ const matched=v&&s&&v.epoch===s.epoch&&v.sequence===s.sequence&&v.batch_id===w.batch_id&&
+    Number.isFinite(v.sim_s)&&Array.isArray(v.labels)&&Array.isArray(v.result)&&Array.isArray(v.normal)&&
+    v.labels.length===v.result.length&&(v.normal.length===0||v.normal.length===v.result.length);
+ const live=fresh&&matched;
+ // A reload can receive the relay's last publication while the producer is offline.
+ if(matched&&(live||!lastTrial))lastTrial={run:env.run_id,view:v};
+ const h=lastTrial?.view;
+ $('trial-headline').hidden=!h;
+ const focus=h&&[h.equipment,'weigher','supply-'+'abcdef'[h.supplier]].includes(selected);
+ $('trial-details').hidden=!focus;
+ if(!h)return;
+ const last='현재 상태 미확인 · 마지막 관측 '+operatorNumber(h.sim_s)+' 해석초';
+ $('trial-headline').textContent=live?h.headline:last;
+ if(!focus)return;
+ $('trial-info').textContent=live?h.details:last;
+ $('trial-events').textContent=h.timeline;
+ $('trial-proof').textContent=h.proof;
+ $('trial-compare-note').textContent=h.comparison_note;
+ const comparison=h.normal.length>0;
+ const row=(tag,values)=>{const r=el('tr');for(const value of values)r.append(el(tag,'',value));return r;};
+ $('trial-columns').replaceChildren(row('th',['계량 결과',...(comparison?['정상 실행']:[]),h.mode==='exception'?'예외 실행':'정상 실행']));
+ $('trial-rows').replaceChildren(...h.labels.map((label,i)=>row('td',[label,...(comparison?[h.normal[i]]:[]),h.result[i]])));
+}
 function render(){
  const s=packet?.envelope?.snapshot,old=!!unavailable||packet?.data_stale||s?.validity==='stale';document.body.classList.toggle('data-old',!!s&&old);
  $('mock-badge').hidden=!packet?.mock;
@@ -127,7 +157,7 @@ function render(){
  if(error&&connected&&!old){title=s?.error||s?.validity==='error'||s?.execution==='fault'?'계산 오류':'현재 차단 사유';action=error;}
  $('notice').className='notice '+(error&&!old?'fault':old||cs==='ambiguous'?'warn':connected?'live':'');$('notice-title').textContent=title;$('notice-action').textContent=action;
  renderWarnings();
- const eq=s?.equipment??blank();if(!eq.some(e=>e.id===selected))selected=eq[0]?.id;renderDiagram(eq);renderDetail(eq.find(e=>e.id===selected),s);updateManual(packet,selected,unavailable);
+ const eq=s?.equipment??blank();if(!eq.some(e=>e.id===selected))selected=eq[0]?.id;renderDiagram(eq);renderDetail(eq.find(e=>e.id===selected),s);renderTrial(s);updateManual(packet,selected,unavailable);
  $('regions').replaceChildren(...(s?.regions??[{id:'transfer-pipe',label:'칭량–수취 배관',metrics:{mass:unknown}}]).map(r=>{const d=el('div','region');d.append(el('span','',r.label),el('strong','',textValue(r.metrics.mass)));return d;}));
  const materials=s?.batch.materials??[];
  const lines=unavailableReading()?['WH-101 계량 결과 미확인']:materials.map(m=>m.weighing_line).filter(Boolean);
@@ -140,6 +170,17 @@ function render(){
   const node=$(id);if(!node)continue;const compact=operatorText(node.textContent);if(node.textContent!==compact)node.textContent=compact;
  }
  const hb=packet?.connection.heartbeat_age_ms;$('transport-note').textContent=unavailable?'로컬 연결 재시도 중':packet?`로컬 조회 정상 · ${hb===null?'언리얼 하트비트 대기':`마지막 하트비트 ${operatorNumber(hb/1000)}초 전`}`:'로컬 서버 조회 준비 중';
+}
+function intervention(id){
+ return !unavailableReading()&&packet?.connection?.status==='connected'?packet.envelope.control?.manual_interventions?.[id]:null;
+}
+function showInterventions(card,ids){
+ const lines=ids.map(id=>intervention(id)?.card).filter(Boolean);
+ const prior=card.querySelector('.intervention');
+ if(!lines.length){prior?.remove();return;}
+ const row=prior??el('div','intervention');
+ row.textContent=lines.join('\n');
+ if(!prior)card.append(row);
 }
 function renderSuppliers(suppliers,eq){
  const grid=$('supplier-cards');
@@ -166,6 +207,7 @@ function renderSuppliers(suppliers,eq){
   };
   card.replaceChildren(el('div','device-name',e.label),reading,
    valveRow(letter+' 출구(V101'+letter+')',e),valveRow('칭량 '+letter+' 입구(V102'+letter+')',inlet));
+  showInterventions(card,[e.id,inlet?.id]);
   card.onclick=()=>{selected=e.id;render();};
   return card;
  });
@@ -177,10 +219,16 @@ function renderDiagram(eq){
  const width=container.clientWidth;
  renderSuppliers(sup,eq);
  // The pipe canvas begins below the tallest supply card, including wrapped labels.
- const compact=innerWidth<=1350,H=compact?248:310,bar=32,hy=compact?58:70,hh=compact?84:108,my=compact?164:212,mh=compact?64:78;
+ const compact=innerWidth<=1350,bar=32,hy=compact?58:70,hh=(compact?84:108)+44*Math.max(0,...[["weigher"],["receiver","receiver-inlet"]].map(ids=>ids.reduce((n,id)=>n+(intervention(id)?.card?.split("\n").length??0),0))),my=hy+hh+56,mh=compact?88:100,H=my+mh+12;
  $('diagram-routes').style.height=H+'px';
  const svg=$('pipes');svg.style.height=H+'px';svg.setAttribute('viewBox',`0 0 ${width} ${H}`);svg.setAttribute('preserveAspectRatio','none');
  const wx=width*.29,rx=width*.76,cardWidth=Math.min(174,width*.24),positions=new Map();let lines=[];
+ const receiver=eq.find(e=>e.kind==='receiver');
+ const current=packet?.connection.status==='connected'&&!unavailableReading();
+ const route=$('receiver-mixer-route');
+ Object.assign(route.style,{right:(width-rx+12)+'px',top:(hy+hh+4)+'px'});
+ $('receiver-outlet-position').textContent='BV272 '+((current&&receiver?.valve_caption)||'현재 위치 미확인');
+ $('receiver-air-state').textContent=(current&&receiver?.discharge_air_caption)||'배출 공압 미확인';
  const supplyX=new Map(sup.map((e,i)=>[e.id,(i+.5)*width/sup.length]));
  for(const x of supplyX.values())lines.push(`M ${x} 0 V ${bar}`);
  if(sup.length){lines.push(`M ${width/(2*sup.length)} ${bar} H ${width-width/(2*sup.length)}`,`M ${wx} ${bar} V ${hy}`);}
@@ -206,19 +254,33 @@ function renderDiagram(eq){
  }
  const missing=unavailableReading();
  const v=missing?{text:missing,unit:''}:show(e.kind==='mixer'?e.metrics.rpm_applied:e.kind==='weigher'&&e.metrics.load_cell?.validity==='valid'?e.metrics.load_cell:e.metrics.mass,e.kind==='weigher'&&e.metrics.load_cell?.validity==='valid'?'load_cell':undefined),value=el('div','device-data',(e.kind==='weigher'?(e.metrics.load_cell?.validity==='valid'?'로드셀 ':'모델 '):'')+v.text);value.append(el('small','',v.unit));const name=b.querySelector('.device-name')??el('div','device-name');name.textContent=e.label;const oldValue=b.querySelector('.device-data');if(oldValue)oldValue.replaceChildren(...value.childNodes);else b.append(value);if(!name.parentElement)b.prepend(name);
- if(e.kind!=='mixer'){const caption=valveCaption(e),open=['열림','열림 확인','완전 열림'].includes(caption);
+ if(e.kind==='mixer'){
+  const arrival=b.querySelector('.feed-arrival')??el('div','feed-arrival');
+  arrival.textContent='이번 이송 도착량 '+((current&&e.feed_arrival_caption)||'미확인');
+  if(!arrival.parentElement)b.append(arrival);
+ }
+ if(e.kind==='receiver'&&!missing&&e.metrics.particles?.validity==='valid'){
+  const count=b.querySelector('.device-state')??el('div','device-state');
+  count.textContent=e.metrics.particles.value+'개';
+  if(!count.parentElement)b.append(count);
+ }else if(e.kind==='receiver')b.querySelector('.device-state')?.remove();
+ if(e.kind==='weigher'){const caption=valveCaption(e),open=['열림','열림 확인','완전 열림'].includes(caption);
  const state=b.querySelector('.device-state')??el('div','device-state');state.className='device-state'+(open?' is-open':'');state.replaceChildren(el('i','dot '+(open?'live':caption==='닫힘'?'closed':'uncertain')),document.createTextNode(caption));if(!missing&&e.kind==='weigher'&&e.metrics.particles?.validity==='valid')state.append(document.createTextNode(' · '+e.metrics.particles.value+'개'));else if(!missing&&e.metrics.particles?.validity==='valid'&&e.metrics.particles.value>0&&e.metrics.mass?.value>0&&e.metrics.mass.value<.00001)state.append(document.createTextNode(` · ${e.metrics.particles.value}개 남음`));b.append(state);}
+ if(e.kind==='weigher'||e.kind==='receiver')showInterventions(b,e.kind==='weigher'?[e.id]:[e.id,'receiver-inlet']);
  b.onclick=()=>{selected=e.id;render();};return b;});
  if(nodes.length!==$('equipment').children.length||nodes.some((n,i)=>n!==$('equipment').children[i]))$('equipment').replaceChildren(...nodes);if(focused)nodes.find(n=>n.dataset.equipment===focused)?.focus({preventScroll:true});
 }
 function renderDetail(e,s){
  $('detail-title').textContent=e?.label??'장비 상세';
  const stale=unavailable||packet?.data_stale||s?.validity!=='valid';
+ const operator=$('intervention-detail');
+ operator.textContent=intervention(e?.id)?.detail??'';
+ operator.hidden=!operator.textContent;
  const detail=$('warning-detail');
  const selectedWarnings=currentWarnings().filter(w=>w.equipment===e?.id);
  detail.hidden=!selectedWarnings.length;
  detail.textContent=selectedWarnings.map(w=>(unavailableReading()?'마지막 확인 · ':'')+w.label+' · '+w.observation+
-  (w.diagnostic?' · '+w.diagnostic:'')).join('\n');
+  (w.diagnostic?' · '+w.diagnostic:'')+(Number.isFinite(w.first_seconds)?' · 최초 '+operatorNumber(w.first_seconds)+' 해석초 · '+w.occurrence:'')).join('\n');
  const route=$('hopper-pressure-route');
  route.hidden=!(e?.kind==='supplier'||e?.id==='weigher'||e?.id==='receiver');
  const routes=packet?.connection.status==='connected'&&!unavailableReading()?packet.envelope?.control?.batch_workflow?.hopper_pressure_routes:null;
@@ -231,8 +293,10 @@ function renderDetail(e,s){
  if(s?.batch?.dose_detail&&(e?.id==='weigher'||e?.id===s.batch.dose_supplier))notes.push(s.batch.dose_detail);
  $('weighing-audit').hidden=!(e?.id==='weigher'||e?.kind==='supplier');
  dose.textContent=unavailableReading()||!notes.length?'계량 상세 미확인':notes.join('\n');
- headline.hidden=e?.kind!=='supplier'&&e?.kind!=='mixer';
- if(e?.kind==='mixer'){
+ headline.hidden=!['supplier','mixer','receiver'].includes(e?.kind);
+ if(e?.kind==='receiver'){
+  headline.textContent=(!unavailableReading()&&packet?.connection.status==='connected'&&e.discharge_air_caption)||'배출 공압 미확인';
+ }else if(e?.kind==='mixer'){
   headline.textContent='목표 '+driveReading(e.metrics,'rpm_target')+' · 실제 '+driveReading(e.metrics,'rpm_applied');
  }else if(!headline.hidden){
   const stage=s?.batch?.label||s?.batch?.stage||'시작 전';
@@ -243,6 +307,7 @@ function renderDetail(e,s){
  const rows=Object.entries(e?.metrics??{}).filter(([k])=>!(k in valveDriveFields || k in mixerDriveFields || k==='rpm_target' || k==='rpm_applied')).map(([k,m])=>{const d=previous.get(k)??el('div','metric');d.dataset.metric=k;const v=unavailableReading()?{text:k==='pressure_applied'?'압력 적용 미확인':'미확인',unit:''}:show(m,k),dt=d.querySelector('dt')??el('dt'),dd=d.querySelector('dd')??el('dd');dt.textContent=labels[k]??k;dd.className=m.validity==='valid'?'':'uncertain-text';dd.replaceChildren(document.createTextNode(v.text),el('small','',v.unit));if(!dt.parentElement)d.append(dt,dd);let reason=d.querySelector('p');if(m.reason&&!unavailableReading()){if(!reason){reason=el('p');d.append(reason);}reason.textContent=m.reason;}else reason?.remove();return d;});
  if(rows.length!==$('detail-values').children.length||rows.some((n,i)=>n!==$('detail-values').children[i]))$('detail-values').replaceChildren(...rows);
  const env=packet?.envelope,identity={레벨:env?.level??'미연결',Actor:env?.actor??'미연결','실제 Actor 경로':s?.actual_actor_path??'미확인','실행 ID':env?.run_id??'미확인','초기화 세대':s?.epoch??'미확인','스냅샷 순서':s?.sequence??'미확인','데이터 유효성':s?.validity??'미확인'};
+ $('intervention-history').textContent=(env?.control?.manual_intervention_history??[]).join('\n');
  $('warning-history').textContent=(env?.control?.operator_warning_history??[]).join('\n');
  $('identity').replaceChildren(...Object.entries(identity).map(([k,v])=>{const d=el('div');d.append(el('dt','',k),el('dd','',v));return d;}));
 }

@@ -19,7 +19,30 @@ export async function sendCommand(kind,equipment,value,unit,extra={}){
  const r={request_id:c.request_id,command:c,status:'queued',message:'요청 중 · 서버 접수 확인 전'};records.set(c.request_id,r);remember();render();
  try{Object.assign(r,await api('command',c));error='';}catch(e){r.status=e.httpStatus?'rejected':'unknown';r.message=e.message+(e.httpStatus?' · 서버 거부 확인':' · 결과 조회 필요, 자동 재전송 없음');}remember();render();return r;
 }
-function button(text,e,k,v,u){const wrap=make('div'),b=make('button',text),why=make('p');b.type='button';b.dataset.command=k;b.dataset.value=String(v);wrap.className='manual-action';why.className='action-reason';b.onclick=()=>sendCommand(k,e,v,u);wrap.append(b,why);return {wrap,b,why,update(){const r=reason(e,k,v);b.disabled=!!r;why.textContent=r;}};}
+function button(text,e,k,v,u){
+ const wrap=make('div'),b=make('button',text),why=make('p');
+ b.type='button';b.dataset.command=k;b.dataset.value=String(v);
+ wrap.className='manual-action';why.className='action-reason';
+ b.onclick=()=>sendCommand(k,e,v,u);wrap.append(b,why);
+ const vtOpen=e==='weigher'&&k==='valve'&&v===1;
+ const airStart=e==='receiver'&&k==='receiver_discharge_air'&&v===1;
+ return {wrap,b,why,update(){
+  const blocked=reason(e,k,v);
+  b.disabled=!!blocked;why.textContent=blocked;
+  if(!vtOpen&&!airStart)return;
+
+  const env=packet?.envelope;
+  if(unavailable||!session||packet?.connection?.status!=='connected'||packet.data_stale||env?.snapshot?.validity!=='valid')return;
+  const action=env.control?.actions?.find(a=>a.equipment===e&&a.kind===k&&a.value===v);
+  if(!action?.operator_guide)return;
+  if(env.control.web_read_only||!state?.owns){
+   if(vtOpen&&env.snapshot.batch?.active)why.textContent=blocked+' · '+action.operator_guide;
+   return;
+  }
+  why.textContent=action.operator_guide;
+  if(airStart&&action.start_requested)b.disabled=true;
+ }};
+}
 const controls=[];
 const pressureDrafts=new Map();
 let draftContext='';
@@ -99,13 +122,15 @@ function mixSpeed(scope){
  box.append(label,summary,row,apply,feedback);controls.push({update});return box;
 }
 function appendValve(root,id){
- const group=make('section'),caption=make('p'),title=make('h4');
+ const group=make('section'),caption=make('p'),intervention=make('p'),title=make('h4');
  const controlsForValve=[button('열기',id,'valve',1,'bool'),button('닫기',id,'valve',0,'bool')];
  function update(){
   const device=packet?.envelope?.snapshot?.equipment.find(item=>item.id===id);
   title.textContent=device?.valve_name??device?.label??'밸브';
   const fresh=!unavailable&&!packet?.data_stale&&packet?.connection.status==='connected'&&packet?.envelope?.snapshot?.validity==='valid';
   caption.textContent=(fresh&&device?.valve_caption)||'현재 위치 미확인';
+  intervention.textContent=(fresh&&selected!==id&&packet.envelope.control?.manual_interventions?.[id]?.detail)||'';
+  intervention.hidden=!intervention.textContent;
   for(const control of controlsForValve)control.update();
   const last=[...records.values()].reverse().find(r=>r.command?.kind==='valve'&&r.command.equipment===id&&
    r.command.run_id===packet?.envelope?.run_id&&r.command.epoch===packet?.envelope?.snapshot?.epoch);
@@ -115,7 +140,7 @@ function appendValve(root,id){
    if(last.message&&['failed','rejected','unknown'].includes(last.status))caption.textContent+=' · '+last.message;
   }
  }
- group.append(title,caption,...controlsForValve.map(c=>c.wrap));root.append(group);
+ group.append(title,caption,intervention,...controlsForValve.map(c=>c.wrap));root.append(group);
  controls.push({update});
 }
 function buildDetail(){const root=$('manual-detail');const env=packet?.envelope,mix=selected==='mixer'&&env?.snapshot?.batch?.active?env.control?.mix_rpm:null;

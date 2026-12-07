@@ -160,6 +160,8 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,double Q,
     if(Isolated&&BodyCount==Sent.Num()&&!B.ConnectorCount&&!MatchesTarget){
         Fault=true;Reason=FString::Printf(TEXT("실제 WH-101 계량 목표 이탈 · %d개 / %.9f g · 목표 %d개 / %.9f g"),
             BodyCount,BodyKg*1000,Scope.FullStock?B.InitialCount:Scope.Count,(Scope.FullStock?B.InitialKg:Scope.Kg)*1000);
+        Report.DecisionSeconds=Now;Report.DecisionReason=Reason;
+        if(Report.Seconds!=Now)Report.HopperParticles=INDEX_NONE;
         Report.Rejected=true;Report.Capture=Scope.Capture;Report.Seconds=Now;Report.ArrivedCount=BodyCount;Report.ArrivedKg=BodyKg;
         UE_LOG(LogTemp,Warning,TEXT("V102_TARGET_MISS capture=%lld source=%d sim=%.9f ids=[%s] %s"),Scope.Capture,I,Now,*Ids(Passed),*Reason);
         return;

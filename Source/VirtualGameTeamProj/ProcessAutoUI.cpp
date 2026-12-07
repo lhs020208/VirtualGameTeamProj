@@ -4,12 +4,23 @@
 #include "ProcessOperatingReadout.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/Button.h"
+#include "Components/ComboBoxString.h"
 #include "Components/TextBlock.h"
 #include "HAL/PlatformTime.h"
 
+bool UProcessControlUI::ExceptionRunSelected() const
+{
+ auto* W=Widget.Get();
+ auto* Modes=W?Cast<UComboBoxString>(W->GetWidgetFromName(TEXT("RecipeExecutionMode"))):nullptr;
+ return Modes&&Modes->GetSelectedIndex()==1;
+}
+void UProcessControlUI::RecipeExecutionModeChanged(FString,ESelectInfo::Type)
+{
+ ExceptionStartFeedback.Reset();Refresh();
+}
 void UProcessControlUI::StartAutomaticA()
 {
- if(Is3D())return;if(auto* S=Service.Get()){S->StartAutomaticA();Refresh();}
+ if(Is3D())return;if(auto* S=Service.Get()){ExceptionStartFeedback.Reset();S->StartRecipeExecution(ExceptionRunSelected()?TEXT("exception"):TEXT("normal"),ReviewedExecutionRevision,ExceptionStartFeedback);Refresh();}
 }
 void UProcessControlUI::CheckBatchRecovery(){if(!Is3D())if(auto* S=Service.Get()){S->CheckAutomaticBatch();RememberRecoveryCheck();Refresh();}}
 void UProcessControlUI::ResumeBatchRecovery(){if(!Is3D()&&RecoveryCheckCurrent())if(auto* S=Service.Get()){S->ResumeAutomaticBatch();Refresh();}}
@@ -25,7 +36,9 @@ void UProcessControlUI::RefreshAutomatic()
  }
 
  if(auto* B=Cast<UButton>(W->GetWidgetFromName(TEXT("AutoStartA")))){
-  const FString Why=S->AutoRun.CanStart(S->State,FPlatformTime::Seconds());
+  if(ReviewedExecutionRevision!=S->RecipeRevision)ExceptionStartFeedback.Reset();
+  ReviewedExecutionRevision=S->RecipeRevision;
+  const FString Why=ExceptionRunSelected()?S->ExceptionStartReason():S->AutoRun.CanStart(S->State,FPlatformTime::Seconds());
   B->SetVisibility(Snapshot.SupplyABatch.Supported&&!Is3D()?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
   B->SetIsEnabled(!Is3D()&&Why.IsEmpty());B->SetToolTipText(FText::FromString(Why));
  }

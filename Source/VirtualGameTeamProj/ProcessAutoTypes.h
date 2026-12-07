@@ -168,6 +168,8 @@ struct FProcessAutoSnapshot
  UPROPERTY(BlueprintReadOnly) FString RecipeMaterialA;
  UPROPERTY(BlueprintReadOnly) FString RecipeMaterialB;
  UPROPERTY(BlueprintReadOnly) FString RecipeMaterialC;
+ UPROPERTY(BlueprintReadOnly) FString ExecutionMode;
+ UPROPERTY(BlueprintReadOnly) int64 ExecutionRecipeRevision=0;
  UPROPERTY(BlueprintReadOnly) FString LockedRecipeJson;
  UPROPERTY(BlueprintReadOnly) TArray<double> LockedSupplierFeedPa;
  UPROPERTY(BlueprintReadOnly) FGuid PressureStageToken;

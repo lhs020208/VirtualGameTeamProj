@@ -76,6 +76,13 @@ FString ProcessOperatingReadout::HopperPressures(const FString& Equipment,const 
   const bool Supply=I!=INDEX_NONE;
   const double Sender=Supply?(Sources.IsValidIndex(I)?Sources[I]:Feed.X):Transfer.Y;
   Lines.Add(TEXT("레시피 목표 · ")+PressurePair(I,Sender/1000.,(Supply?Feed.Y:Transfer.Z)/1000.,false));
+  const double RequestedFrom=Fresh?(Supply?S.SupplierPressure(I,false):S.RequestedGaugePressurePa.Y)/1000.:Unknown;
+  const double RequestedTo=Fresh?(Supply?S.RequestedGaugePressurePa.Y:S.RequestedGaugePressurePa.Z)/1000.:Unknown;
+  auto RequestValue=[](double KPa)->FString{
+   if(!FMath::IsFinite(KPa))return TEXT("미확인");
+   return FString(KPa>0?TEXT("+"):TEXT(""))+ProcessDisplay::Number(KPa)+TEXT(" kPa(g)");
+  };
+  Lines.Add(TEXT("현재 유효 요청 · ")+RequestValue(RequestedFrom)+TEXT(" → ")+RequestValue(RequestedTo));
   const double From=Applied?(Supply?S.SupplierPressure(I,true):S.AppliedGaugePressurePa.Y)/1000.:Unknown;
   const double To=Applied?(Supply?S.AppliedGaugePressurePa.Y:S.AppliedGaugePressurePa.Z)/1000.:Unknown;
   double Flow=Unknown;
@@ -110,6 +117,98 @@ FString ProcessOperatingReadout::Valve(const FPlantSimulationSnapshot& S,int32 I
  }
  const bool Open=I<Suppliers?(S.AppliedSupplierMask&(1<<I))!=0:I==Suppliers?S.AppliedHopperOpen:S.AppliedReceiverOpen;
  return Open?TEXT("열림"):TEXT("닫힘");
+}
+
+namespace {
+FString AutomaticVTGuide(const FProcessControlMachine& M,const FProcessAutoSnapshot& Run)
+{
+ const auto& S=M.Snapshot;
+ const int32 VT=S.RequestedSuppliers.Num();
+ switch(Run.Stage){
+ case Stage::OpenFeedInlet:case Stage::OpenA:case Stage::Feeding:case Stage::CloseA:
+  return TEXT("원료 공급 완료 대기");
+ case Stage::OpenReceiverInlet:
+  if(!S.IsInletOpen(6))return TEXT("RH-201 입구 BV122 열림 확인 대기 · ")+ProcessOperatingReadout::Valve(S,VT+2+6);
+  return TEXT("RH-201 입구 BV122 열림 확인 · VT 개방 순서 대기");
+ case Stage::OpenWeigher:{
+  if(S.InletCount==7&&!S.IsInletOpen(6))return TEXT("RH-201 입구 BV122 열림 확인 대기");
+  const auto* Request=M.History.Find(Run.PendingRequest);
+  const auto& Prep=S.FeedPreparation;
+  if(Request&&Request->PreparedOpening&&Request->Revision>0&&Request->Revision==Prep.RequestRevision&&
+     Prep.State!=EPlantFeedPreparationState::Idle&&Prep.State!=EPlantFeedPreparationState::Opened&&
+     Prep.State!=EPlantFeedPreparationState::Ready&&!Prep.Reason.IsEmpty())
+   return ProcessDisplay::CompactText(Prep.Reason);
+  if(!S.RequestedHopperOpen)return TEXT("VT 열기 요청 대기");
+  return TEXT("VT ")+ProcessOperatingReadout::Valve(S,VT);
+ }
+ case Stage::Transferring:case Stage::CloseWeigher:
+  return TEXT("VT ")+ProcessOperatingReadout::Valve(S,VT)+TEXT(" · ")+FProcessAutoRun::StageText(Run.Stage);
+ default:return FProcessAutoRun::StageText(Run.Stage);
+ }
+}
+}
+
+FString ProcessOperatingReadout::ManualStartGuide(const FProcessControlMachine& M,const FProcessAutoSnapshot& Run,
+ EProcessCommand Command,double Now)
+{
+ const auto& S=M.Snapshot;
+ const bool VT=Command==EProcessCommand::Valve;
+ const FString Id=VT?TEXT("weigher"):TEXT("receiver");
+ if(!M.Connected)return TEXT("설비 연결을 확인하세요.");
+ if(S.Validity==EPlantValueValidity::Error||S.Execution==EPlantExecutionState::Fault||!S.Error.IsEmpty())
+  return TEXT("해석 오류 · 작업자 상태를 확인하세요.");
+ if(!M.Fresh(Now))return TEXT("현재 상태 미확인 · 최신 작업자 응답을 기다리세요.");
+ if(M.IsStopping())return TEXT("전체 정지 진행 중 · 장비의 정지 응답을 기다리세요.");
+ if(Run.Active||M.AutomationActive){
+  if(VT&&Run.Active&&Run.Epoch==S.Epoch&&Run.Connection==M.Connection)
+   return TEXT("자동 운전 중 · 수동 열기 제한 · ")+AutomaticVTGuide(M,Run);
+  return TEXT("자동 배치 실행 중입니다. 수동 조치가 필요하면 전체 정지를 선택하세요.");
+ }
+ if(M.InStartupStandby())return TEXT("설정 대기 중입니다. 수동 운전 시작 후 장비를 조작하세요.");
+ if(!M.ManualGranted)return TEXT("수동 조작을 위해 전체 정지 완료를 먼저 확인하세요.");
+ if(S.Execution==EPlantExecutionState::Paused)return TEXT("계산이 일시정지돼 있습니다. 계산만 재개한 뒤 조작하세요.");
+ if(S.Execution!=EPlantExecutionState::Running||!S.RequestedRunning)return TEXT("계산 실행 상태가 확인될 때까지 기다리세요.");
+
+ const FString Block=M.UnavailableReason(Id,Command,1,Now);
+ if(!VT&&S.RequestedReceiverDischargeAir&&PlantControl::ReceiverAirStartReason(S).IsEmpty()){
+  const auto Reading=ReceiverDischarge(S,true);
+  if(Reading.FlowKnown&&S.ReceiverDischargeFlowM3s>0)return Reading.Air;
+  return TEXT("배출 공압 시작 요청됨 · 작업자의 유량 확인을 기다리세요.");
+ }
+ if(!Block.IsEmpty())return Block;
+ if(VT&&S.ValveActuators.IsValidIndex(S.RequestedSuppliers.Num())&&S.ValveActuators[S.RequestedSuppliers.Num()].Tripped)
+  return TEXT("WH-101 출구 VT 과부하 정지 · 구동기 상태를 확인하세요.");
+ if(!VT)return TEXT("배출 공압 시작 가능");
+ if(S.RequestedHopperOpen)return TEXT("VT ")+Valve(S,S.RequestedSuppliers.Num());
+ return TEXT("수동 운전 · 원료 공급 중에도 VT 열기를 요청할 수 있습니다.");
+}
+
+ProcessOperatingReadout::FReceiverDischarge ProcessOperatingReadout::ReceiverDischarge(const FPlantSimulationSnapshot& S,bool Fresh)
+{
+ FReceiverDischarge Result;
+ if(!Fresh||S.Validity!=EPlantValueValidity::Valid||!S.Error.IsEmpty())return Result;
+
+ const int32 Outlet=S.RequestedSuppliers.Num()+1;
+ if(S.RequestedSuppliers.Num()>0&&S.ValveActuators.IsValidIndex(Outlet))
+  Result.ValvePosition=Valve(S,Outlet);
+
+ if(!S.ReceiverAssistFitted){
+  Result.Air=TEXT("배출 공압 미지원");
+  Result.Flow=TEXT("미지원");
+ }else if(S.AppliedPressureValid&&FMath::IsFinite(S.ReceiverDischargeFlowM3s)&&S.ReceiverDischargeFlowM3s>=0){
+  Result.FlowKnown=true;
+  Result.Flow=ProcessDisplay::Number(S.ReceiverDischargeFlowM3s*1000.)+TEXT(" L/s");
+  if(S.ReceiverDischargeFlowM3s>0)Result.Air=TEXT("배출 공압 작동 · ")+Result.Flow;
+  else Result.Air=S.WorkerRequestedReceiverDischargeAir?TEXT("배출 공압 대기"):TEXT("배출 공압 정지");
+ }
+
+ const auto& Feed=S.MixerFeed;
+ if(Feed.Supported&&Feed.Valid&&Feed.OpeningRevision>0&&Feed.StartedSimulationSeconds>=0&&
+    (Feed.State==EPlantTransferState::Moving||Feed.State==EPlantTransferState::Complete)&&
+    Feed.ObservedSimulationSeconds==S.PhysicalSeconds&&Feed.ObservedSimulationSeconds>=Feed.StartedSimulationSeconds&&
+    FMath::IsFinite(Feed.MixerKg)&&Feed.MixerKg>=0)
+  Result.Arrival=ProcessDisplay::Number(Feed.MixerKg*1000.)+TEXT(" g");
+ return Result;
 }
 
 namespace {

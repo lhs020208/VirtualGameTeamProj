@@ -1,5 +1,6 @@
 ﻿#include "ProcessControlTypes.h"
 #include "ProcessPlantBinding.h"
+#include "ProcessDisplay.h"
 
 int32 PlantControl::PressureTarget(const FString& Id)
 {
@@ -8,19 +9,57 @@ int32 PlantControl::PressureTarget(const FString& Id)
     if(Id==TEXT("receiver"))return 2;
     return INDEX_NONE;
 }
+namespace
+{
+FString PurgeStopGuidance(const FPlantSimulationSnapshot& S)
+{
+    for(int32 I=0;I<6;++I){
+        const auto& P=PlantPurgeFor(S,I);
+        if(!P.RequestedEnabled&&!P.AppliedEnabled)continue;
+        const FString Name=FString::Printf(TEXT("공급 %c 연결부 공기"),TCHAR('A'+I));
+        if(P.RequestedEnabled)return Name+TEXT("를 정지하세요.");
+        return Name+TEXT(" 정지 요청됨 · 실제 공기 차단을 기다리세요.");
+    }
+    return {};
+}
+
+FString AwaitValveEnd(const TCHAR* Name,const FPlantValveActuatorSnapshot& Valve,bool Opening)
+{
+    const bool Moving=Opening?Valve.AngularSpeedDegrees>0:Valve.AngularSpeedDegrees<0;
+    FString State=Moving?(Opening?TEXT("여는 중"):TEXT("닫는 중")):(Opening?TEXT("열기 요청됨"):TEXT("닫기 요청됨"));
+    if(Moving&&FMath::IsFinite(Valve.AngleDegrees))State+=TEXT(" · ")+ProcessDisplay::Number(Valve.AngleDegrees)+TEXT("°");
+    return FString(Name)+TEXT(" ")+State+(Opening?TEXT(" · 열림 확인을 기다리세요."):TEXT(" · 닫힘 확인을 기다리세요."));
+}
+}
+
 FString PlantControl::ReceiverAirStartReason(const FPlantSimulationSnapshot& S)
 {
     if(!S.ReceiverAssistFitted||!S.AppliedPressureValid)return TEXT("수취부 배출 공압의 적용 상태를 확인하세요.");
     if(!S.RequestedRunning||S.Execution!=EPlantExecutionState::Running)return TEXT("수동 운전을 시작한 뒤 분사할 수 있습니다.");
-    if(S.RequestedGaugePressurePa.Z!=0||S.AppliedGaugePressurePa.Z!=0||S.ReceiverVacuumActive||!S.ReceiverVacuumIsolated)
-        return TEXT("수취 흡입 압력을 0 kPa(g)로 설정하고 상부 진공관 차단을 확인하세요.");
+    if(S.RequestedGaugePressurePa.Z!=0)return TEXT("수취호퍼 흡입 압력을 0 kPa(g)로 적용하세요.");
+    if(S.AppliedGaugePressurePa.Z!=0||S.ReceiverVacuumActive||!S.ReceiverVacuumIsolated)
+        return TEXT("0 kPa(g) 요청됨 · 실제 압력과 상부 진공관 차단을 기다리세요.");
     const int32 WH=S.RequestedSuppliers.Num(), RH=WH+1;
-    if(!S.ValveActuators.IsValidIndex(RH)||S.ValveActuators[RH].Tripped||!S.ValveActuators[RH].Open||!S.RequestedReceiverOpen||!S.AppliedReceiverOpen)
-        return TEXT("수취 출구 밸브를 완전히 여세요.");
-    if(S.ValveActuators[WH].Tripped||!S.ValveActuators[WH].Closed||S.RequestedHopperOpen||S.AppliedHopperOpen)
-        return TEXT("칭량호퍼 출구 밸브를 완전히 닫으세요.");
-    if(AnyPlantPurge(S,[](const auto& P){return P.RequestedEnabled||P.AppliedEnabled;}))return TEXT("공급 연결부 공기를 먼저 정지하세요.");
-    return {};
+    if(!S.ValveActuators.IsValidIndex(RH))return TEXT("수취 출구 BV272 위치 미확인 · 작업자 응답을 기다리세요.");
+    const auto& Outlet=S.ValveActuators[RH];
+    if(Outlet.Tripped)return TEXT("수취 출구 BV272 과부하 정지 · 구동기 상태를 확인하세요.");
+    if(!Outlet.Open||!S.RequestedReceiverOpen||!S.AppliedReceiverOpen){
+        if(!S.RequestedReceiverOpen){
+            // An active connector purge also blocks opening BV272 itself.
+            const FString Purge=PurgeStopGuidance(S);
+            if(!Purge.IsEmpty())return Purge;
+            return TEXT("수취 출구 BV272를 여세요.");
+        }
+        return AwaitValveEnd(TEXT("BV272"),Outlet,true);
+    }
+    const auto& VT=S.ValveActuators[WH];
+    if(VT.Tripped)return TEXT("WH-101 출구 VT 과부하 정지 · 구동기 상태를 확인하세요.");
+    if(!VT.Closed||S.RequestedHopperOpen||S.AppliedHopperOpen){
+        if(S.RequestedHopperOpen)return TEXT("WH-101 출구 VT를 닫으세요.");
+        if(S.ClosureGuardMask&(1u<<WH))return TEXT("WH-101 출구 VT 닫힘 보호 중 · 개구의 입자가 빠져나가기를 기다리세요.");
+        return AwaitValveEnd(TEXT("WH-101 출구 VT"),VT,false);
+    }
+    return PurgeStopGuidance(S);
 }
 bool PlantControl::SamePressureTarget(const FString& A,const FString& B)
 {
@@ -131,7 +170,7 @@ FString FProcessControlMachine::UnavailableReason(const FString& Id, EProcessCom
             return TEXT("공급 밸브·칭량 출구의 실제 닫힘과 칭량보다 높은 연결부 공기 압력을 확인하세요.");
     }
     if(C==EProcessCommand::Valve&&V==1&&(Id!=TEXT("weigher")||!AutomationDispatch)&&(AnyPlantPurge(Snapshot,[](const auto& P){return P.RequestedEnabled||P.AppliedEnabled;})))
-        return TEXT("연결부 공기 정지 확인 후 다른 밸브를 여세요.");
+        return Id==TEXT("weigher")?PurgeStopGuidance(Snapshot):FString(TEXT("연결부 공기 정지 확인 후 다른 밸브를 여세요."));
     if(C==EProcessCommand::Pressure&&Id==TEXT("weigher")&&(AnyPlantPurge(Snapshot,[V](const auto& P){return P.RequestedEnabled&&V>=P.RequestedGaugePa;})))
         return TEXT("연결부 공기 압력이 칭량 압력보다 높아야 합니다. 공기 정지 후 변경하세요.");
     if(C == EProcessCommand::Valve && IsSupplier(Id) && !Snapshot.RequestedSuppliers.IsValidIndex(ProcessPlantBinding::SupplierIndex(Id)))
@@ -242,13 +281,13 @@ bool FProcessControlMachine::Matches(const FProcessCommandRecord& R) const
         if(Target==0&&R.IndividualPressure){
             const int32 Source=ProcessPlantBinding::SupplierIndex(R.EquipmentId);
             return Snapshot.AppliedPressureValid&&Snapshot.PressureAppliedRevision>=R.Revision&&
-                Snapshot.SupplierPressure(Source,false)==R.Value&&Snapshot.SupplierPressure(Source,true)==R.Value;
+                Snapshot.SupplierPressure(Source,false)==R.Value&&PlantControl::AppliedPressureMatches(Snapshot.SupplierPressure(Source,true),R.Value);
         }
         if(Target==0)for(int I=0;I<Snapshot.AppliedSupplierPa.Num();++I)
-            if(Snapshot.SupplierPressure(I,true)!=R.Value||Snapshot.SupplierPressure(I,false)!=R.Value)return false;
+            if(!PlantControl::AppliedPressureMatches(Snapshot.SupplierPressure(I,true),R.Value)||Snapshot.SupplierPressure(I,false)!=R.Value)return false;
         return Target!=INDEX_NONE&&Snapshot.PressureControlEnabled&&Snapshot.AppliedPressureValid&&
             Snapshot.PressureAppliedRevision>=R.Revision&&Snapshot.RequestedGaugePressurePa[Target]==R.Value&&
-            Snapshot.AppliedGaugePressurePa[Target]==R.Value;
+            PlantControl::AppliedPressureMatches(Snapshot.AppliedGaugePressurePa[Target],R.Value);
     }
     if (R.Command == EProcessCommand::Valve)
     {
@@ -534,6 +573,8 @@ void FProcessControlMachine::Observe(const FPlantSimulationSnapshot& State, doub
         if(State.Sequence>R.BaselineSequence && (R.SpeedRun>0||State.ProcessedControlRevision>=R.Revision) && Matches(R))
         {
             R.Status=EProcessCommandStatus::Applied;
+            R.ConfirmedSequence=State.Sequence;
+            R.ConfirmedSimulationSeconds=State.PhysicalSeconds;
             R.Message=R.Command==EProcessCommand::Valve && !R.UsesStopSequence && !R.PreparedOpening && !State.ValveActuators.IsEmpty() &&
                 (R.Value==0 || (State.ValveActuators.IsValidIndex(ValveIndex(State,R.EquipmentId)) && State.ValveActuators[ValveIndex(State,R.EquipmentId)].Open)) ?
                 (R.Value==0?TEXT("닫힘 확인 · 작업자 끝 위치 응답"):TEXT("열림 확인 · 작업자 끝 위치 응답")):

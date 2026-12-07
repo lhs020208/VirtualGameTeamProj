@@ -249,9 +249,19 @@ void UProcessControlUI::Refresh()
         if(Fresh&&Id==TEXT("receiver")&&State.Snapshot.ReceiverInletUnrated)
             Caption+=TEXT("\nBV122 · 구동 사양 미설정 · WH-101 출구 열기 보류");
         if(Fresh&&LatestValve)Caption+=TEXT("\n")+FString(LatestValve->Value?TEXT("열기 요청 · "):TEXT("닫기 요청 · "))+LatestValve->Message;
-        if(!Reason.IsEmpty())Caption+=TEXT("\n열기 · ")+Reason;
+        const bool VT=ValveId==TEXT("weigher");
+        if(!VT&&!Reason.IsEmpty())Caption+=TEXT("\n열기 · ")+Reason;
         const FString CloseReason=State.UnavailableReason(ValveId,EProcessCommand::Valve,0,Now);
         if(!CloseReason.IsEmpty()&&CloseReason!=Reason)Caption+=TEXT("\n닫기 · ")+CloseReason;
+        if(VT){
+            const FString Access=S->LocalOperatorReason();
+            Caption+=TEXT("\n");
+            if(!Access.IsEmpty())Caption+=Access;
+            if(Access.IsEmpty()||(Fresh&&S->AutoRun.State.Active)){
+                if(!Access.IsEmpty())Caption+=TEXT("\n");
+                Caption+=ProcessOperatingReadout::ManualStartGuide(State,S->AutoRun.State,EProcessCommand::Valve,Now);
+            }
+        }
         T->SetText(FText::FromString(ValveName+TEXT(" · ")+Caption));
     }
     Update(TEXT("ValveOpen"),EProcessCommand::Valve,1,!ValveName.IsEmpty(),ValveId);

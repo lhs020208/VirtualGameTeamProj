@@ -76,7 +76,12 @@ void FProcessWebBatch::Execute(const ProcessWebCommands::FCommand& C,UProcessCon
  }else if(C.Kind==TEXT("recipe_charge")){
   OK=S.LoadNewCharge(Rec.Message);
  }else if(C.Kind==TEXT("batch_start")){
-  OK=S.StartAutomaticA();if(OK){ExecutionBatch=A.RunId.ToString(EGuidFormats::DigitsWithHyphens);ExecutionRecipeRevision=C.RecipeRevision;R.Data->SetStringField(TEXT("recipe_revision"),ExecutionRecipeRevision);}if(!OK)Rec.Message=S.AutoRun.CanStart(M,FPlatformTime::Seconds());
+  OK=S.StartRecipeExecution(C.ExecutionMode,S.RecipeRevision,Rec.Message);
+  if(OK){
+   ExecutionBatch=A.RunId.ToString(EGuidFormats::DigitsWithHyphens);ExecutionRecipeRevision=C.RecipeRevision;
+   R.Data->SetStringField(TEXT("recipe_revision"),ExecutionRecipeRevision);
+   R.Data->SetStringField(TEXT("execution_mode"),A.ExecutionMode);
+  }else if(Rec.Message.IsEmpty())Rec.Message=S.AutoRun.CanStart(M,FPlatformTime::Seconds());
  }else if(C.Kind==TEXT("batch_check")){
   S.CheckAutomaticBatch();Rec.Message=S.AutoRun.CanRecover(M,FPlatformTime::Seconds());OK=Rec.Message.IsEmpty();
   if(OK){CheckKey=S.RecoveryReviewKey();CheckToken=FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens);R.Data->SetStringField(TEXT("check_token"),CheckToken);}
@@ -124,7 +129,46 @@ TSharedPtr<FJsonObject> FProcessWebBatch::Describe(UProcessControlService& S,dou
  if(const auto* Plant=S.GetSource())O->SetStringField(TEXT("simulation_mode"),Plant->SimulationMode==EPlantSimulationMode::Formal?TEXT("formal"):TEXT("simplified"));
  O->SetStringField(TEXT("scale_status"),S.ScaleStatus(Now));
  O->SetStringField(TEXT("scale_next"),S.ScaleNext());
- O->SetStringField(TEXT("applied_json"),ProcessRecipe::Encode(S.GetAppliedRecipe()));O->SetStringField(TEXT("recipe_revision"),LexToString(S.RecipeRevision));O->SetStringField(TEXT("recipe_fingerprint"),RecipeFingerprint(S));O->SetStringField(TEXT("execution_json"),Same?A.LockedRecipeJson:FString());O->SetStringField(TEXT("execution_recipe_revision"),Same&&ExecutionBatch==A.RunId.ToString(EGuidFormats::DigitsWithHyphens)?ExecutionRecipeRevision:FString());O->SetStringField(TEXT("execution_recipe_fingerprint"),Same?Hash(A.LockedRecipeJson):FString());
+ O->SetStringField(TEXT("applied_json"),ProcessRecipe::Encode(S.GetAppliedRecipe()));O->SetStringField(TEXT("recipe_revision"),LexToString(S.RecipeRevision));O->SetStringField(TEXT("recipe_fingerprint"),RecipeFingerprint(S));O->SetStringField(TEXT("execution_json"),Same?A.LockedRecipeJson:FString());O->SetStringField(TEXT("execution_recipe_revision"),Same?LexToString(A.ExecutionRecipeRevision):FString());O->SetStringField(TEXT("execution_recipe_fingerprint"),Same?Hash(A.LockedRecipeJson):FString());
+ O->SetStringField(TEXT("exception_start_reason"),S.ExceptionStartReason());
+ const auto& H=S.TrialHistory;
+ if(Same && H.Batch==A.RunId && H.Epoch==P.Epoch && H.Seconds>=0 && H.Sequence==P.Sequence && !H.Result.IsEmpty()){
+  auto V=Obj();
+  V->SetStringField(TEXT("batch_id"),H.Batch.ToString(EGuidFormats::DigitsWithHyphens));
+  V->SetStringField(TEXT("epoch"),LexToString(H.Epoch));V->SetStringField(TEXT("sequence"),LexToString(H.Sequence));
+  V->SetStringField(TEXT("capture"),LexToString(H.Capture));V->SetNumberField(TEXT("sim_s"),H.Seconds);
+  V->SetNumberField(TEXT("supplier"),H.Supplier);V->SetStringField(TEXT("mode"),H.Mode);
+  V->SetStringField(TEXT("equipment"),H.Equipment);V->SetStringField(TEXT("headline"),H.Headline);
+  V->SetStringField(TEXT("details"),H.Details);V->SetStringField(TEXT("timeline"),H.Timeline);
+  V->SetStringField(TEXT("proof"),H.Proof);V->SetStringField(TEXT("comparison_note"),H.ComparisonNote);
+  auto Strings=[&](const TCHAR* Field,const TArray<FString>& Values){
+   TArray<TSharedPtr<FJsonValue>> Items;for(const auto& Value:Values)Items.Add(MakeShared<FJsonValueString>(Value));
+   V->SetArrayField(Field,Items);
+  };
+  Strings(TEXT("labels"),FProcessTrialHistory::RowLabels());Strings(TEXT("result"),H.Result);Strings(TEXT("normal"),H.Normal);
+  O->SetObjectField(TEXT("trial_view"),V);
+ }
+ const auto& Event=P.ExceptionTest;
+ if(Same&&A.ExecutionMode==TEXT("exception")&&Event.BatchId==A.RunId&&Event.Epoch==P.Epoch){
+  auto E=Obj();E->SetStringField(TEXT("batch_id"),Event.BatchId.ToString(EGuidFormats::DigitsWithHyphens));
+  E->SetStringField(TEXT("epoch"),LexToString(Event.Epoch));E->SetStringField(TEXT("recipe_revision"),LexToString(Event.RecipeRevision));
+  E->SetStringField(TEXT("capture"),LexToString(Event.Capture));E->SetStringField(TEXT("kind"),Event.Kind);E->SetStringField(TEXT("target"),Event.Target);
+  E->SetNumberField(TEXT("supplier"),Event.Supplier);E->SetNumberField(TEXT("wh_arrivals"),Event.Threshold);
+  E->SetStringField(TEXT("status"),Event.Status);E->SetStringField(TEXT("end_reason"),Event.EndReason);
+  Number(E,TEXT("observed_arrivals"),Event.ObservedArrivals,Event.ObservedArrivals>=0);
+  E->SetNumberField(TEXT("duration_s"),Event.DurationSeconds);
+  const bool Pressure=Event.Kind==TEXT("supply_pressure_drop");
+  Number(E,TEXT("pressure_pa"),Event.PressurePa,Pressure);E->SetStringField(TEXT("value_unit"),Pressure?TEXT("Pa(g)"):TEXT("deg"));
+  Number(E,TEXT("trigger_s"),Event.TriggerSeconds,Event.TriggerSeconds>=0);Number(E,TEXT("first_change_s"),Event.FirstChangeSeconds,Event.FirstChangeSeconds>=0);
+  Number(E,TEXT("requested_at_trigger"),Event.RequestedAtTrigger,Event.TriggerSeconds>=0);
+  Number(E,TEXT("observed_at_trigger"),Event.ObservedAtTrigger,Event.TriggerSeconds>=0);
+  Number(E,TEXT("first_change_value"),Event.FirstChangeValue,Event.FirstChangeSeconds>=0);Number(E,TEXT("end_s"),Event.EndSeconds,Event.EndSeconds>=0);
+  const bool Known=Event.ReadingValid&&S.State.Fresh(Now)&&P.Validity==EPlantValueValidity::Valid;
+  Number(E,TEXT("requested"),Event.Requested,Known);Number(E,TEXT("observed"),Event.Observed,Known);
+  TArray<TSharedPtr<FJsonValue>> Ids;for(int32 Id:Event.TriggerIds)Ids.Add(MakeShared<FJsonValueNumber>(Id));
+  E->SetArrayField(TEXT("trigger_ids"),Ids);O->SetObjectField(TEXT("exception_test"),E);
+ }
+ O->SetStringField(TEXT("execution_mode"),Same?A.ExecutionMode:FString());
  O->SetStringField(TEXT("batch_id"),Same?A.RunId.ToString(EGuidFormats::DigitsWithHyphens):FString());O->SetNumberField(TEXT("active_supplier"),A.ActiveSupplier);
  Number(O,TEXT("mixing_elapsed_s"),A.MixingElapsedSeconds,Same);Number(O,TEXT("mixing_remaining_s"),A.MixingRemainingSeconds,Same);Number(O,TEXT("mixing_duration_s"),A.MixingDurationSeconds,Same);
  auto T=Obj();T->SetStringField(TEXT("id"),LexToString(P.Transfer.Id));T->SetBoolField(TEXT("complete"),A.Active&&A.Stage==EProcessAutoStage::Transferring&&A.Epoch==P.Epoch&&P.Transfer.Id==A.TransferId&&P.Transfer.State==EPlantTransferState::Complete&&P.Transfer.Validity==EPlantValueValidity::Valid);Number(T,TEXT("baseline_kg"),P.Transfer.BaselineKg,P.Transfer.Validity==EPlantValueValidity::Valid);Number(T,TEXT("remaining_kg"),P.Transfer.RemainingKg,P.Transfer.Validity==EPlantValueValidity::Valid);Number(T,TEXT("transit_kg"),P.Transfer.InTransitKg,P.Transfer.Validity==EPlantValueValidity::Valid);Number(T,TEXT("arrived_kg"),P.Transfer.ArrivedKg,P.Transfer.Validity==EPlantValueValidity::Valid);O->SetObjectField(TEXT("transfer"),T);

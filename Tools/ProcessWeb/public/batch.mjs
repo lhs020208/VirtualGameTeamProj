@@ -1,6 +1,6 @@
 import {operatorNumber,displayMetric} from './protocol.mjs';
 import {webContext,sendCommand,reason,acknowledgeTransfer} from './manual.mjs';
-import {emptyRecipe,decodeRecipe,grainKg,validDiameter} from './recipes.mjs';
+import {emptyRecipe,decodeRecipe,grainKg,validDiameter,exceptionErrors,exceptionPreview} from './recipes.mjs';
 import {pending,statusLabels} from './commands.mjs';
 const $=id=>document.getElementById(id),make=(tag,text)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;return x;},fmt=v=>v===null||v===undefined?'확인 중':operatorNumber(v),mass=v=>{const m=displayMetric({unit:'kg',value:v,validity:Number.isFinite(v)?'valid':'unknown'},{mass:true});return m.text+' '+m.unit;};
 let original=emptyRecipe(),files=[],loaded=null,editing=false,feedback='',lastBatch='',identity='';const fields=new Map(),intents=new Map();
@@ -50,6 +50,13 @@ function field(id,label,{unit='',step=1,type='number',options=[],parent=$('recip
 }
 const slots=[...'abcdef'];
 const suppliers=slots.map(k=>[k,'공급 '+k.toUpperCase()]);
+const faultField=(key,title,options)=>field('fault-'+key,title,{...options,parent:$('exception-fields')});
+faultField('kind','고장 종류',{type:'text',options:[['','예외 상황 없음'],['vt_open','밸브가 예기치 않게 열림'],['supply_pressure_drop','공급 압력 급락']]});
+faultField('source','발생 조건 · 이번에 계량하는 공급원',{type:'text',options:suppliers});
+faultField('target','고장 대상 공급호퍼',{type:'text',options:suppliers});
+faultField('arrivals','이번 원료의 WH-101 도착 개수 이상',{unit:'개'});
+faultField('duration','고장 지속 시간',{unit:'해석초',step:.1});
+faultField('pressure','고장 중 적용할 압력',{unit:'kPa(g)',step:.1});
 for(const [i,k] of slots.entries()){
  const row=make('fieldset');row.className='recipe-grid';row.append(make('legend',(i+1)+'번째 투입'));
  $('recipe-rows').append(row);
@@ -115,7 +122,9 @@ function editDose(id){
  grainEdited=true;
  refreshEquivalent(k);
 }
-function fill(r){++editVersion;loadedDraft=false;countBasis.clear();grainEdited=false;original=structuredClone(r);const vals={name:r.name,'c-scheduled':r.additive.scheduled,delay:r.additive.delay_s,rpm:r.mixing.target_rpm,duration:r.mixing.duration_s,receiver:r.hopper_pressure_targets.weighing_to_receiver.receiver/1000};for(const [id,,phase,axis] of pressureFields)vals[id]=r.hopper_pressure_targets[phase][axis]/1000;for(const k of 'abcdef'){vals['pressure-'+k]=(r.hopper_pressure_targets.supplier_feed_pa?.['supply-'+k]??r.hopper_pressure_targets.supply_to_weighing['supply-common'])/1000;const m=r.materials[slots.indexOf(k)], source=m?.hopper_id.slice(-1)??'';
+function fill(r){++editVersion;loadedDraft=false;countBasis.clear();grainEdited=false;original=structuredClone(r);const e=r.exception_test;
+ const vals={'fault-kind':e?.kind??'','fault-source':e?.supplier.slice(-1)??'a','fault-target':e?.kind==='supply_pressure_drop'?e.target.slice(-1):'a',
+ 'fault-arrivals':e?.wh_arrivals??3,'fault-duration':e?.duration_s??2,'fault-pressure':(e?.pressure_pa??-800)/1000,name:r.name,'c-scheduled':r.additive.scheduled,delay:r.additive.delay_s,rpm:r.mixing.target_rpm,duration:r.mixing.duration_s,receiver:r.hopper_pressure_targets.weighing_to_receiver.receiver/1000};for(const [id,,phase,axis] of pressureFields)vals[id]=r.hopper_pressure_targets[phase][axis]/1000;for(const k of 'abcdef'){vals['pressure-'+k]=(r.hopper_pressure_targets.supplier_feed_pa?.['supply-'+k]??r.hopper_pressure_targets.supply_to_weighing['supply-common'])/1000;const m=r.materials[slots.indexOf(k)], source=m?.hopper_id.slice(-1)??'';
  const profile=r.particle_settings?.[m?.hopper_id],mm=loadedDiameter(source);
  vals['hopper-'+k]=source;
  vals['amount-'+k]=m&&(m.full_stock||r.mode==='a_full')?'full':'target';
@@ -178,8 +187,21 @@ function collect(){
  }
  if(r.materials.some(m=>m.full_stock))r.version=6;
  else for(const m of r.materials)delete m.full_stock;
+ const kind=value('fault-kind');
+ if(kind){
+  const f={kind,supplier:'supply-'+value('fault-source'),target:'VT',wh_arrivals:value('fault-arrivals'),duration_s:value('fault-duration')};
+  if(kind==='supply_pressure_drop'){
+   f.target='supply-'+value('fault-target');
+   f.pressure_pa=preserved('fault-pressure',original.exception_test?.pressure_pa,.001);
+  }
+  r.base_version=r.version;r.version=7;r.exception_test=f;
+ }
  return r;}
 function validation(){let first='';for(const f of fields.values())f.err.textContent='';const fail=(k,s)=>{fields.get(k).err.textContent=s;first ||=s;};const r=collect();
+ const fault=r.exception_test;
+ const issues=exceptionErrors(r);
+ for(const [key,why] of Object.entries(issues))fail('fault-'+key,why);
+ $('exception-preview').textContent=Object.keys(issues).length?(fault?.kind==='vt_open'?'대상 · WH-101 출구 VT · ':'')+'입력값을 확인하세요.':exceptionPreview(fault);
  const used=new Set();
  for(const k of slots){
   const source=value('hopper-'+k);
@@ -206,7 +228,7 @@ function operationReason(k){const ctx=webContext();const ownPending=ctx.records.
 async function send(k,extra={},intent=k){const scope=identity,version=editVersion;feedback='요청 접수 · 처리 확인 중';render();const r=await sendCommand(k,'plant',0,'none',extra);if(r&&identity===scope){intents.set(r.request_id,{intent,version});consume();}render();}
 function consume(){const ctx=webContext();for(const r of ctx.records){if(!intents.has(r.request_id)||pending(r.status))continue;const {intent,version}=intents.get(r.request_id);intents.delete(r.request_id);feedback=`${statusLabels[r.status]??r.status} · ${r.message??''}`;
  if(r.status==='applied'&&r.data){if(intent==='recipe_list'){files=r.data.files??[];const selected=$('recipe-files').value;$('recipe-files').replaceChildren(make('option',filePlaceholder));$('recipe-files').firstChild.value='';for(const f of files){const o=make('option',f.name+(f.error?' · 파일 오류':''));o.value=f.file_id;$('recipe-files').append(o);}if(files.some(f=>f.file_id===selected))$('recipe-files').value=selected;if(r.data.truncated)feedback+=' · 목록 128개 한도';}
- if(intent==='recipe_load'){try{fill(decodeRecipe(r.data.recipe_json));loadedDraft=true;loaded={file_id:r.data.file_id,file_version:r.data.file_version};feedback='불러오기 완료 · 편집값만 변경. 전체 적용 후 공정 화면에서 시작하세요.';}catch(e){feedback=e.message;}}
+ if(intent==='recipe_load'){try{$('execution-mode').value='normal';fill(decodeRecipe(r.data.recipe_json));loadedDraft=true;loaded={file_id:r.data.file_id,file_version:r.data.file_version};feedback='불러오기 완료 · 편집값만 변경. 전체 적용 후 공정 화면에서 시작하세요.';}catch(e){feedback=e.message;}}
  if(intent==='recipe_save'){loaded={file_id:r.data.file_id,file_version:r.data.file_version};$('overwrite-confirm').checked=false;feedback='저장 완료 · 적용값·장비 상태는 바뀌지 않았습니다. 목록 새로고침으로 확인하세요.';}
  if(intent==='recipe_apply'){if(version===editVersion){editing=false;loadedDraft=false;appliedKey='';}feedback='레시피 적용됨 · 공정 화면에서 남은 시작 조건을 확인하세요.';}
  }
@@ -214,7 +236,7 @@ function consume(){const ctx=webContext();for(const r of ctx.records){if(!intent
 function render(){if(!$('recipe-panel'))return;const ctx=webContext(),w=ctx.packet?.envelope?.control?.batch_workflow,b=ctx.packet?.envelope?.snapshot?.batch;const id=ctx.packet?.envelope?ctx.packet.envelope.run_id+'|'+ctx.packet.envelope.snapshot?.epoch:'';
  const fresh=ctx.packet?.connection.status==='connected'&&!ctx.packet?.data_stale&&!ctx.unavailable&&ctx.packet?.envelope?.snapshot?.validity==='valid';
  if(fresh&&id!==identity){
-  identity=id;reviewingStart=false;appliedKey='';files=[];loaded=null;intents.clear();feedback='';
+  identity=id;$('execution-mode').value='normal';reviewingStart=false;appliedKey='';files=[];loaded=null;intents.clear();feedback='';
   fill(emptyRecipe());
   $('recipe-files').replaceChildren(new Option(filePlaceholder,''));
   $('overwrite-confirm').checked=false;
@@ -247,7 +269,8 @@ function render(){if(!$('recipe-panel'))return;const ctx=webContext(),w=ctx.pack
   const dose=/^(count|target|tolerance)-([a-f])$/.exec(k);
   const activeDose=dose&&value('hopper-'+dose[2])&&value('amount-'+dose[2])==='target';
   const choice=/^(name|role|amount)-([a-f])$/.exec(k);
-  f.box.hidden=!!choice&&!value('hopper-'+choice[2])||!!dose&&(!activeDose||dose[1]==='tolerance'&&countBasis.has(dose[2]))||(k==='c-scheduled'||k==='delay')&&!v.r.additive.enabled;
+  const faultFieldHidden=k.startsWith('fault-')&&k!=='fault-kind'&&(!v.r.exception_test||(['fault-target','fault-pressure'].includes(k)&&v.r.exception_test.kind!=='supply_pressure_drop'));
+  f.box.hidden=faultFieldHidden||!!choice&&!value('hopper-'+choice[2])||!!dose&&(!activeDose||dose[1]==='tolerance'&&countBasis.has(dose[2]))||(k==='c-scheduled'||k==='delay')&&!v.r.additive.enabled;
   if(k.startsWith('name-')){const slot=k.slice(-1),source=value('hopper-'+slot);f.input.placeholder=source?(value('role-'+slot).endsWith('additive')?'첨가제 ':'원료 ')+source.toUpperCase():'';}
   f.input.disabled=locked||f.box.hidden||(k==='delay'&&!v.r.additive.scheduled)||!!dose&&(!activeDose||dose[1]==='tolerance'&&countBasis.has(dose[2]));
   for(const button of f.box.querySelectorAll('button'))button.disabled=f.input.disabled;
@@ -283,6 +306,16 @@ function render(){if(!$('recipe-panel'))return;const ctx=webContext(),w=ctx.pack
    (dirty?'편집값 미적용 · 자동 시작은 현재 적용값을 사용합니다. ':'')+(remaining||'시작 가능 · 적용된 목표량과 혼합 조건을 확인하고 자동 배치 시작을 누르세요.');
   $('stage-reason').textContent=guide;
   $('start-reason').textContent=first?guide:remaining||'시작 가능 · 현재 적용값으로 자동 배치를 시작합니다.';
+ }
+ const exceptionRun=$('execution-mode').value==='exception';
+ let appliedFault;
+ if(exceptionRun&&fresh&&w){try{appliedFault=JSON.parse(w.applied_json).exception_test;}catch{}}
+ $('execution-preview').textContent=exceptionRun?(fresh?exceptionPreview(appliedFault):'현재 적용값 미확인'):'';
+ $('batch-start').textContent=exceptionRun?'예외 상황 실행':'자동 배치 시작';
+ if(exceptionRun){
+  const blocked=operationReason('batch_start')||((fresh?w?.exception_start_reason:undefined)??'예외 시험 작업자 지원 미확인');
+  $('batch-start').disabled=Boolean(blocked);
+  $('start-reason').textContent=blocked||'예외 상황 실행 가능 · 적용된 조건을 확인한 뒤 시작하세요.';
  }
  const r=fresh?w?.recovery:w?.recovery?{...w.recovery,plan_confirmed:false,checked:false,reason:'최신 상태 확인 필요 · 연결과 데이터 갱신을 확인하세요.',movement_summary:'이전 확인값은 오래된 상태입니다. 최신 연결 후 상태 확인하세요.',materials:(w.recovery.materials??[]).map(m=>({...m,already_passed_kg:null,transit_kg:null,additional_supply_kg:null,remaining_transfer_kg:null}))}:null;let title=r?.checked?'재개 가능 · 현재 배치 확인 완료':r?.plan_confirmed?'배치 상태 확인 완료 · 재개 계획':r?.pending?'수동 조치 / 배치 상태 확인':r?.abandoned?'배치 포기 · 이력 보존':'정지 후 남은 양 재개';if(['requested','closing','pausing'].includes(b?.stop_stage))title='정지 확인 중';if(b?.stop_stage==='failed')title='전체 정지 실패 · 재시도 필요';$('recovery-panel').hidden=!r?.pending&&!r?.abandoned&&!['requested','closing','pausing','failed'].includes(b?.stop_stage);$('recovery-title').textContent=fresh?title:'정지·재개 상태 미확인';$('recovery-reason').textContent=!fresh?'연결과 최신 작업자 응답을 확인하세요.':b?.stop_stage==='failed'||['requested','closing','pausing'].includes(b?.stop_stage)?b.stop_reason:r?.pending?r.reason:r?.abandoned?'이전 배치를 재개하지 않습니다. 새 배치는 초기화와 시작 조건 확인이 필요합니다.':'전체 정지 후 보존된 배치가 있으면 상태를 확인합니다.';
  if(r?.pending&&!r.checked){
@@ -328,6 +361,7 @@ const config=()=>{const w=webContext().packet?.envelope?.control?.batch_workflow
 $('show-charge').onclick=()=>{view(false);$('open-charge').click();};
 $('recipe-charge').onclick=()=>{view(false);$('open-charge').click();};
 $('recipe-apply').onclick=()=>{const v=validation();if(!v.error)send('recipe_apply',{...config(),recipe_json:JSON.stringify(v.r)});};$('recipe-save-new').onclick=()=>{const v=validation();if(!v.error)send('recipe_save',{recipe_json:JSON.stringify({...v.r,name:value('name')})});};$('recipe-overwrite').onclick=()=>{const v=validation();if(!v.error&&loaded&&$('overwrite-confirm').checked)send('recipe_save',{recipe_json:JSON.stringify({...v.r,name:value('name')}),...loaded,confirm:true});};
-$('batch-start').onclick=()=>send('batch_start',config());for(const [id,k]of [['batch-check','batch_check'],['batch-resume','batch_resume'],['batch-abandon','batch_abandon']])$(id).onclick=()=>{const w=webContext().packet?.envelope?.control?.batch_workflow;send(k,{batch_id:w?.batch_id,check_token:w?.recovery?.check_token,confirm:k==='batch_abandon'&&$('abandon-confirm').checked});};
+$('execution-mode').onchange=render;
+$('batch-start').onclick=()=>send('batch_start',{...config(),execution_mode:$('execution-mode').value});for(const [id,k]of [['batch-check','batch_check'],['batch-resume','batch_resume'],['batch-abandon','batch_abandon']])$(id).onclick=()=>{const w=webContext().packet?.envelope?.control?.batch_workflow;send(k,{batch_id:w?.batch_id,check_token:w?.recovery?.check_token,confirm:k==='batch_abandon'&&$('abandon-confirm').checked});};
 $('diameter-review').onchange=render;
 fill(emptyRecipe());document.addEventListener('process-control',render);render();

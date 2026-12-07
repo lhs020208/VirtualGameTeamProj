@@ -10,8 +10,41 @@ export function grainKg(mm){
  return (4/3)*Math.PI*1200*radius*radius*radius;
 }
 export const validDiameter=mm=>Number.isFinite(mm)&&mm>=2&&mm<20&&Math.fround(mm*.0005)<Math.fround(.01);
+export function exceptionErrors(r){
+ const f=r.exception_test;
+ if(!f)return {};
+ const errors={},drop=f.kind==='supply_pressure_drop';
+ if(!drop&&f.kind!=='vt_open')errors.kind='지원하지 않는 고장 종류입니다.';
+ if(!r.feed_order?.includes(f.supplier))errors.source='이번 투입 목록에서 사용하는 공급호퍼를 선택하세요.';
+ if(f.target!==(drop?f.supplier:'VT'))errors.target='고장 대상과 발생 공급원을 확인하세요.';
+ const limit=r.particle_settings?.[f.supplier]?.target_count;
+ if(!Number.isInteger(f.wh_arrivals)||f.wh_arrivals<1||f.wh_arrivals>2147483647)errors.arrivals='도착 조건은 1개 이상의 정수여야 합니다.';
+ else if(limit&&f.wh_arrivals>limit)errors.arrivals='발생 개수가 이번 공급원의 정확한 목표 개수를 초과합니다.';
+ if(!num(f.duration_s)||f.duration_s<=0)errors.duration='지속 시간은 0보다 큰 해석초여야 합니다.';
+ if(drop){
+  const p=r.hopper_pressure_targets;
+  if(!num(f.pressure_pa)||Math.abs(f.pressure_pa)>1000)errors.pressure='고장 압력은 −1~+1 kPa(g) 범위로 입력하세요.';
+  else if(f.pressure_pa>=(p.supplier_feed_pa?.[f.supplier]??p.supply_to_weighing['supply-common']))errors.pressure='급락 압력은 해당 공급원의 기준 압력보다 낮아야 합니다.';
+ }
+ return errors;
+}
+
+export function exceptionPreview(f){
+ if(!f)return '예외 상황 없음';
+ const s=f.supplier.slice(-1).toUpperCase();
+ const action=f.kind==='vt_open'?'WH-101 출구 VT 열림 고장 시작 (완전 열림은 실제 끝 위치에서 확인)':`공급 ${s} 압력을 ${f.pressure_pa/1000} kPa(g)로`;
+ return `${s} 공급 중 · 이번 ${s} 원료가 WH-101에 ${f.wh_arrivals}개 이상 도착하면 · ${action} · ${f.duration_s}해석초 동안`;
+}
 export function decodeRecipe(text,allowUnnamed=false){
  if(typeof text!=='string'||text.length>8192)throw Error('레시피 크기·형식 오류');let r;try{r=JSON.parse(text);}catch{throw Error('손상된 레시피 JSON');}
+ if(r?.version===7){
+  const {base_version,exception_test,...base}=r;
+  if(![2,3,4,5,6].includes(base_version)||!exact(exception_test,['kind','supplier','target','wh_arrivals','duration_s',...(exception_test?.kind==='supply_pressure_drop'?['pressure_pa']:[])]))throw Error('예외 상황 규격·필드 오류');
+  const decoded=decodeRecipe(JSON.stringify({...base,version:base_version}),allowUnnamed);
+  const errors=exceptionErrors({...decoded,exception_test});
+  if(Object.keys(errors).length)throw Error(Object.values(errors)[0]);
+  return {...decoded,base_version,version:7,exception_test};
+ }
  const fullRows=r?.version===6;
  if(fullRows&&(r.mode!=='hopper_sequence'||!Array.isArray(r.materials)))throw Error('호퍼별 전량 설정 형식 오류');
  if(fullRows)r.version=r.particle_settings?5:r.hopper_pressure_targets?.supplier_feed_pa?4:3;
@@ -73,6 +106,7 @@ export function decodeRecipe(text,allowUnnamed=false){
 }
 export function validateBatchCommand(c){
  if(!isBatch(c.kind))return false;
+ if(c.execution_mode!==undefined&&(c.kind!=='batch_start'||!['normal','exception'].includes(c.execution_mode)))throw Error('지원하지 않는 실행 방식입니다.');
  if(c.equipment!=='plant'||c.unit!=='none'||c.value!==0)throw Error('배치 명령 대상·단위 오류');
  for(const k of ['file_id','file_version','recipe_revision','recipe_fingerprint','batch_id','check_token'])if(c[k]!==undefined&&(typeof c[k]!=='string'||c[k].length>64))throw Error('배치 식별자 형식 오류');
  if(c.confirm!==undefined&&typeof c.confirm!=='boolean')throw Error('명시적 확인 형식 오류');

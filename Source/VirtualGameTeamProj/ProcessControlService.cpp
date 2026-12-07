@@ -112,7 +112,7 @@ FProcessControlTransport UProcessControlService::Transport()
         case EProcessCommand::PurgePressure:return A->SetSupplyAPurge(true,V,Epoch,Revision,Error,ProcessPlantBinding::SupplierIndex(Id));
         case EProcessCommand::ReceiverDischargeAir:return A->SetReceiverDischargeAir(V!=0,Epoch,Revision,Error);
         case EProcessCommand::PurgeEnabled:return A->SetSupplyAPurge(false,V,Epoch,Revision,Error,ProcessPlantBinding::SupplierIndex(Id));
-        case EProcessCommand::StopAll:return A->RequestAllClosed(Epoch,Revision,Error);
+        case EProcessCommand::StopAll:return A->RequestAllClosed(Epoch,Revision,Error,State.AutomationDispatch&&Run.Active&&Run.Stage==EProcessAutoStage::InitialStop);
         case EProcessCommand::Resume:return A->SetSimulationRunning(true,Epoch,Revision,Error,Meter);
         case EProcessCommand::Pause:return A->SetSimulationRunning(false,Epoch,Revision,Error);
         }
@@ -130,6 +130,9 @@ void UProcessControlService::Tick()
         const auto Snapshot=A->GetSimulationSnapshot();
         const double ObservedAt=FPlatformTime::Seconds();
         State.Observe(Snapshot,ObservedAt,Transport());
+        // Observe the reply before the automatic sequencer can issue its next target or protective stop.
+        UpdateWarningScope(ObservedAt);
+        ObserveCommandIntent(ObservedAt);
         // A waiting opening needs a fresh service observation, not just a queued bool in the mailbox.
         // Timeout/stale/reset/disconnect records cannot leave an opening armed for a later resume.
         for(const auto& Pair:State.History)
@@ -166,9 +169,20 @@ void UProcessControlService::Tick()
             }
         }
     }
+    if(WasActive&&!AutoRun.State.Active&&AutoRun.State.Stage!=EProcessAutoStage::Cancelled)
+        if(auto* A=Source.Get())A->EndExceptionScope(AutoRun.State.Stage==EProcessAutoStage::Complete);
     if(WasActive&&!AutoRun.State.Active&&AutoRun.State.Stage==EProcessAutoStage::Cancelled)
         if(auto* A=Source.Get())A->CancelAutomaticControls();
     ObserveOperatorWarnings(FPlatformTime::Seconds());
+    if(State.Connected && State.Fresh(FPlatformTime::Seconds())){
+        if(TrialHistory.Epoch!=State.Snapshot.Epoch || AutoRun.State.Connection!=State.Connection || TrialHistory.Batch!=AutoRun.State.RunId)
+            TrialHistory=FProcessTrialHistory();
+        else if(TrialHistory.Batch.IsValid()){
+            TrialHistory.Observe(State.Snapshot,AutoRun.State);
+            for(const auto& Warning:OperatorWarnings())
+                TrialHistory.LinkWarning(Warning.Occurrence,Warning.Key,Warning.Observation,Warning.FirstSimulationSeconds);
+        }
+    }
 }
 
 FProcessCommandRecord UProcessControlService::Request(const FString& Equipment,EProcessCommand Command,double Value,FGuid Id)
@@ -192,6 +206,7 @@ FProcessCommandRecord UProcessControlService::RequestForEpoch(FGuid Id,int64 Epo
     // Re-check at dispatch, not only at the network admission point.
     const FString DispatchError=WebDispatch&&Command!=EProcessCommand::StopAll&&!WebOwnsControl()?TEXT("관찰 중 웹 제어권이 만료·해제되었습니다. 명시적으로 다시 가져오세요."):FString();
     auto Result=State.Submit(Id,Epoch,Equipment,Command,Value,FPlatformTime::Seconds(),Transport(),DispatchError);
+    if(Command==EProcessCommand::Pressure||Command==EProcessCommand::Valve)RememberIntervention(Result,WebDispatch);
     if(Command==EProcessCommand::MixerRPM&&!AutoRun.State.Active&&(Result.IsPending()||Result.Status==EProcessCommandStatus::Applied)){
         // Individual RPM controls remain authoritative for the next batch too.
         AutoSettings.TargetMixerRPM=Value;AutoRun.Settings=AutoSettings;
@@ -211,13 +226,54 @@ bool UProcessControlService::SetAutomaticMixingDuration(double Seconds,FString& 
 }
 bool UProcessControlService::StartAutomaticA()
 {
- if(WebOwnsControl()&&!WebDispatch)return false;
- Tick();if(WebDispatch&&!WebOwnsControl())return false;AutoRun.Settings=AutoSettings;const bool WasActive=AutoRun.State.Active;
- const bool Started=AutoRun.Start(FGuid::NewGuid(),State,FPlatformTime::Seconds());
- if(Started&&!WasActive){const auto R=GetAppliedRecipe();AutoRun.State.RecipeName=R.Name;
+ FString Why;return StartRecipeExecution(TEXT("normal"),RecipeRevision,Why);
+}
+
+FString UProcessControlService::ExceptionStartReason() const
+{
+ const auto Recipe=GetAppliedRecipe();
+ if(Recipe.Exception.Kind.IsEmpty())return TEXT("예외 상황을 설정하고 레시피 전체 검증·적용을 누르세요.");
+ FString Field;const auto Invalid=ProcessRecipe::ExceptionError(Recipe,Field);
+ if(!Invalid.IsEmpty())return Invalid;
+ if(!Source.IsValid()||!State.Connected||State.Snapshot.Validity!=EPlantValueValidity::Valid)return TEXT("최신 해석 작업자 상태를 기다리세요.");
+ if(Recipe.Exception.Kind==TEXT("vt_open")&&!State.Snapshot.ValveExceptionSupported)return TEXT("현재 해석 모드 또는 장입 상태에서 전동 VT 열림 고장을 지원하지 않습니다.");
+ if(Recipe.Exception.Kind==TEXT("supply_pressure_drop")&&!State.Snapshot.PressureExceptionSupported)return TEXT("현재 해석 모드 또는 장입 상태에서 공급 압력 고장을 지원하지 않습니다.");
+ return AutoRun.CanStart(State,FPlatformTime::Seconds());
+}
+
+bool UProcessControlService::StartRecipeExecution(const FString& Mode,int64 AppliedRevision,FString& Reason)
+{
+ if(AppliedRevision!=RecipeRevision){Reason=TEXT("적용 설정 버전이 변경됐습니다. 시작 전 확인을 다시 보세요.");return false;}
+ const bool Exception=Mode==TEXT("exception");
+ if(!Exception&&Mode!=TEXT("normal")){Reason=TEXT("지원하지 않는 실행 방식입니다.");return false;}
+ if(WebOwnsControl()&&!WebDispatch){Reason=LocalOperatorReason();return false;}
+ Tick();if(WebDispatch&&!WebOwnsControl()){Reason=TEXT("웹 제어권 없음");return false;}
+ AutoRun.Settings=AutoSettings;
+ if(AutoRun.State.Active){Reason=TEXT("이미 진행 중인 배치입니다.");return false;}
+ const FGuid Id=FGuid::NewGuid();
+ auto R=GetAppliedRecipe();auto* Actor=Source.Get();
+ auto StartBatch=[&](){const bool OK=AutoRun.Start(Id,State,FPlatformTime::Seconds());if(!OK)Reason=AutoRun.State.Reason;return OK;};
+ bool Started=false;
+ if(Exception){
+  Reason=ExceptionStartReason();if(!Reason.IsEmpty())return false;
+  FPlantExceptionSnapshot Offer;Offer.BatchId=Id;Offer.Epoch=State.Snapshot.Epoch;Offer.RecipeRevision=AppliedRevision;
+  const auto& F=R.Exception;
+  Offer.Kind=F.Kind;Offer.Target=F.Target;Offer.Supplier=F.Supplier;Offer.Threshold=F.Arrivals;
+  Offer.DurationSeconds=F.DurationSeconds;Offer.PressurePa=F.PressurePa;
+  if(!Actor||!Actor->AdmitExceptionStart(Offer,Reason,StartBatch))return false;
+  Started=true;
+ }else{
+  Started=StartBatch();
+  if(Started&&Actor)Actor->EndExceptionScope(false,true);
+ }
+ if(Started){
+  AutoRun.State.ExecutionMode=Mode;AutoRun.State.ExecutionRecipeRevision=AppliedRevision;
+  if(!Exception)R.Exception=FProcessRecipeException();
+  AutoRun.State.RecipeName=R.Name;
   AutoRun.State.RecipeMaterialA=R.MaterialA;AutoRun.State.RecipeMaterialB=R.MaterialB;AutoRun.State.RecipeMaterialC=R.MaterialC;
   AutoRun.State.LockedRecipeJson=ProcessRecipe::Encode(R);
- }
+  TrialHistory.Begin(R,AutoRun.State,State.Snapshot);
+ }else Reason=AutoRun.State.Reason;
  return Started;
 }
 void UProcessControlService::CancelAutomatic(const FString& Reason)
@@ -332,7 +388,9 @@ FProcessCommandRecord UProcessControlService::RequestTransferReceiverPressure(FG
     }
     Tick(); // A disconnected or changed source must not accept a late request.
     if(WebDispatch){const auto Why=WebTransferPressureReason(Epoch,ExpectedLease,ExpectedBatch,TransferId,FPlatformTime::Seconds());if(!Why.IsEmpty())return State.Submit(Id,Epoch,TEXT("receiver"),EProcessCommand::Pressure,Pa,FPlatformTime::Seconds(),Transport(),Why);}
-    return AutoRun.RequestReceiverPressure(Id,Epoch,TransferId,Pa,State,FPlatformTime::Seconds(),Transport());
+    auto Result=AutoRun.RequestReceiverPressure(Id,Epoch,TransferId,Pa,State,FPlatformTime::Seconds(),Transport());
+    RememberIntervention(Result,WebDispatch);
+    return Result;
 }
 
 
@@ -416,7 +474,9 @@ FProcessCommandRecord UProcessControlService::RequestStagePressure(FGuid Id,int6
  else if(!A.Active||!Stage.IsValid()||Stage!=A.PressureStageToken||Batch!=A.RunId||Epoch!=A.Epoch||Supplier!=A.ActiveSupplier||
          TransferId!=AutoRun.PressureTransferId(State.Snapshot))Why=TEXT("압력 요청의 배치·공급원·단계가 변경되었습니다. 현재 구간에서 다시 입력하세요.");
  if(!Why.IsEmpty())return State.Submit(Id,Epoch,Equipment,EProcessCommand::Pressure,Pa,FPlatformTime::Seconds(),Transport(),Why);
- return AutoRun.RequestStagePressure(Id,Epoch,TransferId,Pa,State,FPlatformTime::Seconds(),Transport(),Equipment);
+ auto Result=AutoRun.RequestStagePressure(Id,Epoch,TransferId,Pa,State,FPlatformTime::Seconds(),Transport(),Equipment);
+ RememberIntervention(Result,WebLease!=nullptr||WebDispatch);
+ return Result;
 }
 
 bool UProcessControlService::ApplyParticleCounts(const TArray<int32>& Counts,FString& Reason){
