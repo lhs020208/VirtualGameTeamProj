@@ -2,6 +2,7 @@
 #include "ProcessOperatingReadout.h"
 #include "ProcessControlService.h"
 #include "ProcessDisplay.h"
+#include "ProcessPlantBinding.h"
 #include "ProcessGrainTargetInput.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
@@ -84,6 +85,34 @@ void UProcessControlUI::BuildRecipeControls(UCanvasPanel* Root)
   P->AddChildToVerticalBox(Text(*(Key+TEXT("PressurePair")),TEXT("")));
 
  }
+ auto* FaultToggle=Button(TEXT("ExceptionToggle"),TEXT("예외 상황 시험 (선택)"));
+ P->AddChildToVerticalBox(FaultToggle);FaultToggle->OnClicked.AddDynamic(this,&UProcessControlUI::ToggleRecipeException);
+ auto* Fault=W->WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),TEXT("ExceptionBody"));
+ P->AddChildToVerticalBox(Fault);Fault->SetVisibility(ESlateVisibility::Collapsed);
+ auto Choice=[&](const TCHAR* Name,const TCHAR* Title,const TArray<FString>& Items){
+  auto* Column=W->WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),FName(*(FString(Name)+TEXT("Column"))));
+  Fault->AddChildToVerticalBox(Column);Column->AddChildToVerticalBox(Text(TEXT(""),Title));
+  auto* Box=W->WidgetTree->ConstructWidget<UComboBoxString>(UProcessComboBox::StaticClass(),Name);
+  for(const auto& Item:Items)Box->AddOption(Item);
+  Box->SetSelectedIndex(0);Column->AddChildToVerticalBox(Box);
+  Box->OnSelectionChanged.AddDynamic(this,&UProcessControlUI::RecipeModeChanged);
+  Column->AddChildToVerticalBox(Text(*(FString(Name)+TEXT("Error")),TEXT("")));
+ };
+ const TArray<FString> Sources={TEXT("공급 A"),TEXT("공급 B"),TEXT("공급 C"),TEXT("공급 D"),TEXT("공급 E"),TEXT("공급 F")};
+ Choice(TEXT("FaultKind"),TEXT("고장 종류"),{TEXT("예외 상황 없음"),TEXT("밸브가 예기치 않게 열림"),TEXT("공급 압력 급락")});
+ Choice(TEXT("FaultSource"),TEXT("발생 조건 · 이번에 계량하는 공급원"),Sources);
+ Choice(TEXT("FaultTarget"),TEXT("고장 대상 공급호퍼"),Sources);
+ Fault->AddChildToVerticalBox(Text(TEXT("FaultValveTarget"),TEXT("고장 대상 · WH-101 출구 VT")));
+ auto FaultNumber=[&](const TCHAR* Name,const TCHAR* Caption){
+  Input(Name,Caption);
+  auto* Col=CastChecked<UVerticalBox>(W->GetWidgetFromName(*(FString(Name)+TEXT("Column"))));
+  Col->RemoveFromParent();Fault->AddChildToVerticalBox(Col);
+  Col->AddChildToVerticalBox(Text(*(FString(Name)+TEXT("Error")),TEXT("")));
+ };
+ FaultNumber(TEXT("FaultArrivals"),TEXT("이번 원료의 WH-101 도착 개수 이상 (개)"));
+ FaultNumber(TEXT("FaultDuration"),TEXT("고장 지속 시간 (해석초)"));
+ FaultNumber(TEXT("FaultPressure"),TEXT("고장 중 적용할 압력 (kPa(g))"));
+ Fault->AddChildToVerticalBox(Text(TEXT("FaultPreview"),TEXT("예외 상황 없음")));
  auto* FileRow=W->WidgetTree->ConstructWidget<UHorizontalBox>();P->AddChildToVerticalBox(FileRow)->SetPadding(FMargin(0,5));
  auto* Files=W->WidgetTree->ConstructWidget<UComboBoxString>(UProcessComboBox::StaticClass(),TEXT("RecipeFileList"));Files->SetMaxListHeight(220);FileRow->AddChildToHorizontalBox(Files)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));Files->OnSelectionChanged.AddDynamic(this,&UProcessControlUI::RecipeSelectionChanged);
  auto* Load=Button(TEXT("RecipeLoad"),TEXT("선택 레시피 불러오기"));FileRow->AddChildToHorizontalBox(Load)->SetPadding(FMargin(8,0));Load->OnClicked.AddDynamic(this,&UProcessControlUI::LoadSelectedRecipe);
@@ -194,11 +223,22 @@ void UProcessControlUI::RefreshRecipeList(const FString& SelectedFile)
  for(const auto& F:RecipeFiles)C->AddOption(F.Name+(F.Error.IsEmpty()?FString():TEXT(" · 파일 오류")));
  for(int I=0;I<RecipeFiles.Num();++I)if(RecipeFiles[I].File==Keep){C->SetSelectedIndex(I+1);break;}
 }
+void UProcessControlUI::ToggleRecipeException()
+{
+ if(auto* W=Widget.Get())if(auto* Panel=W->GetWidgetFromName(TEXT("ExceptionBody")))
+  Panel->SetVisibility(Panel->GetVisibility()==ESlateVisibility::Collapsed?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+}
 void UProcessControlUI::FillRecipeDraft(const FProcessRecipe& R)
 {
  auto* W=Widget.Get();if(!W)return;TGuardValue<bool> Filling(RecipeFilling,true);
  auto Put=[&](const TCHAR* N,const FString& V){if(auto* I=Cast<UEditableTextBox>(W->GetWidgetFromName(N)))I->SetText(FText::FromString(V));};
  auto Num=[&](const TCHAR* N,double V,bool BlankZero=false){Put(N,BlankZero&&V==0?FString():ProcessDisplay::Exact(V));};
+ const auto& Fault=R.Exception;
+ auto Pick=[&](const TCHAR* N,int32 Index){if(auto* Box=Cast<UComboBoxString>(W->GetWidgetFromName(N)))Box->SetSelectedIndex(Index);};
+ Pick(TEXT("FaultKind"),Fault.Kind.IsEmpty()?0:Fault.Kind==TEXT("vt_open")?1:2);
+ Pick(TEXT("FaultSource"),Fault.Supplier);Pick(TEXT("FaultTarget"),Fault.Supplier);
+ Num(TEXT("FaultArrivals"),Fault.Arrivals);Num(TEXT("FaultDuration"),Fault.DurationSeconds);
+ Num(TEXT("FaultPressure"),Fault.PressurePa/1000.);
  Put(TEXT("RecipeName"),R.Name);
  for(int I=0;I<6;++I)Num(*FString::Printf(TEXT("RecipeSourcePressure%d"),I),(R.SupplierFeedPa.IsValidIndex(I)?R.SupplierFeedPa[I]:R.FeedPressurePa.X)/1000.);
  Num(TEXT("RecipeFeedWeigher"),R.FeedPressurePa.Y/1000.);
@@ -221,7 +261,7 @@ void UProcessControlUI::FillRecipeDraft(const FProcessRecipe& R)
  SyncGrainTargets(&R);
  OriginalRecipeDraft=R;OriginalRecipeValid=true;OriginalRecipeText.Empty();
  for(int I=0;I<6;++I){const FString Field=FString::Printf(TEXT("RecipeSourcePressure%d"),I);OriginalRecipeText.Add(Field,TextOf(W,*Field));}
- for(const TCHAR* N:{TEXT("RecipeRPM"),TEXT("RecipeMixSeconds"),TEXT("RecipeFeedWeigher"),TEXT("RecipeFeedReceiver"),TEXT("RecipeTransferWeigher"),TEXT("RecipeDelay"),TEXT("RecipeReceiverPressure")})OriginalRecipeText.Add(N,TextOf(W,N));
+ for(const TCHAR* N:{TEXT("FaultPressure"),TEXT("RecipeRPM"),TEXT("RecipeMixSeconds"),TEXT("RecipeFeedWeigher"),TEXT("RecipeFeedReceiver"),TEXT("RecipeTransferWeigher"),TEXT("RecipeDelay"),TEXT("RecipeReceiverPressure")})OriginalRecipeText.Add(N,TextOf(W,N));
  RecipeDirty=false;RecipeLoadedPending=false;
 }
 bool UProcessControlUI::ReadRecipeDraft(FProcessRecipe& Out,FString& Error) const
@@ -289,13 +329,24 @@ bool UProcessControlUI::ReadRecipeDraft(FProcessRecipe& Out,FString& Error) cons
     for(auto& E:R.Entries)if(E.Enabled&&!E.FullStock&&E.Supplier==I&&!SetCount(I,FString::Printf(TEXT("FeedSlot%dTarget"),Slot),E.TargetKg,E.ToleranceKg))return false;
   }
  }
- Error=ProcessRecipe::Validate(R,true);if(!Error.IsEmpty())return false;Out=R;return true;
+ auto Pick=[&](const TCHAR* N){auto* B=Cast<UComboBoxString>(W->GetWidgetFromName(N));return B?B->GetSelectedIndex():INDEX_NONE;};
+ const int Kind=Pick(TEXT("FaultKind"));
+ if(Kind>0){
+  auto& F=R.Exception;F.Kind=Kind==1?TEXT("vt_open"):TEXT("supply_pressure_drop");
+  F.Supplier=Pick(TEXT("FaultSource"));
+  F.Target=Kind==1?FString(TEXT("VT")):ProcessPlantBinding::SupplierId(Pick(TEXT("FaultTarget")));
+  const double N=NumberOf(W,TEXT("FaultArrivals"));
+  F.Arrivals=FMath::IsFinite(N)&&N>=1&&N<=MAX_int32&&N==FMath::FloorToDouble(N)?int32(N):0;
+  F.DurationSeconds=NumberOf(W,TEXT("FaultDuration"));
+  if(Kind==2)F.PressurePa=Native(TEXT("FaultPressure"),OriginalRecipeDraft.Exception.PressurePa,.001);
+ }
+ Out=R;Error=ProcessRecipe::Validate(R,true);return Error.IsEmpty();
 }
 void UProcessControlUI::LoadSelectedRecipe()
 {
  if(!RecipeEditable()){Refresh();return;}auto* W=Widget.Get();auto* C=Cast<UComboBoxString>(W->GetWidgetFromName(TEXT("RecipeFileList")));const int I=C?C->GetSelectedIndex()-1:INDEX_NONE;
  FProcessRecipe R;if(!RecipeFiles.IsValidIndex(I))RecipeMessage=TEXT("불러올 레시피를 선택하세요.");
- else if(FProcessRecipeStore().Load(RecipeFiles[I].File,R,RecipeMessage)){FillRecipeDraft(R);RecipeLoadedPending=true;RecipeMessage=TEXT("불러오기 완료 · 편집값만 변경했습니다. 전체 적용 후 시작하세요.");}
+ else if(FProcessRecipeStore().Load(RecipeFiles[I].File,R,RecipeMessage)){FillRecipeDraft(R);if(auto* Modes=Cast<UComboBoxString>(W->GetWidgetFromName(TEXT("RecipeExecutionMode"))))Modes->SetSelectedIndex(0);RecipeLoadedPending=true;RecipeMessage=TEXT("불러오기 완료 · 편집값만 변경했습니다. 전체 적용 후 시작하세요.");}
  Refresh();
 }
 void UProcessControlUI::CopyAppliedRecipe(){if(RecipeEditable())if(auto* S=Service.Get()){FillRecipeDraft(S->GetAppliedRecipe());RecipeMessage=TEXT("현재 적용값을 편집으로 복사했습니다. 장비 명령은 보내지 않았습니다.");}Refresh();}
@@ -324,6 +375,25 @@ void UProcessControlUI::RefreshRecipeControls()
  const bool Edit=!S->WebOwnsControl()&&!S->AutoRun.State.Active&&!S->State.AutomationActive&&!S->State.IsStopping();
  const auto Applied=S->GetAppliedRecipe();
  if(!RecipeDirty&&!RecipeLoadedPending&&!ProcessRecipe::Same(OriginalRecipeDraft,Applied))FillRecipeDraft(Applied);
+ if(auto* Body=W->GetWidgetFromName(TEXT("ExceptionBody"))){
+  Body->SetIsEnabled(Edit);
+  if(Body->GetVisibility()!=ESlateVisibility::Collapsed){
+   auto* Kind=Cast<UComboBoxString>(W->GetWidgetFromName(TEXT("FaultKind")));
+   const int K=Kind?Kind->GetSelectedIndex():0;
+   FProcessRecipe Candidate;FString Why,Field;
+   ReadRecipeDraft(Candidate,Why);
+   const FString Issue=ProcessRecipe::ExceptionError(Candidate,Field);
+   for(const TCHAR* Key:{TEXT("Kind"),TEXT("Source"),TEXT("Target"),TEXT("Arrivals"),TEXT("Duration"),TEXT("Pressure")}){
+    const FString Name=FString(TEXT("Fault"))+Key;
+    const bool DropOnly=Name==TEXT("FaultTarget")||Name==TEXT("FaultPressure");
+    const bool Show=Name==TEXT("FaultKind")||(K>0&&(!DropOnly||K==2));
+    W->GetWidgetFromName(*(Name+TEXT("Column")))->SetVisibility(Show?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+    Label(W,*(Name+TEXT("Error")),Field==Key?Issue:FString());
+   }
+   W->GetWidgetFromName(TEXT("FaultValveTarget"))->SetVisibility(K==1?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+   Label(W,TEXT("FaultPreview"),!Issue.IsEmpty()?Issue:K>0&&Candidate.Exception.Kind.IsEmpty()?Why:ProcessRecipe::ExceptionPreview(Candidate.Exception));
+  }
+ }
  const auto Sizes=S->LoadedDiametersMm();
  if(LastRecipeDiametersMm!=Sizes || LastRecipeEpoch!=S->State.Snapshot.Epoch){
   LastRecipeDiametersMm=Sizes;LastRecipeEpoch=S->State.Snapshot.Epoch;

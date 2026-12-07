@@ -169,7 +169,9 @@ private:
  void MaintainSupplyAPurge(int64 Revision, bool KeepAlive);
  void RevokeSupplyAPurge();
  bool SetSimulationRunning(bool Run, int64 Epoch, int64& Revision, FString& Reason,FPlantInletDoseTarget Meter={});
- bool RequestAllClosed(int64 Epoch, int64& Revision, FString& Reason);
+ bool AdmitExceptionStart(const FPlantExceptionSnapshot& Plan,FString& Reason,TFunctionRef<bool()> StartBatch);
+ void EndExceptionScope(bool Completed,bool NewNormalBatch=false);
+ bool RequestAllClosed(int64 Epoch, int64& Revision, FString& Reason,bool InitialBatchStop=false);
  void PublishControls();
  bool LegacyControlsAllowed() const;
  bool AwaitingOperationStart=false;

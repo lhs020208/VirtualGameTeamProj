@@ -5,6 +5,7 @@
 #include "ProcessAutoRun.h"
 #include "ProcessRecipe.h"
 #include "PlantSimulationMode.h"
+#include "ProcessTrialHistory.h"
 #include "ProcessControlService.generated.h"
 
 class APowderPlantTest;
@@ -13,6 +14,7 @@ struct FProcessOperatorWarning
 {
     FString Key, Equipment, Label, Observation, Action, Diagnostic;
     FGuid Occurrence;
+    double FirstSimulationSeconds=0;
 };
 
 /** Single control owner for the explicitly bound plant. UI never writes actor/worker state. */
@@ -36,9 +38,12 @@ public:
     static bool LoadParticleCounts(const FString& DataDirectory,TArray<int32>& Counts);
     static bool LoadParticleSettings(const FString& DataDirectory,TArray<int32>& Counts,EPlantSimulationMode& Mode,TArray<double>* Diameters=nullptr);
     void Detach();
+    FProcessTrialHistory TrialHistory;
     void Tick();
     const TArray<FProcessOperatorWarning>& OperatorWarnings() const { return Warnings; }
     const TArray<FString>& WarningHistory() const { return WarningEvents; }
+    FString InterventionText(const FString& Equipment,bool Compact=false) const;
+    TArray<FString> InterventionHistory() const;
     FString WarningProcessState() const;
     FString WarningNextAction(const FProcessOperatorWarning& Warning) const;
     FProcessCommandRecord Request(const FString& Equipment, EProcessCommand Command, double Value, FGuid RequestId = FGuid());
@@ -56,6 +61,8 @@ public:
     UPROPERTY(Config) FProcessAutoSettings AutoSettings;
     UFUNCTION(BlueprintPure,Category="Process UI|Automatic") FProcessAutoSnapshot GetAutomaticSnapshot() const { return AutoRun.State; }
     bool StartAutomaticA();
+    FString ExceptionStartReason() const;
+    bool StartRecipeExecution(const FString& Mode,int64 AppliedRevision,FString& Reason);
     UFUNCTION(BlueprintCallable) bool ResumeAutomaticBatch();
     UFUNCTION(BlueprintCallable) FString CheckAutomaticBatch();
     FString RecordRecoveryReview(double Now);
@@ -99,6 +106,27 @@ private:
     FGuid WarningBatch;
     double WarningBatchSince=0;
     TSet<FGuid> ResolvedTimeouts;
+    void UpdateWarningScope(double Now);
+    void SetOperatorWarning(const FString& Kind,const FString& Equipment,bool Present,const FString& Label,
+        const FString& Observation,const FString& Action,const FString& Diagnostic=FString());
+    void ObserveCommandIntent(double Now);
+    struct FIntentSample {
+        int64 Revision=-1;
+        FGuid Stage;
+        double Target=0,ClosedAngle=0;
+        bool Confirmed=false;
+    };
+    TMap<FString,FIntentSample> ValveIntent,PressureIntent;
+    int64 IntentSequence=-1;
+    FGuid IntentStop;
+    struct FIntervention {
+        FGuid Request,Batch,Stop;
+        FString Before,Scope;
+        bool Web=false;
+    };
+    TArray<FIntervention> Interventions;
+    void RememberIntervention(const FProcessCommandRecord& R,bool Web);
+    FString DescribeIntervention(const FIntervention& Event,const FProcessCommandRecord& R,bool Compact) const;
     FString ReviewedRecoveryKey;
     enum class EScaleStage { Idle, ZeroChecked, Loaded, Removed, Complete };
     EScaleStage ScaleStage=EScaleStage::Idle;

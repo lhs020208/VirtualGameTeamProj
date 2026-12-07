@@ -53,6 +53,11 @@
 
 #diagram{height:auto}
 #diagram-routes{position:relative}
+.intervention,#intervention-detail{color:#174f68;white-space:pre-line;overflow-wrap:anywhere}
+.device .intervention{border-top:1px solid var(--line);font-size:12px;line-height:1.35;margin-top:3px}
+#intervention-history{white-space:pre-wrap;overflow-wrap:anywhere}
+#receiver-mixer-route{position:absolute;display:grid;gap:2px;text-align:right;pointer-events:none;color:var(--ink);font-size:14px;line-height:1.45;font-weight:600}
+.device .feed-arrival{font-size:14px;line-height:1.35;color:var(--ink);word-break:keep-all}
 #supplier-cards{display:grid;padding-top:12px}
 #supplier-cards>.device{position:static;transform:none;min-width:0;margin:0 5px;padding:9px;align-content:start}
 .supplier-card .device-name,.supplier-card .device-data{white-space:normal;overflow-wrap:anywhere}
@@ -135,3 +140,7 @@ select option:disabled {
 #recipe-rows .pressure-pair { grid-column:1 / -1; }
 #recipe-rows [id^="recipe-source-editor-"]:empty { display:none; }
 #recipe-shared-pressure, #recipe-feed-receiver { margin-block:.5rem; max-width:34rem; }
+
+#trial-details p { white-space: pre-line; overflow-wrap: anywhere; }
+#trial-details table { width: 100%; table-layout: fixed; }
+#trial-details th, #trial-details td { vertical-align: top; text-align: left; white-space: normal; overflow-wrap: anywhere; }

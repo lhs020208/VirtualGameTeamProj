@@ -19,7 +19,30 @@ export async function sendCommand(kind,equipment,value,unit,extra={}){
  const r={request_id:c.request_id,command:c,status:'queued',message:'요청 중 · 서버 접수 확인 전'};records.set(c.request_id,r);remember();render();
  try{Object.assign(r,await api('command',c));error='';}catch(e){r.status=e.httpStatus?'rejected':'unknown';r.message=e.message+(e.httpStatus?' · 서버 거부 확인':' · 결과 조회 필요, 자동 재전송 없음');}remember();render();return r;
 }
-function button(text,e,k,v,u){const wrap=make('div'),b=make('button',text),why=make('p');b.type='button';b.dataset.command=k;b.dataset.value=String(v);wrap.className='manual-action';why.className='action-reason';b.onclick=()=>sendCommand(k,e,v,u);wrap.append(b,why);return {wrap,b,why,update(){const r=reason(e,k,v);b.disabled=!!r;why.textContent=r;}};}
+function button(text,e,k,v,u){
+ const wrap=make('div'),b=make('button',text),why=make('p');
+ b.type='button';b.dataset.command=k;b.dataset.value=String(v);
+ wrap.className='manual-action';why.className='action-reason';
+ b.onclick=()=>sendCommand(k,e,v,u);wrap.append(b,why);
+ const vtOpen=e==='weigher'&&k==='valve'&&v===1;
+ const airStart=e==='receiver'&&k==='receiver_discharge_air'&&v===1;
+ return {wrap,b,why,update(){
+  const blocked=reason(e,k,v);
+  b.disabled=!!blocked;why.textContent=blocked;
+  if(!vtOpen&&!airStart)return;
+
+  const env=packet?.envelope;
+  if(unavailable||!session||packet?.connection?.status!=='connected'||packet.data_stale||env?.snapshot?.validity!=='valid')return;
+  const action=env.control?.actions?.find(a=>a.equipment===e&&a.kind===k&&a.value===v);
+  if(!action?.operator_guide)return;
+  if(env.control.web_read_only||!state?.owns){
+   if(vtOpen&&env.snapshot.batch?.active)why.textContent=blocked+' · '+action.operator_guide;
+   return;
+  }
+  why.textContent=action.operator_guide;
+  if(airStart&&action.start_requested)b.disabled=true;
+ }};
+}
 const controls=[];
 const pressureDrafts=new Map();
 let draftContext='';
@@ -99,13 +122,15 @@ function mixSpeed(scope){
  box.append(label,summary,row,apply,feedback);controls.push({update});return box;
 }
 function appendValve(root,id){
- const group=make('section'),caption=make('p'),title=make('h4');
+ const group=make('section'),caption=make('p'),intervention=make('p'),title=make('h4');
  const controlsForValve=[button('열기',id,'valve',1,'bool'),button('닫기',id,'valve',0,'bool')];
  function update(){
   const device=packet?.envelope?.snapshot?.equipment.find(item=>item.id===id);
   title.textContent=device?.valve_name??device?.label??'밸브';
   const fresh=!unavailable&&!packet?.data_stale&&packet?.connection.status==='connected'&&packet?.envelope?.snapshot?.validity==='valid';
   caption.textContent=(fresh&&device?.valve_caption)||'현재 위치 미확인';
+  intervention.textContent=(fresh&&selected!==id&&packet.envelope.control?.manual_interventions?.[id]?.detail)||'';
+  intervention.hidden=!intervention.textContent;
   for(const control of controlsForValve)control.update();
   const last=[...records.values()].reverse().find(r=>r.command?.kind==='valve'&&r.command.equipment===id&&
    r.command.run_id===packet?.envelope?.run_id&&r.command.epoch===packet?.envelope?.snapshot?.epoch);
@@ -115,17 +140,22 @@ function appendValve(root,id){
    if(last.message&&['failed','rejected','unknown'].includes(last.status))caption.textContent+=' · '+last.message;
   }
  }
- group.append(title,caption,...controlsForValve.map(c=>c.wrap));root.append(group);
+ group.append(title,caption,intervention,...controlsForValve.map(c=>c.wrap));root.append(group);
  controls.push({update});
 }
 function buildDetail(){const root=$('manual-detail');const env=packet?.envelope,mix=selected==='mixer'&&env?.snapshot?.batch?.active?env.control?.mix_rpm:null;
  const context=pressureContext(env);
  if(env?.snapshot&&context!==draftContext){pressureDrafts.clear();draftContext=context;}
- const identity=JSON.stringify([selected,context,env?.run_id,env?.snapshot?.epoch,env?.snapshot?.equipment.filter(q=>q.kind==="inlet").map(q=>q.id),env?.snapshot?.equipment.find(q=>q.id===selected)?.inlet_notice,mix?.batch_id,mix?.mix_run]);
+ const identity=JSON.stringify([selected,context,env?.run_id,env?.snapshot?.epoch,env?.snapshot?.equipment.filter(q=>q.kind==="inlet").map(q=>q.id),env?.snapshot?.equipment.find(q=>q.id===selected)?.inlet_notice,!!env?.snapshot?.equipment.find(q=>q.id==='receiver')?.metrics?.discharge_air,mix?.batch_id,mix?.mix_run]);
  if(!root||built===identity)return;built=identity;root.replaceChildren();controls.length=0;const e=packet?.envelope?.snapshot?.equipment.find(d=>d.id===selected);if(!e){root.append(make('p','장비 연결 후 지원 조작이 표시됩니다.'));built='';return;}
  root.append(make('h3','선택 장비 수동 조작'));
  if(['supplier','weigher','receiver'].includes(e.kind)&&!env.snapshot.batch.active){
   root.append(number(e.id,'pressure',e.id==='receiver'?'RH-201 수취호퍼 흡입 압력':e.label+' · 호퍼 압력','kPa(g)',.1,-1,e.id==='receiver'?0:1));
+ }
+ if(e.kind==='receiver'&&e.metrics?.discharge_air){
+  root.append(make('h4','수취호퍼 → 믹서 배출 공압'));
+  add('배출 공압 시작','receiver_discharge_air',1,'bool');
+  add('배출 공압 정지','receiver_discharge_air',0,'bool');
  }
  if(e.inlet_notice)root.append(make('p',e.inlet_notice));
  function add(text,k,v,u){const c=button(text,e.id,k,v,u);controls.push(c);root.append(c.wrap);}

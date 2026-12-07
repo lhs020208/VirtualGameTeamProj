@@ -62,8 +62,45 @@ FString ProcessRecipe::ValidateEntries(const TArray<FProcessFeedEntry>& Entries,
   return WithAdditive==(Additives==1)?FString():FString(TEXT("첨가제 역할과 사용 설정이 일치하지 않습니다."));
 }
 
+FString ProcessRecipe::ExceptionError(const FProcessRecipe& R,FString& Field)
+{
+ const auto& E=R.Exception;
+ Field.Reset();
+ if(E.Kind.IsEmpty())return {};
+ Field=TEXT("Kind");
+ const bool Pressure=E.Kind==TEXT("supply_pressure_drop");
+ if(!Pressure&&E.Kind!=TEXT("vt_open"))return TEXT("지원하지 않는 고장 종류입니다.");
+ Field=TEXT("Source");
+ if(E.Supplier<0||E.Supplier>=6||!OrderedEntries(R).ContainsByPredicate([&](const auto& Row){return Row.Enabled&&Row.Supplier==E.Supplier;}))
+  return TEXT("이번 투입 목록에서 사용하는 공급호퍼를 선택하세요.");
+ Field=TEXT("Target");
+ if(E.Target!=(Pressure?ProcessPlantBinding::SupplierId(E.Supplier):FString(TEXT("VT"))))return TEXT("이번 공급호퍼 또는 해당 고장의 VT 대상을 확인하세요.");
+ Field=TEXT("Arrivals");
+ if(E.Arrivals<1)return TEXT("도착 조건은 1개 이상의 정수여야 합니다.");
+ if(R.TargetCounts.IsValidIndex(E.Supplier)&&R.TargetCounts[E.Supplier]>0&&E.Arrivals>R.TargetCounts[E.Supplier])return TEXT("발생 개수가 이번 공급원의 정확한 목표 개수를 초과합니다.");
+ Field=TEXT("Duration");
+ if(!FMath::IsFinite(E.DurationSeconds)||E.DurationSeconds<=0)return TEXT("지속 시간은 0보다 큰 해석초여야 합니다.");
+ Field=TEXT("Pressure");
+ if(Pressure){
+  if(!FMath::IsFinite(E.PressurePa)||FMath::Abs(E.PressurePa)>1000)return TEXT("고장 압력은 −1~+1 kPa(g) 범위로 입력하세요.");
+  const double Base=R.SupplierFeedPa.IsValidIndex(E.Supplier)?R.SupplierFeedPa[E.Supplier]:R.FeedPressurePa.X;
+  if(E.PressurePa>=Base)return TEXT("급락 압력은 해당 공급원의 기준 압력보다 낮아야 합니다.");
+ }
+ Field.Reset();return {};
+}
+
+FString ProcessRecipe::ExceptionPreview(const FProcessRecipeException& E)
+{
+ if(E.Kind.IsEmpty())return TEXT("예외 상황 없음");
+ const FString Action=E.Kind==TEXT("vt_open")?FString(TEXT("WH-101 출구 VT 열림 고장 시작 (완전 열림은 실제 끝 위치에서 확인)")):
+  FString::Printf(TEXT("공급 %c 압력을 %s kPa(g)로"),'A'+E.Supplier,*ProcessDisplay::Number(E.PressurePa/1000.));
+ return FString::Printf(TEXT("%c 공급 중 · 이번 %c 원료가 WH-101에 %d개 이상 도착하면 · %s · %s해석초 동안"),
+  'A'+E.Supplier,'A'+E.Supplier,E.Arrivals,*Action,*ProcessDisplay::Number(E.DurationSeconds));
+}
+
 FString ProcessRecipe::Validate(const FProcessRecipe& R,bool AllowUnnamed)
 {
+ FString FaultField;const FString FaultWhy=ExceptionError(R,FaultField);if(!FaultWhy.IsEmpty())return FaultWhy;
  if(!R.DiameterMm.IsEmpty()||!R.TargetCounts.IsEmpty()){
   if(R.DiameterMm.Num()!=6||R.TargetCounts.Num()!=6)return TEXT("A~F 입자 설정 6개가 필요합니다.");
   for(int32 I=0;I<6;++I){
@@ -145,6 +182,15 @@ FString ProcessRecipe::Encode(const FProcessRecipe& R)
   O->SetNumberField(TEXT("version"),5);O->SetObjectField(TEXT("particle_settings"),Sizes);
  }
  if(FullRows)O->SetNumberField(TEXT("version"),6);
+ if(!R.Exception.Kind.IsEmpty()){
+  const auto& E=R.Exception;Obj F=MakeShared<FJsonObject>();
+  F->SetStringField(TEXT("kind"),E.Kind);F->SetStringField(TEXT("supplier"),ProcessPlantBinding::SupplierId(E.Supplier));
+  F->SetStringField(TEXT("target"),E.Target);F->SetNumberField(TEXT("wh_arrivals"),E.Arrivals);
+  F->SetNumberField(TEXT("duration_s"),E.DurationSeconds);
+  if(E.Kind==TEXT("supply_pressure_drop"))F->SetNumberField(TEXT("pressure_pa"),E.PressurePa);
+  O->SetNumberField(TEXT("base_version"),O->GetNumberField(TEXT("version")));O->SetNumberField(TEXT("version"),7);
+  O->SetObjectField(TEXT("exception_test"),F);
+ }
  FString Text;FJsonSerializer::Serialize(O.ToSharedRef(),TJsonWriterFactory<>::Create(&Text));return Text;
 }
 
@@ -153,7 +199,18 @@ bool ProcessRecipe::Decode(const FString& Text,FProcessRecipe& Out,FString& Erro
  auto Fail=[&](const TCHAR* Why){Error=Why;return false;};Obj O;
  if(Text.Len()>65536||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),O)||!O)return Fail(TEXT("레시피 JSON이 손상됐거나 크기 제한(64 KiB)을 초과했습니다."));
  FString Schema,Mode;double V=0;FProcessRecipe R;
- if(!Str(O,TEXT("schema"),Schema)||Schema!=TEXT("virtual-game-team.batch-recipe")||!Num(O,TEXT("version"),V)||(V!=1&&V!=Version&&V!=3&&V!=4&&V!=5&&V!=6))return Fail(TEXT("지원하지 않는 레시피 형식 또는 버전입니다."));
+ if(!Str(O,TEXT("schema"),Schema)||Schema!=TEXT("virtual-game-team.batch-recipe")||!Num(O,TEXT("version"),V)||(V!=1&&V!=Version&&V!=3&&V!=4&&V!=5&&V!=6&&V!=7))return Fail(TEXT("지원하지 않는 레시피 형식 또는 버전입니다."));
+ if(V==7){
+  const auto F=Sub(O,TEXT("exception_test"));auto& E=R.Exception;FString Supplier;double N=0;
+  if(!Num(O,TEXT("base_version"),V)||V<2||V>6||V!=FMath::FloorToDouble(V)||
+     !Str(F,TEXT("kind"),E.Kind)||E.Kind.IsEmpty()||!Str(F,TEXT("target"),E.Target)||!Str(F,TEXT("supplier"),Supplier)||
+     !Num(F,TEXT("wh_arrivals"),N)||N<1||N>MAX_int32||N!=FMath::FloorToDouble(N)||!Num(F,TEXT("duration_s"),E.DurationSeconds))
+   return Fail(TEXT("예외 상황 형식 또는 발생 개수를 확인하세요."));
+  const bool Pressure=E.Kind==TEXT("supply_pressure_drop");
+  if(F->Values.Num()!=(Pressure?6:5)||(Pressure&&!Num(F,TEXT("pressure_pa"),E.PressurePa)))return Fail(TEXT("고장 종류와 입력 필드가 일치하지 않습니다."));
+  E.Arrivals=int32(N);E.Supplier=ProcessPlantBinding::SupplierIndex(Supplier);
+  O->RemoveField(TEXT("exception_test"));O->RemoveField(TEXT("base_version"));O->SetNumberField(TEXT("version"),V);
+ }
  if(V==5||(V==6&&O->HasField(TEXT("particle_settings")))){
   const auto Sizes=Sub(O,TEXT("particle_settings"));
   if(!Sizes||Sizes->Values.Num()!=6)return Fail(TEXT("호퍼별 입자 설정 누락"));

@@ -3,12 +3,26 @@
 #include "ProcessAutoTypes.h"
 #include "ProcessRecipe.generated.h"
 
+// A trigger observes arrivals from the current feed operation of Supplier only.
+USTRUCT()
+struct FProcessRecipeException
+{
+ GENERATED_BODY()
+ UPROPERTY() FString Kind;
+ UPROPERTY() int32 Supplier=0;
+ UPROPERTY() FString Target=TEXT("VT");
+ UPROPERTY() int32 Arrivals=3;
+ UPROPERTY() double DurationSeconds=2;
+ UPROPERTY() double PressurePa=-800;
+};
+
 /** Configuration only. No worker state, commands, particle IDs or material physics. */
 USTRUCT(BlueprintType)
 struct FProcessRecipe
 {
  GENERATED_BODY()
  UPROPERTY(BlueprintReadOnly) TArray<FProcessFeedEntry> Entries;
+ UPROPERTY() FProcessRecipeException Exception;
  UPROPERTY(BlueprintReadOnly) FString Name;
  UPROPERTY(BlueprintReadOnly) EProcessBatchMode Mode=EProcessBatchMode::Full;
  UPROPERTY(BlueprintReadOnly) FString MaterialA=TEXT("원료 A");
@@ -52,6 +66,8 @@ namespace ProcessRecipe
   return false;
  }
 
+ FString ExceptionError(const FProcessRecipe& R,FString& Field);
+ FString ExceptionPreview(const FProcessRecipeException& E);
  FString ValidateEntries(const TArray<FProcessFeedEntry>& Entries,bool WithAdditive);
  TArray<FProcessFeedEntry> OrderedEntries(const FProcessRecipe& R);
  FString Validate(const FProcessRecipe& R,bool AllowUnnamed=false);

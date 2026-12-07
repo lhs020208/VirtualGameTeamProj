@@ -44,7 +44,6 @@ void UProcessControlUI::BuildPressureControls(UVerticalBox* Panel)
     ButtonStyle.Disabled=FSlateRoundedBoxBrush(FLinearColor(.88f,.90f,.92f),6.f);ButtonStyle.NormalPadding=ButtonStyle.PressedPadding=FMargin(8,7);Apply->SetStyle(ButtonStyle);
     Row->AddChildToHorizontalBox(Apply)->SetPadding(FMargin(8,0));Apply->OnClicked.AddDynamic(this,&UProcessControlUI::ApplyPressure);
     // Text edits, Enter, selection, refresh and 2D/3D changes have no command delegate.
-    Editors->AddChildToVerticalBox(Text(TEXT("PressureAvailability")))->SetPadding(FMargin(0,4));
     Editors->AddChildToVerticalBox(Text(TEXT("ReceiverAirStatus")));
     auto* AirRow=W->WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),TEXT("ReceiverAirRow"));
     Editors->AddChildToVerticalBox(AirRow)->SetPadding(FMargin(0,4));
@@ -58,6 +57,7 @@ void UProcessControlUI::BuildPressureControls(UVerticalBox* Panel)
         else Button->OnClicked.AddDynamic(this,&UProcessControlUI::StopReceiverAir);
     }
     Editors->AddChildToVerticalBox(Text(TEXT("ReceiverAirHelp")));
+    Editors->AddChildToVerticalBox(Text(TEXT("PressureAvailability")))->SetPadding(FMargin(0,4));
     Editors->AddChildToVerticalBox(Text(TEXT("TransferPressureSummary")));
     Editors->AddChildToVerticalBox(Text(TEXT("PressureSummary")));
     Editors->AddChildToVerticalBox(Text(TEXT("PressureCommandStatus")));
@@ -113,19 +113,28 @@ void UProcessControlUI::RefreshPressureControls()
     };
     if(auto* Air=Cast<UTextBlock>(W->GetWidgetFromName(TEXT("ReceiverAirStatus")))){
         const bool Receiver=Id==TEXT("receiver")&&Snapshot.ReceiverAssistFitted;
-        Air->SetVisibility(Receiver?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+        Air->SetVisibility(Id==TEXT("receiver")?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
         auto* Help=CastChecked<UTextBlock>(W->GetWidgetFromName(TEXT("ReceiverAirHelp")));
-        W->GetWidgetFromName(TEXT("ReceiverAirRow"))->SetVisibility(Air->GetVisibility());
-        Help->SetVisibility(Air->GetVisibility());
+        const auto ControlsVisibility=Receiver?ESlateVisibility::Visible:ESlateVisibility::Collapsed;
+        W->GetWidgetFromName(TEXT("ReceiverAirRow"))->SetVisibility(ControlsVisibility);
+        Help->SetVisibility(ControlsVisibility);
+        if(Id==TEXT("receiver")){
+            const auto Discharge=ProcessOperatingReadout::ReceiverDischarge(Snapshot,M.Fresh(Now));
+            FString Status=Discharge.Air;
+            if(Discharge.FlowKnown){
+                if(Snapshot.ReceiverDischargeFlowM3s==0)Status+=TEXT(" · ")+Discharge.Flow;
+                Status+=FString::Printf(TEXT("\n진공 이젝터 %s · 상부 진공관 %s"),
+                    Snapshot.ReceiverVacuumActive?TEXT("작동"):TEXT("정지"),Snapshot.ReceiverVacuumIsolated?TEXT("차단"):TEXT("미차단"));
+            }
+            Air->SetText(FText::FromString(Status));
+        }
         if(Receiver){
             const auto Cmd=EProcessCommand::ReceiverDischargeAir;
+            const FString Access=S->LocalOperatorReason();
             const FString StartReason=M.UnavailableReason(Id,Cmd,1,Now);
-            W->GetWidgetFromName(TEXT("ReceiverAirOn"))->SetIsEnabled(StartReason.IsEmpty()&&!Snapshot.RequestedReceiverDischargeAir);
-            W->GetWidgetFromName(TEXT("ReceiverAirOff"))->SetIsEnabled(M.UnavailableReason(Id,Cmd,0,Now).IsEmpty()&&(Snapshot.RequestedReceiverDischargeAir||Snapshot.ReceiverDischargeFlowM3s>0));
-            Help->SetText(FText::FromString(StartReason));
-            const bool Fresh=M.Connected&&Snapshot.Error.IsEmpty()&&Snapshot.Validity==EPlantValueValidity::Valid&&Now>=Snapshot.PublishedWallSeconds&&Now-Snapshot.PublishedWallSeconds<=2.;
-            Air->SetText(FText::FromString(Fresh?FString::Printf(TEXT("진공 이젝터 %s · 상부 진공관 %s · 배출 보조 공기 %.2f L/s"),
-                Snapshot.ReceiverVacuumActive?TEXT("작동"):TEXT("정지"),Snapshot.ReceiverVacuumIsolated?TEXT("차단"):TEXT("미차단"),1000*Snapshot.ReceiverDischargeFlowM3s):TEXT("배출 공압 상태 확인 대기")));
+            W->GetWidgetFromName(TEXT("ReceiverAirOn"))->SetIsEnabled(Access.IsEmpty()&&StartReason.IsEmpty()&&!Snapshot.RequestedReceiverDischargeAir);
+            W->GetWidgetFromName(TEXT("ReceiverAirOff"))->SetIsEnabled(Access.IsEmpty()&&M.UnavailableReason(Id,Cmd,0,Now).IsEmpty()&&(Snapshot.RequestedReceiverDischargeAir||Snapshot.ReceiverDischargeFlowM3s>0));
+            Help->SetText(FText::FromString(Access.IsEmpty()?ProcessOperatingReadout::ManualStartGuide(M,S->AutoRun.State,Cmd,Now):Access));
         }
     }
     const int32 Supplier=ProcessPlantBinding::SupplierIndex(Id);

@@ -12,6 +12,7 @@ struct FCommand
  FGuid Id,PressureStage;
  FString SupplierId,PressureStopId;
  FString Run,Lease,Equipment,Kind,Unit;
+ FString ExecutionMode=TEXT("normal");
  FString RecipeJson,FileId,FileVersion,RecipeRevision,RecipeFingerprint,BatchId,CheckToken;
  FString SimulationMode;
  TArray<int32> ChargeCounts;

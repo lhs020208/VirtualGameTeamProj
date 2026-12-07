@@ -16,6 +16,9 @@
 #include "PlantDoseValidation.h"
 #include "PlantDoseTrace.h"
 #include "PlantWorkerDose.h"
+#include "PlantRecipeException.h"
+#include "Misc/SecureHash.h"
+#include <condition_variable>
 #include "PlantInletDose.h"
 #include "PlantTransferDiagnostics.h"
 #include "PlantBendDiagnostics.h"
@@ -125,7 +128,14 @@ struct FPlantRuntime {
  FPlantSimulationSnapshot Published;
  std::thread Thread;std::mutex Mutex;std::atomic<bool> Quit{false};
  FPlantControlTargets Mailbox;
+ FPlantExceptionSnapshot ExceptionOffer;
+ FGuid ReviewedOffer,LastCommittedOffer;
+ int64 CommittedRevision=0;
+ bool OfferAccepted=false,ClearPreviousException=false;
+ int64 OfferConnection=0;
+ std::condition_variable OfferReply;
  int64 ScopedPressureUploadedRevision=0;double ScopedPressureUploadedPa=0;
+ TArray<double> PublishedNominalSources;double PublishedNominalCommon=0;
  // Reused on the game thread after copying a published generation under Mutex.
  std::vector<powder::Grain> DisplayPoints;
  TArray<TArray<FTransform>> DisplayTransforms;
@@ -134,8 +144,21 @@ struct FPlantRuntime {
  FPlantRuntime(powder::GranularConfig C,std::vector<powder::Grain> P,std::vector<powder::PlantRoute> Routes,double Timeout,double Fraction,double TransferWait,bool Start,double Pressure,double Speed,FPlantTransferSettings TransferSettings,FVector CountMin,FVector CountMax,bool Regulated,bool GuardOpening,TArray<int32> SupplierById):Points(P){
   Mailbox.Running=Start;Mailbox.Pressure=Pressure;Mailbox.RPM=15;
   Thread=std::thread([this,C=std::move(C),P=std::move(P),Routes=std::move(Routes),Timeout,Fraction,TransferWait,TransferSettings,CountMin,CountMax,Regulated,GuardOpening,SupplierById=MoveTemp(SupplierById)]()mutable{
+   FPlantRecipeException Fault;double CompletedSeconds=0;
    try{
     FPlantControlTargets Control;{std::lock_guard<std::mutex>L(Mutex);Control=Mailbox;}
+    // Fingerprint the actual solver inputs in permanent ID order. Initial velocities are zero.
+    FSHA1 LayoutHash;
+    auto Bytes=[&](const void* Data,uint32 Size){if(Size)LayoutHash.Update(static_cast<const uint8*>(Data),Size);};
+    Bytes(&C.count,sizeof(C.count));Bytes(P.data(),uint32(P.size()*sizeof(powder::Grain)));
+    Bytes(SupplierById.GetData(),SupplierById.Num()*sizeof(int32));
+    Bytes(C.plant_particle_radii.data(),uint32(C.plant_particle_radii.size()*sizeof(float)));
+    Bytes(C.plant_supplier_radii.data(),6*sizeof(float));Bytes(&C.radius,sizeof(C.radius));Bytes(&C.dt,sizeof(C.dt));
+    Bytes(&C.simplified_plant,sizeof(C.simplified_plant));Bytes(&C.backend,sizeof(C.backend));
+    Bytes(C.plant_data.data(),uint32(C.plant_data.size()*sizeof(powder::Grain)));
+    for(const auto& Route:Routes){const uint32 N=uint32(Route.cells.size());Bytes(&Route.phase,sizeof(Route.phase));Bytes(&N,sizeof(N));Bytes(Route.cells.data(),N*sizeof(int));}
+    LayoutHash.Final();uint8 Digest[20];LayoutHash.GetHash(Digest);
+    const FString InitialLayout=SupplierById.Num()==int32(P.size())?BytesToHex(Digest,20):FString();
     FPlantTransferTelemetry Telemetry(C,Routes,TransferSettings);
     FPlantFeedPreparation Preparation(C,Routes,Telemetry,TransferSettings.StableSimulationSeconds,GuardOpening&&C.count>0);
     FPlantSupplyABatch Batch(C,SupplierById,Telemetry,Preparation,Regulated&&GuardOpening);
@@ -181,6 +204,35 @@ struct FPlantRuntime {
     auto PhysicalAngle=[&](){return C.plant_powered_mixer?MixerState.angle_rad:double(GPU.angle());};
     auto MixerTargetReady=[&](double Target){return C.plant_powered_mixer?(!MixerState.tripped&&std::abs(MixerState.target_rad_s/0.10471975511965977-Target)<.001&&MixerState.rpm()>0):true;};
     auto ValveStates=GPU.plant_valve_states();std::vector<double> ValveApertures(ValveStates.size(),0),LastValveAngles(ValveStates.size(),0);
+    const bool CanDropPressure=Regulated&&GuardOpening&&C.count>0&&Gates.size()==6&&Batch.Snapshot().Supported&&Batch.Snapshot().Error.IsEmpty();
+    const bool CanDriveVT=CanDropPressure&&C.plant_powered_valves&&ValveStates.size()>Gates.size();
+    // Only the actuator input and the selected reservoir are overridden. The mailbox remains the operator/controller intent.
+    auto Boundary=[&](const FVector& Gauge,const TArray<double>& Sources){
+     auto P=Reservoirs(Gauge,Sources);
+     if(Fault.Active()&&Fault.Pressure()){
+      if(!P.individual){P.sources.fill(P.supply);P.individual=true;}
+      P.sources[Fault.Event.Supplier]=Fault.Event.PressurePa;
+     }
+     return P;
+    };
+    auto ApplyFaultProtection=[&](){
+     if(!Fault.Pending()&&!Fault.Active())return;
+     if(std::any_of(ValveStates.begin(),ValveStates.end(),[](const auto& V){return V.tripped;})){
+      Fault.Finish(TEXT("cancelled"),TEXT("밸브 과부하 보호"),GPU.time());return;
+     }
+     if(Fault.Event.Capture>0&&((InletDose.Current(Fault.Event.Capture,Fault.Event.Supplier)&&InletDose.Fault)||
+        (DoseCutoff.State.BatchRevision==Fault.Event.Capture&&DoseCutoff.State.Cancelled&&
+         Control.DoseCutoffRevision>0&&Control.DoseCutoffRevision==DoseCutoff.State.ArmRevision)||
+        !Batch.Recovery.ForeignIds.IsEmpty()))
+      Fault.Finish(TEXT("cancelled"),TEXT("자동 계량 보호 또는 오원료 감지"),GPU.time());
+    };
+    auto ObserveFault=[&](){
+     if(!Fault.Event.BatchId.IsValid())return;
+     const int I=Fault.Event.Supplier;
+     if(Fault.Pressure())Fault.Observe(GPU.time(),AppliedSources.IsValidIndex(I)?AppliedSources[I]:AppliedTargets.X,PressureState.applied.source(I));
+     else Fault.Observe(GPU.time(),Control.WeighingOpen?90.:0.,FMath::RadiansToDegrees(ValveStates[Gates.size()].angle_rad));
+    };
+    auto DriveTarget=[&](){C.plant_data[HopperGate+1].y=(OpenHopper||(Fault.Active()&&!Fault.Pressure()&&!ValveStates[Gates.size()].tripped))?1.f:0.f;};
     bool LastReceiverAirRequested=false;
     auto ReceiverPermit=[&](){
      const bool Healthy=!C.plant_powered_valves||(!ValveStates[Gates.size()+1].tripped&&!ValveStates[Gates.size()].tripped);
@@ -235,6 +287,8 @@ struct FPlantRuntime {
     int TransferFlowCell=-1;for(const auto& Route:Routes)if(Route.phase==1&&!Route.cells.empty())TransferFlowCell=Route.cells.front()+2;
     // Telemetry only: called under Mutex, with results from a completed GPU batch.
     auto Publish=[&](EPlantExecutionState Execution){
+     Published.InitialParticleLayout=InitialLayout;ObserveFault();Published.ExceptionTest=Fault.Event;Published.PressureExceptionSupported=CanDropPressure;Published.ValveExceptionSupported=CanDriveVT;
+     PublishedNominalSources=AppliedSources;PublishedNominalCommon=AppliedTargets.X;
      Published.Validity=EPlantValueValidity::Valid;Published.Execution=Execution;
      Published.PhysicalSeconds=Time;Published.InWeighingHopper=WH;Published.InReceiver=RH;Published.InMixer=MX;Telemetry.Publish(Published);
      auto& Load=Published.WeighingLoadCell;
@@ -291,6 +345,7 @@ struct FPlantRuntime {
      Published.AppliedRPMRevision=LastRPMRevision;Published.AppliedRPMSimulationSeconds=LastRPMApplicationTime;
      Published.Transfer.CarrierRegulated=Regulated;
      Published.ReceiverAssistFitted=PressureState.discharge_air_fitted;
+     Published.WorkerRequestedReceiverDischargeAir=LastReceiverAirRequested;
      Published.ReceiverDischargeFlowM3s=PressureState.discharge_m3s;
      Published.ReceiverVacuumActive=PressureState.vacuum_active;
      Published.ReceiverVacuumIsolated=PressureState.vacuum_isolated;
@@ -311,7 +366,30 @@ struct FPlantRuntime {
     auto LastPublish=std::chrono::steady_clock::now(),LastControl=LastPublish;
     auto EmptyDeadline=LastPublish;
     while(!Quit){
-     {std::lock_guard<std::mutex>L(Mutex);Control=Mailbox;}
+     {
+      std::lock_guard<std::mutex>L(Mutex);Control=Mailbox;
+      if(ClearPreviousException&&!Fault.Pending()&&!Fault.Active()&&!Fault.RestorePending){
+       Fault=FPlantRecipeException();ClearPreviousException=false;
+      }
+      if(ExceptionOffer.BatchId.IsValid()&&ReviewedOffer!=ExceptionOffer.BatchId){
+       ReviewedOffer=ExceptionOffer.BatchId;
+       OfferAccepted=OfferConnection==Control.ObservationConnection&&
+        !Fault.Active()&&!Fault.Pending()&&!Fault.RestorePending&&!Quit&&ExceptionOffer.Supplier>=0&&ExceptionOffer.Supplier<6&&
+        ExceptionOffer.Threshold>0&&FMath::IsFinite(ExceptionOffer.DurationSeconds)&&ExceptionOffer.DurationSeconds>0&&
+        ((CanDriveVT&&ExceptionOffer.Kind==TEXT("vt_open")&&ExceptionOffer.Target==TEXT("VT"))||
+         (CanDropPressure&&ExceptionOffer.Kind==TEXT("supply_pressure_drop")&&ExceptionOffer.Target==ProcessPlantBinding::SupplierId(ExceptionOffer.Supplier)&&
+          FMath::IsFinite(ExceptionOffer.PressurePa)&&FMath::Abs(ExceptionOffer.PressurePa)<=1000));
+       OfferReply.notify_all();
+      }
+      if(LastCommittedOffer.IsValid()&&LastCommittedOffer==ReviewedOffer&&Fault.Event.BatchId!=ReviewedOffer)
+       Fault.Arm(ExceptionOffer,CommittedRevision);
+      if(Fault.Event.BatchId.IsValid()&&(Control.ExceptionBatch!=Fault.Event.BatchId||Control.ObservationConnection!=OfferConnection)){
+       if(Control.ExceptionBatchFinished)Fault.Finish(Fault.Pending()?TEXT("unreached"):TEXT("ended"),TEXT("배치 종료"),GPU.time());
+       else Fault.Finish(TEXT("cancelled"),Control.ExceptionStoppedBatch==Fault.Event.BatchId?TEXT("전체 정지로 시험 취소"):
+        Control.ObservationConnection!=OfferConnection?TEXT("제어 연결 종료로 시험 취소"):TEXT("배치 취소"),GPU.time());
+      }
+     }
+     Fault.Scope(Batch,GPU.time());
      UseConfirmedSpeed();
      const auto& MeterTarget=Control.InletDose;
      const bool HasMeter=MeterTarget.Capture>0&&MeterTarget.Supplier>=0&&MeterTarget.Supplier<6;
@@ -384,7 +462,7 @@ struct FPlantRuntime {
       if(!Settling){
        LastDoseAttempt=Control.DoseFinalizeRevision;
        if(Ready&&InletVerified&&SupplyResidual[Supplier]==0)Batch.FinalizeDose(Current,GPU.time(),Control.DoseCaptureRevision,Control.DoseFinalizeRevision,Control.DoseTargetKg,Control.DoseToleranceKg,Control.DoseFullStock,NeedInletProof?Control.InletDose.Count:0);
-       else Batch.RejectDose(Control.DoseFinalizeRevision,TEXT("최종 계량 취소/만료 또는 실제 공급·출구 닫힘/공기 차단 미확인"));
+       else Batch.RejectDose(Control.DoseFinalizeRevision,TEXT("최종 계량 취소/만료 또는 실제 공급·출구 닫힘/공기 차단 미확인"),GPU.time());
        const auto& Dose=Batch.Snapshot();
        PlantDoseTrace::Write(TEXT("dose_finalized"),Batch.ActiveSupplier(),GPU.time(),Published.Sequence,Control.Revision,Dose.CaptureRevision,Dose.DoseFinalKg,Brakes[Batch.ActiveSupplier()].PredictedSpillKg);
        UE_LOG(LogTemp,Display,TEXT("A_DOSE_FINAL supplier=%d capture=%lld revision=%lld time=%.9f target_kg=%.12g tolerance_kg=%.12g measured_kg=%.12g selected=%d source=%d accepted=%d reason=%s"),Supplier,Dose.CaptureRevision,LastDoseAttempt,GPU.time(),Control.DoseTargetKg,Control.DoseToleranceKg,Dose.DoseFinalKg,Dose.WeighingCount,Dose.InventorySourceCount,Dose.DoseFinalized,*Dose.DoseReason);
@@ -430,6 +508,13 @@ struct FPlantRuntime {
       }
      }
      Preparation.SyncIntent(Control,GPU.time(),FPlatformTime::Seconds());
+     if(!Control.Running&&Fault.RestorePending){
+      const auto Base=Reservoirs(AppliedTargets,AppliedSources);
+      PressureState=powder::plant_set_regulated_pressures(C.plant_data,Routes,Base,Open,PreviousRequest,OpenHopper,PreviousHopper,OpenReceiver,{},C.plant_powered_valves?&ValveApertures:nullptr,ReceiverPermit());
+      if(C.plant_powered_valves)GPU.update_plant_controls(C.plant_data);else GPU.update_plant_field(C.plant_data);
+      ValvePressureRevision=-1;
+      ObserveFault();Fault.RestorePending=false;
+     }
      // Even a paused worker removes a revoked gas boundary before acknowledging the pause.
      if(!Control.Running&&(PressureState.purge.enabled||PressureState.purge.gauge_pa!=0||PressureState.discharge_m3s>0||PressureState.vacuum_active)){
       auto Cleared=powder::plant_set_regulated_pressures(C.plant_data,Routes,
@@ -684,9 +769,35 @@ struct FPlantRuntime {
       if(ApplySpeed){S=Control.SpeedRPM;SpeedTime=GPU.time();SpeedAngle=PhysicalAngle();}
       else SpeedRejected=Control.SpeedRevision;
      }
+     int StepCount=16;
+     if(Fault.Pending()||Fault.Active()||Fault.RestorePending){
+      std::unique_lock<std::mutex> Commit(Mutex,std::defer_lock);
+      if(!MixerCommit.owns_lock())Commit.lock();
+      if(Mailbox.Revision!=Control.Revision||Mailbox.ExceptionBatch!=Control.ExceptionBatch||Mailbox.ObservationConnection!=Control.ObservationConnection)continue;
+      Fault.Scope(Batch,GPU.time());
+      ApplyFaultProtection();
+      const int I=Fault.Event.Supplier;
+      // Recompute from the currently admitted nominal targets, also on expiry/cancellation.
+      const auto Effective=Boundary(AppliedTargets,AppliedSources);
+      const bool GasChanged=PressureState.applied.source(I)!=Effective.source(I);
+      const float OldDrive=C.plant_data[HopperGate+1].y;
+      if(GasChanged){
+       PressureState=powder::plant_set_regulated_pressures(C.plant_data,Routes,Effective,Open,Open,OpenHopper,OpenHopper,OpenReceiver,PressureState.purge,C.plant_powered_valves?&ValveApertures:nullptr,ReceiverPermit());
+       PressureAppliedTime=GPU.time();ValvePressureRevision=-1;
+      }
+      if(!Fault.Pressure())DriveTarget();
+      if(GasChanged||OldDrive!=C.plant_data[HopperGate+1].y){
+       if(C.plant_powered_valves)GPU.update_plant_controls(C.plant_data);else GPU.update_plant_field(C.plant_data);
+      }
+      ObserveFault();Fault.RestorePending=false;
+      if(Fault.Active()){
+       const double Steps=(Fault.Event.DurationSeconds-(GPU.time()-Fault.Event.TriggerSeconds))/C.dt;
+       StepCount=FMath::CeilToInt(FMath::Clamp(Steps,1.,16.));
+      }
+     }
      const auto SolveStart=std::chrono::steady_clock::now();
      const double BeforeGasStep=GPU.time();
-     GPU.advance(16,float(S),false);
+     GPU.advance(StepCount,float(S),false);CompletedSeconds=GPU.time();
      const auto NewLoad=GPU.plant_weighing_load();
      if(NewLoad.sample_seconds!=LoadCell.sample_seconds)LoadSampleUtc=FDateTime::UtcNow();
      LoadCell=NewLoad;
@@ -712,12 +823,14 @@ struct FPlantRuntime {
      }
      if(Regulated&&RefreshGas){
       auto LastReceiverPa=PressureState.applied.receiver;
-      PressureState=powder::plant_set_regulated_pressures(C.plant_data,Routes,Reservoirs(AppliedTargets,AppliedSources),Open,Open,OpenHopper,OpenHopper,
+      PressureState=powder::plant_set_regulated_pressures(C.plant_data,Routes,Boundary(AppliedTargets,AppliedSources),Open,Open,OpenHopper,OpenHopper,
          OpenReceiver,PressureState.purge,C.plant_powered_valves?&ValveApertures:nullptr,ReceiverPermit());
+      if(Fault.Active()&&!Fault.Pressure())DriveTarget();
       if(C.plant_powered_valves)GPU.update_plant_controls(C.plant_data);else GPU.update_plant_field(C.plant_data);
       if(LastReceiverPa!=PressureState.applied.receiver)PressureAppliedTime=GPU.time();
       ValvePressureRevision=-1;
      }
+     ObserveFault();
      if(ApplySpeed){SpeedRPM=Control.RPM=Control.SpeedRPM;SpeedRun=Control.MixRun;SpeedApplied=Control.SpeedRevision;}
      Batch.ObserveMix(GPU.time(),Control.AutomaticMixClock&&!MixerState.tripped,ActualRPM);
      for(int Supplier=0;Supplier<6;++Supplier){auto& Brake=Brakes[Supplier];auto& BrakeControl=BrakeControls[Supplier];auto& BrakePendingRevision=BrakePendingRevisions[Supplier];
@@ -811,6 +924,23 @@ struct FPlantRuntime {
       // Stop, disconnect and explicit recovery invalidate its scope before the upload.
       DoseTriggered|=Before!=InletDose.OpeningDegrees||Failed!=InletDose.Fault||WasClosing!=InletDose.Closing;
      }
+     // Sample the just-completed particle step before any service can finalize this dose.
+     if(Fault.Pending())Fault.Scope(Batch,GPU.time());
+     if(Fault.Pending()&&Fault.Event.Capture){
+      if(!DoseObserved){auto Current=ReadParticles();Batch.Observe(Current,GPU.time());}
+      std::lock_guard<std::mutex> Commit(Mutex);
+      if(Mailbox.ExceptionBatch==Fault.Event.BatchId&&Mailbox.ObservationConnection==Control.ObservationConnection&&Mailbox.Running){
+       const int I=Fault.Event.Supplier;
+       const double RequestPa=AppliedSources.IsValidIndex(I)?AppliedSources[I]:AppliedTargets.X;
+       ApplyFaultProtection();
+       Fault.Sample(Batch,GPU.time(),Fault.Pressure()?RequestPa:(Control.WeighingOpen?90.:0.),
+         Fault.Pressure()?PressureState.applied.source(I):FMath::RadiansToDegrees(ValveStates[Gates.size()].angle_rad));
+      }
+     }
+     if(C.count&&!DoseObserved&&!Fault.Pending()&&PhysicalHopperOpen()&&Batch.Snapshot().Valid&&
+        Batch.Snapshot().CaptureRevision>0&&!Batch.Snapshot().DoseFinalized){
+      Batch.ObserveTransitArrivals(GPU.snapshot());
+     }
      // Equipment-only mode advances real drive dynamics at wall-clock 1x; never dispatch particles.
      if(C.count==0){EmptyDeadline+=std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(16*double(C.dt)));std::this_thread::sleep_until(EmptyDeadline);}
      if(C.count && (C.simplified_plant || PaceReference.GetValueOnAnyThread()!=0)){
@@ -822,7 +952,9 @@ struct FPlantRuntime {
      Active+=std::chrono::duration<double>(std::chrono::steady_clock::now()-Begin).count();
      if(PhaseNow==0||(PhaseNow==1&&!WantHopper))StageStart=GPU.time(); // An intentional closed supply is not a timeout.
      // Empty equipment publishes every 16 ms batch so 60 fps rendering gets fresh shaft angles.
-     if(C.count==0||DoseTriggered||std::chrono::duration<double>(std::chrono::steady_clock::now()-LastPublish).count()>.1){
+     const bool FaultEventChanged=Fault.Event.Status!=Published.ExceptionTest.Status||
+      Fault.Event.FirstChangeSeconds!=Published.ExceptionTest.FirstChangeSeconds;
+     if(C.count==0||DoseTriggered||FaultEventChanged||std::chrono::duration<double>(std::chrono::steady_clock::now()-LastPublish).count()>.1){
       auto Next=DoseObserved?std::move(DosePoints):ReadParticles();auto Velocities=DoseObserved?std::move(DoseVelocity):GPU.velocity_snapshot();Batch.Observe(Next,GPU.time());ObserveBrake(Next,Velocities,GPU.time());ObserveResidual(Next);
       if(PurgeSupported&&C.count>0)BendDiagnostics.Capture(GPU,Next,Velocities,Preparation,C,Routes,PressureState,Control.Revision,SupplyResidual[1]);Telemetry.Observe(Next,GPU.time(),PhysicalHopperOpen(),PhysicalReceiverOpen());int W,H,M;Count(Next,W,H,M,CountMin,CountMax);
       if(C.count>0)Diagnostics.Capture("sample",GPU,Next,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver);
@@ -831,7 +963,9 @@ struct FPlantRuntime {
       LastPublish=std::chrono::steady_clock::now();
      }
     }
-   }catch(const std::exception&E){std::lock_guard<std::mutex>L(Mutex);Error=E.what();Published.Error=UTF8_TO_TCHAR(E.what());Published.Validity=EPlantValueValidity::Error;Published.AppliedPressureValid=false;Published.SupplyAPurge.Valid=false;Published.SupplyABrake.Valid=false;Published.SupplyBBrake.Valid=false;Published.SupplyCBrake.Valid=false;Published.SupplyDBrake.Valid=Published.SupplyEBrake.Valid=Published.SupplyFBrake.Valid=false;Published.SupplyBPurge.Valid=false;Published.SupplyCPurge.Valid=false;Published.SupplyDPurge.Valid=Published.SupplyEPurge.Valid=Published.SupplyFPurge.Valid=false;Published.SupplyABatch.Valid=false;Published.MixerFeed.Valid=false;Published.Execution=EPlantExecutionState::Fault;Published.UpdatedUtc=FDateTime::UtcNow();Published.PublishedWallSeconds=FPlatformTime::Seconds();++Published.Sequence;}
+   }catch(const std::exception&E){std::lock_guard<std::mutex>L(Mutex);Error=E.what();Fault.Finish(TEXT("cancelled"),TEXT("해석 작업자 오류"),CompletedSeconds);Published.ExceptionTest=Fault.Event;
+    Published.ExceptionTest.ReadingValid=false;Published.PressureExceptionSupported=false;Published.ValveExceptionSupported=false;OfferReply.notify_all();
+    Published.Error=UTF8_TO_TCHAR(E.what());Published.Validity=EPlantValueValidity::Error;Published.AppliedPressureValid=false;Published.SupplyAPurge.Valid=false;Published.SupplyABrake.Valid=false;Published.SupplyBBrake.Valid=false;Published.SupplyCBrake.Valid=false;Published.SupplyDBrake.Valid=Published.SupplyEBrake.Valid=Published.SupplyFBrake.Valid=false;Published.SupplyBPurge.Valid=false;Published.SupplyCPurge.Valid=false;Published.SupplyDPurge.Valid=Published.SupplyEPurge.Valid=Published.SupplyFPurge.Valid=false;Published.SupplyABatch.Valid=false;Published.MixerFeed.Valid=false;Published.Execution=EPlantExecutionState::Fault;Published.UpdatedUtc=FDateTime::UtcNow();Published.PublishedWallSeconds=FPlatformTime::Seconds();++Published.Sequence;}
   });
  }
  ~FPlantRuntime(){{std::lock_guard<std::mutex>L(Mutex);Quit=true;Mailbox.WeighingOpen=false;Mailbox.WeighingOpenRevision=0;Mailbox.SupplyAPurgeEnabled=false;Mailbox.SupplyAPurgeGaugePa=0;Mailbox.SupplyAPurgeRevision=0;}if(Thread.joinable())Thread.join();}
@@ -1183,6 +1317,32 @@ bool APowderPlantTest::ValidateControl(int64 Epoch,FString& Reason) const
  return true;
 }
 
+bool APowderPlantTest::AdmitExceptionStart(const FPlantExceptionSnapshot& Plan,FString& Reason,TFunctionRef<bool()> StartBatch)
+{
+ if(!ValidateControl(Plan.Epoch,Reason))return false;
+ std::unique_lock<std::mutex> Lock(Runtime->Mutex);
+ Runtime->ExceptionOffer=Plan;Runtime->OfferConnection=ControlTargets.ObservationConnection;
+ const bool Replied=Runtime->OfferReply.wait_for(Lock,std::chrono::seconds(2),[&](){return Runtime->ReviewedOffer==Plan.BatchId||Runtime->Quit.load()||!Runtime->Error.empty();});
+ if(!Replied||!Runtime->OfferAccepted||Runtime->Quit||!Runtime->Error.empty()||Runtime->OfferConnection!=ControlTargets.ObservationConnection){
+  Runtime->ExceptionOffer={};
+  Reason=Replied?TEXT("작업자가 이 모드의 예외 조건을 수락하지 않았습니다."):TEXT("예외 조건 작업자 접수 미확인 · 배치를 시작하지 않았습니다.");
+  return false;
+ }
+ // StartBatch only locks the game-thread batch settings; it never sends worker commands.
+ // Commit the batch and worker reservation together before either side can take its next step.
+ if(!StartBatch()){Runtime->ExceptionOffer={};return false;}
+ ControlTargets.ExceptionBatch=Plan.BatchId;ControlTargets.ExceptionBatchFinished=false;
+ Runtime->ClearPreviousException=false;Runtime->LastCommittedOffer=Plan.BatchId;Runtime->CommittedRevision=ControlTargets.Revision;
+ Runtime->Mailbox=ControlTargets;return true;
+}
+void APowderPlantTest::EndExceptionScope(bool Completed,bool NewNormalBatch)
+{
+ ControlTargets.ExceptionBatch.Invalidate();ControlTargets.ExceptionBatchFinished=Completed;
+ if(!Runtime)return;
+ std::lock_guard<std::mutex> Lock(Runtime->Mutex);
+ if(NewNormalBatch){Runtime->LastCommittedOffer.Invalidate();Runtime->ClearPreviousException=true;}
+ Runtime->Mailbox=ControlTargets;
+}
 void APowderPlantTest::PublishControls()
 {
  if(!Runtime)return;
@@ -1405,7 +1565,8 @@ void APowderPlantTest::RevokeTransferPressure()
   RevokedPressureEpoch=SnapshotEpoch;
   RevokedPressureRevision=ControlTargets.TransferPressureRevision;
  }
- const double Applied=Uploaded?Runtime->ScopedPressureUploadedPa:Axis==0?Last.SupplierPressure(Source,true):Last.AppliedGaugePressurePa[Axis];
+ const double NominalSupply=Runtime->PublishedNominalSources.IsValidIndex(Source)?Runtime->PublishedNominalSources[Source]:Runtime->PublishedNominalCommon;
+ const double Applied=Uploaded?Runtime->ScopedPressureUploadedPa:Axis==0?NominalSupply:Last.AppliedGaugePressurePa[Axis];
  ControlTargets.GaugePressurePa[Axis]=Applied;
  if(Axis==0&&ControlTargets.SupplierPa.IsValidIndex(Source))ControlTargets.SupplierPa[Source]=Applied;
  ControlTargets.PressureAtFeedInlet=false;ControlTargets.PressureCapture=0;ControlTargets.GaugePressureRevision=0;
@@ -1428,9 +1589,13 @@ bool APowderPlantTest::SetSimulationRunning(bool Run,int64 Epoch,int64& Revision
  if(Run){AutomaticCancelStopPending=false;AwaitingOperationStart=false;} // only a fresh explicit resume can supersede the cancelled run
  Running=ControlTargets.Running=Run;Revision=++ControlTargets.Revision;PublishControls();return true;
 }
-bool APowderPlantTest::RequestAllClosed(int64 Epoch,int64& Revision,FString& Reason)
+bool APowderPlantTest::RequestAllClosed(int64 Epoch,int64& Revision,FString& Reason,bool InitialBatchStop)
 {
  if(!ValidateControl(Epoch,Reason))return false;
+ if(!InitialBatchStop){
+  if(ControlTargets.ExceptionBatch.IsValid())ControlTargets.ExceptionStoppedBatch=ControlTargets.ExceptionBatch;
+  ControlTargets.ExceptionBatch.Invalidate();ControlTargets.ExceptionBatchFinished=false;
+ }
  if(ControlTargets.MixRun)MixerEnabled=ControlTargets.MixerEnabled=false;
  ControlTargets.SpeedRevision=ControlTargets.MixRun=0;
  ControlTargets.RecoveryRevision=0;ControlTargets.AutomaticMixClock=false;

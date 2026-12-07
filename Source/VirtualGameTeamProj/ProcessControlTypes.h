@@ -11,6 +11,7 @@ constexpr double MinGaugePa = -1000.0, MaxGaugePa = 1000.0, AtmosphericPa = 1013
 constexpr double PaPerKPa = 1000.0;
 int32 PressureTarget(const FString& EquipmentId); // 0 common supply, 1 WH, 2 RH, INDEX_NONE unsupported
 FString ReceiverAirStartReason(const FPlantSimulationSnapshot& Snapshot);
+inline bool AppliedPressureMatches(double AppliedPa,double RequestedPa){return AppliedPa==RequestedPa;}
 bool SamePressureTarget(const FString& A, const FString& B);
 }
 
@@ -40,6 +41,8 @@ struct FProcessCommandRecord
     FGuid SpeedBatch;
     int64 SpeedRun=0;
     int64 BaselineSequence = 0, Revision = 0;
+    int64 ConfirmedSequence = -1;
+    double ConfirmedSimulationSeconds = -1;
     bool UsesStopSequence = false;
     bool PreparedOpening = false;
     bool TimedOut = false;
@@ -57,6 +60,8 @@ struct FPlantInletDoseTarget
 
 struct FPlantControlTargets
 {
+    FGuid ExceptionBatch,ExceptionStoppedBatch;
+    bool ExceptionBatchFinished=false;
     int64 Revision = 0;
     int64 ObservationConnection = 0;
     int32 BatchSupplier=0;

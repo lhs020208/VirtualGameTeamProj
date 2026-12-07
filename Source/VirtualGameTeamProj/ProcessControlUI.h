@@ -47,6 +47,11 @@ public:
     UFUNCTION() void SaveNewRecipe();
     UFUNCTION() void OverwriteSelectedRecipe();
     UFUNCTION() void ApplyRecipeDraft();
+    UFUNCTION() void ToggleRecipeException();
+    UFUNCTION() void RecipeExecutionModeChanged(FString Selection,ESelectInfo::Type SelectionType);
+    bool ExceptionRunSelected() const;
+    FString ExceptionStartFeedback;
+    int64 ReviewedExecutionRevision=0;
     UFUNCTION() void CopyAppliedRecipe();
     UFUNCTION() void RecipeModeChanged(FString Value,ESelectInfo::Type Type);
     UFUNCTION() void RecipeSelectionChanged(FString Value,ESelectInfo::Type Type);
@@ -65,9 +70,9 @@ public:
     UFUNCTION() void StopMixer();
     UFUNCTION() void SetRPM();
     UFUNCTION() void ApplyPressure();
+    UFUNCTION() void EditHopperPressure(const FText& Text);
     UFUNCTION() void StartReceiverAir();
     UFUNCTION() void StopReceiverAir();
-    UFUNCTION() void EditHopperPressure(const FText& Text);
     UFUNCTION() void ApplyPurgePressure();
     UFUNCTION() void StartPurge();
     UFUNCTION() void StopPurge();

@@ -31,6 +31,18 @@ void FPlantSupplyABatch::SelectSource(int32 Supplier)
     State.InitialCount=State.TotalCount=Sequential.Materials[Supplier].InitialCount;
     State.InitialKg=State.TotalKg=State.TotalCount*Mass.ForSource(Sequential.ActiveSupplier);
 }
+// Sample ID membership when VT can release a particle between regular weighing publications.
+void FPlantSupplyABatch::ObserveTransitArrivals(const std::vector<powder::Grain>& P)
+{
+    if(!LayoutValid||!State.Valid||State.DoseFinalized||State.CaptureRevision<=0||
+       !Sequential.HasIndividualWeighingSource()||P.size()!=size_t(IsA.Num()))return;
+    if(ArrivalCapture!=State.CaptureRevision){ArrivalCapture=State.CaptureRevision;SeenInWeigher.Reset();SeenKg=0;}
+    for(int32 I=0;I<IsA.Num();++I){
+        if(IsA[I]&&!SeenInWeigher.Contains(I)&&Mass.Classify(P[I])==EPlantMassRegion::Weighing){
+            SeenInWeigher.Add(I);SeenKg+=Mass.ForId(I);
+        }
+    }
+}
 void FPlantSupplyABatch::Observe(const std::vector<powder::Grain>& P,double Time)
 {
     if(!State.Supported||!LayoutValid)return;
@@ -48,6 +60,9 @@ void FPlantSupplyABatch::Observe(const std::vector<powder::Grain>& P,double Time
     State.SourceCount=State.ConnectorCount=State.WeighingCount=State.PipeCount=State.ReceiverCount=State.MixerConnectorCount=State.MixerCount=State.UnknownCount=State.ForeignCount=0;
     State.InventorySourceCount=0;TArray<int32> CurrentWeighing;double ArrivedKg=0;
     State.ObservedCohortKg=0;Feed.ReceiverKg=Feed.ConnectorKg=Feed.MixerKg=0;
+    const bool Track=State.CaptureRevision>0&&Sequential.HasIndividualWeighingSource()&&!State.DoseFinalized;
+    if(ArrivalCapture!=State.CaptureRevision){ArrivalCapture=State.CaptureRevision;SeenInWeigher.Reset();SeenKg=0;}
+    int32 HopperCount=0,Locations[5]={};double HopperKg=0;
     for(int32 I=0;I<IsA.Num();++I)
     {
         const auto Region=Mass.Classify(P[I]);
@@ -96,6 +111,14 @@ void FPlantSupplyABatch::Observe(const std::vector<powder::Grain>& P,double Time
             }
         }
         if(IsA[I]&&Region==EPlantMassRegion::Weighing){CurrentWeighing.Add(I);ArrivedKg+=Mass.ForId(I);}
+        if(Track){
+            if(Region==EPlantMassRegion::Weighing){++HopperCount;HopperKg+=Mass.ForId(I);}
+            else if(SeenInWeigher.Contains(I)){
+                const int Loc=Region==EPlantMassRegion::Pipe?0:Region==EPlantMassRegion::Receiver?1:
+                    Downstream==EPlantMixerRegion::Connector?2:Downstream==EPlantMixerRegion::Mixer?3:4;
+                ++Locations[Loc];
+            }
+        }
         if(IsA[I]&&AtSource)++State.InventorySourceCount;
         if(!Sequential.Combined&&Label!=Sequential.ActiveSupplier&&Sequential.Materials.IsValidIndex(Label)&&Cohorts[Label].IsValidIndex(I)&&Cohorts[Label][I]){
             if(Region!=EPlantMassRegion::Receiver){++State.ForeignCount;Foreign(I,TEXT("선행 원료 수취호퍼 이탈"));}
@@ -138,7 +161,13 @@ void FPlantSupplyABatch::Observe(const std::vector<powder::Grain>& P,double Time
     State.Valid=State.Error.IsEmpty();Recovery.Valid=State.Valid&&State.UnknownCount==0;Feed.Valid=State.Valid;Feed.ObservedSimulationSeconds=Time;
     if(State.CaptureRevision>0&&Sequential.HasIndividualWeighingSource()&&!State.DoseFinalized){
         auto& Report=WeighingReport();
+        for(int32 Id:WeighingIds)if(!SeenInWeigher.Contains(Id)){SeenInWeigher.Add(Id);SeenKg+=Mass.ForId(Id);}
         if(!Report.Rejected){
+            Report.EverArrived=SeenInWeigher.Num();Report.EverKg=SeenKg;Report.HopperParticles=HopperCount;Report.HopperKg=HopperKg;
+            const TCHAR* Names[]={TEXT("WH-101 하류 이송관"),TEXT("RH-201"),TEXT("믹서 연결부"),TEXT("MX-301"),TEXT("위치 미확인")};
+            TArray<FString> Parts;
+            for(int L=0;L<5;++L)if(Locations[L])Parts.Add(FString::Printf(TEXT("%s %d개"),Names[L],Locations[L]));
+            Report.DepartedLocations=FString::Join(Parts,TEXT(" · "));
             Report.Capture=State.CaptureRevision;Report.Seconds=Time;
             Report.ArrivedCount=State.UnknownCount?INDEX_NONE:WeighingIds.Num();Report.ArrivedKg=ArrivedKg;
         }
@@ -297,11 +326,14 @@ void FPlantSupplyABatch::SupplyClosed(const std::vector<powder::Grain>& P,double
   ActiveSupplier(),State.CaptureRevision,State.SupplyCloseRequestedSeconds,State.CloseRequestedPassedKg,Time,State.ClosedPassedKg,
   ClosedPassedIds.Num()-CloseRequestedIds.Num(),State.ClosingExtraKg);
 }
-void FPlantSupplyABatch::RejectDose(int64 Revision,const FString& Reason)
+void FPlantSupplyABatch::RejectDose(int64 Revision,const FString& Reason,double DecisionTime)
 {
  if(Sequential.Materials.IsValidIndex(ActiveSupplier())&&State.CaptureRevision>0&&!State.DoseFinalized){
   auto& Report=WeighingReport();
   if(!Report.Rejected&&(!State.Valid||Report.Seconds!=State.ObservedSimulationSeconds))Report.ArrivedCount=INDEX_NONE;
+  if(!Report.Rejected){Report.DecisionSeconds=DecisionTime>=0?DecisionTime:State.ObservedSimulationSeconds;Report.DecisionReason=Reason;
+   if(!State.Valid||Report.Seconds!=Report.DecisionSeconds)Report.HopperParticles=INDEX_NONE;
+  }
   Report.Rejected=true;
  }
  State.DoseRejectedRevision=Revision;State.DoseReason=Reason;
@@ -346,8 +378,16 @@ bool FPlantSupplyABatch::FinalizeDose(const std::vector<powder::Grain>& P,double
  SelectedDose.Init(0,IsA.Num());for(int32 I:WeighingIds)SelectedDose[I]=1;
  State.TotalCount=WeighingIds.Num();State.TotalKg=State.DoseFinalKg;State.DoseFinalized=true;State.DoseFinalizeRevision=Revision;
  auto& Material=Sequential.Materials[Sequential.ActiveSupplier];
+ if(Material.Weighing.Rejected){
+  Material.Weighing.HopperParticles=0;Material.Weighing.HopperKg=0;
+  for(int32 Id=0;Id<int32(P.size());++Id)if(Mass.Classify(P[Id])==EPlantMassRegion::Weighing){
+   ++Material.Weighing.HopperParticles;Material.Weighing.HopperKg+=Mass.ForId(Id);
+  }
+  Material.Weighing.DepartedLocations.Reset();
+ }
+ Material.Weighing.EverArrived=SeenInWeigher.Num();Material.Weighing.EverKg=SeenKg;
  Material.Weighing.ArrivedCount=WeighingIds.Num();Material.Weighing.ArrivedKg=State.DoseFinalKg;
- Material.Weighing.Capture=CaptureRevision;Material.Weighing.Seconds=Time;Material.Weighing.Rejected=false;
+ Material.Weighing.Capture=CaptureRevision;Material.Weighing.Seconds=Time;Material.Weighing.Rejected=false;Material.Weighing.DecisionSeconds=Time;Material.Weighing.DecisionReason=TEXT("작업자 계량 확정");
  Material.TargetKg=TargetKg;Material.ToleranceKg=ToleranceKg;Material.FinalKg=State.DoseFinalKg;Material.FinalSimulationSeconds=Time;
  Cohorts[Sequential.ActiveSupplier]=SelectedDose;
  State.DoseReason=TEXT("작업자 최종 계량 확정 · 허용 범위 내 실제 입자만 이송 대상으로 고정");

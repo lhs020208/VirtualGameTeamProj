@@ -128,8 +128,9 @@ inline PlantPressureState plant_set_regulated_pressures(std::vector<Grain>&d,con
     inletResistance=plant_valve_resistance(bore,aperture);
    }
   }
-  auto loss=[&](double q){double sum=0;for(size_t ci=first;ci<r.cells.size();++ci){int at=r.cells[ci];if(at<int(d[0].z)||at+2>=int(d.size())||(at-int(d[0].z))%3||d[at+2].w!=r.phase)throw std::invalid_argument("regulated route cell mismatch");auto a=d[at],b=d[at+1],v=d[at+2];double length=std::hypot(std::hypot(b.x-a.x,b.y-a.y),b.z-a.z);sum+=v.z==1?plant_cell_loss(q,length,2*a.w*b.w/(a.w+b.w),v.y,4*a.w*b.w):plant_cell_loss(q,length,std::min(a.w,b.w),v.y);}if(r.phase==2)sum+=plant_cell_loss(q,.025,.008,1.5); // nozzle and check valve loss
-   if(apertures&&r.phase!=2&&opening>1.e-8){sum+=q*q*plant_valve_resistance(gate_radius,opening);}return sum+inletResistance*q*q;};
+  auto loss=[&](double q){double sum=0;for(size_t ci=first;ci<r.cells.size();++ci){int at=r.cells[ci];if(at<int(d[0].z)||at+2>=int(d.size())||(at-int(d[0].z))%3||d[at+2].w!=r.phase)throw std::invalid_argument("regulated route cell mismatch");auto a=d[at],b=d[at+1],v=d[at+2];double length=std::hypot(std::hypot(b.x-a.x,b.y-a.y),b.z-a.z);sum+=v.z==1?plant_cell_loss(q,length,2*a.w*b.w/(a.w+b.w),v.y,4*a.w*b.w):plant_cell_loss(q,length,std::min(a.w,b.w),v.y);}if(r.phase==2)sum+=plant_cell_loss(q,.025,.008,1.5); // equivalent area of the annular jets and non-return inlet
+   if(apertures&&r.phase!=2&&opening>1.e-8)sum+=q*q*plant_valve_resistance(gate_radius,opening);
+   return sum+inletResistance*q*q;};
   loss(0);double q=0;
   if(enabled&&dp!=0){double lo=0,hi=1;if(loss(hi)<std::abs(dp))throw std::invalid_argument("pressure flow bracket exceeded");for(int n=0;n<55;++n){double mid=(lo+hi)/2;if(loss(mid)>std::abs(dp))hi=mid;else lo=mid;}q=std::copysign((lo+hi)/2,dp);}
   for(int at:r.cells){double radius=std::min(d[at].w,d[at+1].w);if(std::abs(q)/(3.141592653589793*radius*radius)>80)throw std::invalid_argument("pressure produces carrier speed above model limit");}

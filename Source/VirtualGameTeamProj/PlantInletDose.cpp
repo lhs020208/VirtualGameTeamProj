@@ -230,10 +230,17 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
         const bool ReachedReversal=HasTrim&&TrimReversalDegrees>0.&&Angle>=TrimReversalDegrees;
         if(SensorCut||ReachedReversal||(HasTrim&&PulseOpened>=0&&Now-PulseOpened>=Hold))StopFlow(false,Reserve);
     }
-    if((Holding||Closing)&&TooMuch){
+    // With V101 isolated and every admitted grain already in WH, further V102 pulses cannot change the dose.
+    const bool IsolatedMiss=Isolated&&BodyCount==Sent.Num()&&B.ConnectorCount==0&&!AtTarget;
+    if(((Holding||Closing)&&TooMuch)||IsolatedMiss){
         StopFlow(true);
         Fault=true;Delivered=false;Report.Rejected=true;Report.ArrivedCount=BodyCount;Report.ArrivedKg=BodyKg;
-        Reason=FString::Printf(TEXT("V102 실제 목표 초과 · %d개 / %.6f g · 자동 투입 중단"),BodyCount,BodyKg*1000);return;
+        Reason=TooMuch?FString::Printf(TEXT("V102 실제 목표 초과 · %d개 / %.6f g · 자동 투입 중단"),BodyCount,BodyKg*1000):
+            FString::Printf(TEXT("공급 차단 후 WH-101 계량 부족 · %.6f g / 목표 %.6f g"),BodyKg*1000,Goal*1000);
+        Report.DecisionSeconds=Now;Report.DecisionReason=Reason;
+        if(Report.Seconds!=Now)Report.HopperParticles=INDEX_NONE;
+        Report.Capture=Scope.Capture;Report.Seconds=Now;
+        return;
     }
     const bool HoldReached=Holding&&FMath::Abs(Angle-OpeningDegrees)<.15&&
         FMath::Abs(FMath::RadiansToDegrees(double(Inlet.target_rad))-OpeningDegrees)<.01;

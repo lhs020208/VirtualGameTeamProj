@@ -5,6 +5,7 @@
 #include "ProcessUIStateAdapter.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/Button.h"
+#include "Components/ComboBoxString.h"
 #include "Components/TextBlock.h"
 #include "Engine/Engine.h"
 #include "Engine/LocalPlayer.h"
@@ -49,6 +50,10 @@ bool FOperatingReadoutParity::RunTest(const FString&)
  if(!Adapter->Attach(Widget,nullptr)||!UI->Attach(Widget,Service)){AddError(TEXT("UMG binding failed"));return false;}
  Adapter->CommandUI=UI;
  ON_SCOPE_EXIT{UI->Detach();Adapter->Detach();};
+ auto* ExecutionMode=Cast<UComboBoxString>(Widget->GetWidgetFromName(TEXT("RecipeExecutionMode")));
+ if(!TestNotNull(TEXT("operator can select recipe execution mode"),ExecutionMode))return false;
+ TestEqual(TEXT("normal and exception modes available"),ExecutionMode->GetOptionCount(),2);
+ TestEqual(TEXT("normal execution selected at startup"),ExecutionMode->GetSelectedIndex(),0);
  auto Label=[&](const TCHAR* Id){return CastChecked<UTextBlock>(Widget->GetWidgetFromName(Id))->GetText().ToString();};
  ProcessWebCommands::FBridge Bridge;
  FString Dir;FParse::Value(FCommandLine::Get(),TEXT("OperatingReadoutExport="),Dir);

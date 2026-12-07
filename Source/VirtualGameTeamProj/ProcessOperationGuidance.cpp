@@ -117,6 +117,9 @@ void UProcessControlUI::RefreshOperationGuidance()
  const FString AppliedTitle=C->RecipeRevision>0?(R.Name.IsEmpty()?FString(TEXT("현재 적용")):TEXT("현재 적용 · ")+R.Name):FString(TEXT("현재 운전 설정"));
  FString StartValues=FString::Join(Goals,TEXT(" → "))+TEXT(" · ")+ProcessDisplay::Number(R.TargetRPM)+TEXT(" RPM · 혼합 ")+ProcessDisplay::Number(R.MixingSeconds)+TEXT(" 해석초");
  if(R.AdditiveEnabled)StartValues+=R.Scheduled?TEXT(" · 첨가제 예약 ")+ProcessDisplay::Number(R.DelaySeconds)+TEXT("초"):FString(TEXT(" · 첨가제 초기 투입"));
+ const bool ExceptionMode=ExceptionRunSelected();
+ if(ExceptionMode)StartValues+=TEXT(" · ")+ProcessRecipe::ExceptionPreview(R.Exception);
+ Caption(TEXT("AutoStartA"),ExceptionMode?TEXT("예외 상황 실행"):TEXT("자동 배치 시작"));
  Put(TEXT("OperatorAppliedRecipe"),AppliedTitle+TEXT(" · ")+StartValues);
  FString Hint;
  if(Recovery){
@@ -215,5 +218,10 @@ void UProcessControlUI::RefreshOperationGuidance()
   Hint+=TEXT("\n작업자 오류: ")+S.Error;
  }
  if(!First&&!ParticleSettingsOpen&&!A.Active&&!Recovery&&!M.IsStopping()&&S.Error.IsEmpty()&&M.StopStage!=EProcessStopStage::Failed)Hint=AppliedTitle+TEXT(" · ")+StartValues+TEXT("\n")+Hint;
+ if(ExceptionMode&&Fresh&&C->OperatorWarnings().IsEmpty()&&!A.Active&&!Recovery&&!M.IsStopping()&&M.StopStage!=EProcessStopStage::Failed&&S.Error.IsEmpty()&&!Is3D()){
+  Hint=C->ExceptionStartReason();
+  if(Hint.IsEmpty())Hint=ExceptionStartFeedback.IsEmpty()?FString(TEXT("예외 상황 실행 가능 · 적용된 조건을 확인한 뒤 시작하세요.")):ExceptionStartFeedback;
+  Put(TEXT("OperatorReason"),AppliedTitle+TEXT(" · ")+StartValues+(Dirty?TEXT(" · 편집값 미적용"):TEXT("")));
+ }
  Put(TEXT("OperatorActionHint"),ProcessDisplay::CompactText(Hint));
 }

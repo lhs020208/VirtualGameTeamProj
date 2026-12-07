@@ -9,6 +9,7 @@ public:
     FPlantSupplyABatch(const powder::GranularConfig& Config, const TArray<int32>& SupplierById,
         const FPlantTransferTelemetry& Mass, const FPlantFeedPreparation& Preparation, bool Enabled);
     void Observe(const std::vector<powder::Grain>& Positions, double Time);
+    void ObserveTransitArrivals(const std::vector<powder::Grain>& Positions);
     void InvalidateCapture();
     FPlantBatchRecoverySnapshot Recovery;
     void RecoveryRevoked(){Recovery.Ticket=0;}
@@ -31,10 +32,12 @@ public:
     bool Capture(const std::vector<powder::Grain>& Positions, double Time, int64 Revision,int32 Supplier=0);
     bool VerifyOpening(const std::vector<powder::Grain>& Positions, double Time, int64 Revision);
     bool FinalizeDose(const std::vector<powder::Grain>& P,double Time,int64 CaptureRevision,int64 Revision,double TargetKg,double ToleranceKg,bool FullStock=false,int32 RequiredCount=0);
-    void RejectDose(int64 Revision,const FString& Reason);
+    void RejectDose(int64 Revision,const FString& Reason,double DecisionTime=-1);
     void SupplyCloseRequested(const std::vector<powder::Grain>& P,double Time,int64 Revision);
     void ResetSupplyClosure();
     void SupplyClosed(const std::vector<powder::Grain>& P,double Time,int64 Revision);
+    int32 ObservedUniqueArrivals() const { return ArrivalCapture==State.CaptureRevision?SeenInWeigher.Num():INDEX_NONE; }
+    const TArray<int32>& CurrentWeighingIds() const { return WeighingIds; }
     const FPlantABatchSnapshot& Snapshot() const { return State; }
     const FPlantMixerFeedSnapshot& MixerSnapshot() const { return Feed; }
     bool BeginMixerFeed(const std::vector<powder::Grain>& P,double Time,int64 CaptureRevision,int64 OpeningRevision);
@@ -61,6 +64,9 @@ private:
     double StableSince=-1;
     TArray<uint8> IsA, SelectedDose;
     TArray<int32> WeighingIds;
+    int64 ArrivalCapture=0;
+    TSet<int32> SeenInWeigher;
+    double SeenKg=0;
     double WeighingStableSince=-1;
 
     const FPlantTransferTelemetry& Mass;
