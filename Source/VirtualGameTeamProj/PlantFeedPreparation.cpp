@@ -66,6 +66,27 @@ bool FPlantFeedPreparation::InSupplier(int32 Supplier,const powder::Grain& P) co
 
 namespace
 {
+// A tilted cylindrical disc projects to an ellipse swept along Y by its half thickness.
+// Measure the shortest clearance to that silhouette, including the neighbouring shaft sections.
+double ProjectedDiscClearance(const FVector3d& Centre, double DiscRadius, double Half, double Angle)
+{
+    const double X=FMath::Abs(Centre.X);
+    const double Y=FMath::Max(0.,FMath::Abs(Centre.Y)-Half*FMath::Sin(Angle));
+    const double Minor=DiscRadius*FMath::Cos(Angle);
+    if (Minor<=std::numeric_limits<double>::epsilon()*DiscRadius)
+        return std::hypot(FMath::Max(0.,X-DiscRadius),Y);
+    if (FMath::Square(X/DiscRadius)+FMath::Square(Y/Minor)<=1.) return 0.;
+    // The closest point satisfies (x/a)^2+(y/b)^2=1 and its normal points to the grain.
+    const double A2=DiscRadius*DiscRadius,B2=Minor*Minor;
+    double Low=0,High=DiscRadius*std::hypot(X,Y);
+    for (int Iteration=0;Iteration<32;++Iteration) {
+        const double L=(Low+High)*.5;
+        if (FMath::Square(DiscRadius*X/(L+A2))+FMath::Square(Minor*Y/(L+B2))>1.) Low=L;
+        else High=L;
+    }
+    return std::hypot(X*Low/(Low+A2),Y*Low/(Low+B2));
+}
+
 // Intersect the downstream ray with the particle-expanded cylinder in disc coordinates.
 // The square corner of the expansion is conservative at the rounded rim.
 bool MayMeetDisc(const FVector3d& P,const FVector3d& D,double Radius,double Half)
@@ -152,10 +173,22 @@ FPlantFeedPreparation::FClosingForecast FPlantFeedPreparation::ForecastClosing(i
         const double DownTime=FMath::Max(0.,(Lip-Offset).Dot(Down)/DownSpeed);
         const double Arrival=FMath::Max(SideTime,DownTime);
         if (Arrival>PathWindow) continue;
+        // Check the predicted grain and disc at the same instant. Motion along
+        // the shaft can bring a wider chord into the path before the grain arrives.
+        const double ReversingTime=FMath::Clamp(Arrival-StepSeconds,0.,ReverseSeconds);
+        const double ClosingTime=FMath::Max(0.,Arrival-StepSeconds-ReverseSeconds);
+        const double RampTime=FMath::Min(ClosingTime,Speed/Accel);
+        const double ArrivalAngle=FMath::Clamp(Valve.angle_rad+
+            OpeningSpeed*(FMath::Min(Arrival,StepSeconds)+ReversingTime)-.5*Accel*ReversingTime*ReversingTime-
+            .5*Accel*RampTime*RampTime-Speed*(ClosingTime-RampTime),0.,UE_DOUBLE_HALF_PI);
+        const FVector3d AtRim=Offset+Velocity*Arrival;
+        const double Epsilon=2.*std::numeric_limits<float>::epsilon()*FMath::Max(1.,Centre.GetAbsMax());
+        if (FMath::Square(AtRim.X)+FMath::Square(AtRim.Y)>FMath::Square(Bore+Epsilon)) continue;
+        if (ProjectedDiscClearance(AtRim,Supply.Gate.w,Half,ArrivalAngle)+Epsilon<R) continue;
         if (Result.Count==0) {
             Result.FirstId=Id;Result.WindowSeconds=PathWindow;Result.ArrivalSeconds=Arrival;
         }
-        ++Result.Count;Result.Kg+=Mass.ForId(Id);
+        Result.Ids.Add(Id);++Result.Count;Result.Kg+=Mass.ForId(Id);
     }
     return Result;
 }

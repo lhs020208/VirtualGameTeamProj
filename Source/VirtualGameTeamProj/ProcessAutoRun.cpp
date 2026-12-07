@@ -50,17 +50,22 @@ bool FProcessAutoRun::SetMixingDuration(double Seconds,FString& Reason)
  if(!FMath::IsFinite(Seconds)||Seconds<=0){Reason=TEXT("혼합 시간은 초 단위의 유한한 양수여야 합니다. 적용 값은 변경하지 않았습니다.");return false;}
  Settings.MixingDurationSeconds=Seconds;Reason.Empty();return true;
 }
-FString FProcessAutoRun::CanStart(const FProcessControlMachine& M,double Now) const
+FString FProcessAutoRun::CanStart(const FProcessControlMachine& M,double Now,FString* InputKey) const
 {
+ if(InputKey)InputKey->Reset();
+ auto Block=[InputKey](FString Key,FString Reason){if(InputKey)*InputKey=MoveTemp(Key);return Reason;};
+ auto Stock=[&](int I,double Target,double Available,int Count){
+  return Block(FString::Printf(TEXT("target-%c"),'a'+I),FString::Printf(TEXT("공급 %c · 목표 %.6g g / 현재 %.6g g (%d개)"),'A'+I,Target*1000,Available*1000,Count));
+ };
  if(State.Active)return TEXT("현재 배치의 자동 실행 중입니다.");
  const auto PressureWhy=ProcessStagePressure::Validate(Settings.FeedPressurePa,Settings.TransferPressurePa,Settings.SupplierFeedPa);if(!PressureWhy.IsEmpty())return PressureWhy;
  const auto& S=M.Snapshot;const auto& B=S.SupplyABatch;
- if(M.Connected&&Fresh(S,Now)&&S.EquipmentOnly)return TEXT("전체 0개 · 설비만 시험. 원료 배치를 시작하려면 초기 장입 설정을 여세요.");
+ if(M.Connected&&Fresh(S,Now)&&S.EquipmentOnly)return Block(TEXT("charge"),TEXT("전체 0개 · 설비만 시험. 원료 배치를 시작하려면 초기 장입 설정을 여세요."));
  if(!M.Connected||!Fresh(S,Now)||S.GPUDevice.IsEmpty())return TEXT("실제 GPU 작업자의 최신 확인값을 기다리세요.");
  if(!ProcessPlantBinding::IsLowPoly(S.SourceActorPath)||!B.Supported||!S.SupplyAPurge.Supported||!S.FeedPreparation.Enabled)return TEXT("LowPoly 공급·칭량 자동 운전 구성을 확인하세요.");
  if(!S.MixerFeed.Supported||!S.MixerFeed.Valid)return TEXT("현재 수취→혼합기 구역·배치 관찰을 확인할 수 없습니다.");
- if(!FMath::IsFinite(ConfiguredRPM(S))||ConfiguredRPM(S)<=0||ConfiguredRPM(S)>PlantControl::MaxRPM)return TEXT("자동 시작 전 혼합 목표 RPM을 유효한 양수(최대30)로 설정하세요.");
- if(!FMath::IsFinite(Settings.MixingDurationSeconds)||Settings.MixingDurationSeconds<=0)return TEXT("혼합기 패널에서 양수 혼합 시간(초)을 적용한 뒤 시작하세요.");
+ if(!FMath::IsFinite(ConfiguredRPM(S))||ConfiguredRPM(S)<=0||ConfiguredRPM(S)>PlantControl::MaxRPM)return Block(TEXT("rpm"),TEXT("자동 시작 전 혼합 목표 RPM을 유효한 양수(최대30)로 설정하세요."));
+ if(!FMath::IsFinite(Settings.MixingDurationSeconds)||Settings.MixingDurationSeconds<=0)return Block(TEXT("duration"),TEXT("혼합 시간을 0초보다 크게 입력하세요."));
  if(M.IsStopping()||M.StopStage==EProcessStopStage::Failed)return TEXT("전체 정지의 적용 결과를 먼저 확인하세요.");
  for(const auto& Pair:M.History)if(Pair.Value.IsPending())return TEXT("이전 명령 적용 확인 중입니다.");
  if(B.Valid){
@@ -68,7 +73,7 @@ FString FProcessAutoRun::CanStart(const FProcessControlMachine& M,double Now) co
    const int32 Goal=Settings.RequiredTargetCounts[I];
    if(Goal>0&&S.SequentialBatch.Materials.IsValidIndex(I)){
     const int32 Available=S.SequentialBatch.Materials[I].SourceCount;
-    if(Goal>Available)return FString::Printf(TEXT("공급 %c · 목표 %d개 / 현재 %d개 · 초기 장입 설정을 여세요."),'A'+I,Goal,Available);
+    if(Goal>Available)return Block(FString::Printf(TEXT("count-%c"),'a'+I),FString::Printf(TEXT("공급 %c · 목표 %d개 / 현재 %d개"),'A'+I,Goal,Available));
    }
   }
  }
@@ -79,12 +84,14 @@ FString FProcessAutoRun::CanStart(const FProcessControlMachine& M,double Now) co
     return TEXT("현재 호퍼의 장입 지름으로 목표량을 확인하고 레시피를 다시 적용하세요.");
   }
  }
+ const bool NeedsCutoff=Settings.Entries.IsEmpty()?Settings.BatchMode!=EProcessBatchMode::Full:
+  Settings.Entries.ContainsByPredicate([](const auto& E){return E.Enabled&&!E.FullStock;});
  if(!Settings.Entries.IsEmpty()){
   const auto PlanWhy=ProcessRecipe::ValidateEntries(Settings.Entries,Settings.AdditiveEnabled);
   if(!PlanWhy.IsEmpty())return PlanWhy;
   if(Settings.BatchMode!=EProcessBatchMode::SequentialAB)return TEXT("호퍼 목록의 순차 계량 설정을 확인하세요.");
   if(Settings.AdditiveScheduled&&(!Settings.AdditiveEnabled||!FMath::IsFinite(Settings.AdditiveDelaySeconds)||Settings.AdditiveDelaySeconds<0||Settings.AdditiveDelaySeconds>=Settings.MixingDurationSeconds))return TEXT("첨가제 예약 시각과 혼합 시간을 확인하세요.");
-  if(!S.DoseCutoff.Supported)return TEXT("해석 작업자의 목표량 차단 기능 미지원");
+  if(NeedsCutoff&&!S.DoseCutoff.Supported)return TEXT("해석 작업자의 목표량 차단 기능 미지원");
   if(!B.Valid||B.CaptureRevision||B.ForeignCount||B.UnknownCount)return TEXT("새 배치의 초기 입자 위치를 확인하세요.");
   for(const auto& E:Settings.Entries){
    if(!E.Enabled)continue;
@@ -93,9 +100,10 @@ FString FProcessAutoRun::CanStart(const FProcessControlMachine& M,double Now) co
    if(!S.SequentialBatch.Materials.IsValidIndex(E.Supplier)||!PlantPurgeFor(S,E.Supplier).Valid||!PlantDoseValveReady(S,E.Supplier))return Prefix+TEXT("공급 밸브 구동·닫힘 보호 또는 연결부 공기 미확인");
    const auto& Mat=S.SequentialBatch.Materials[E.Supplier];
    if(E.TargetKg>Mat.SourceCount*S.SourceKg(E.Supplier)+1e-12&&S.SourceKg(E.Supplier)>0)
-    return FString::Printf(TEXT("공급 %c · 목표 %.6g g / 현재 %.6g g (%d개) · 초기 장입 설정을 여세요."),'A'+E.Supplier,E.TargetKg*1000,Mat.SourceCount*S.SourceKg(E.Supplier)*1000,Mat.SourceCount);
+    return Stock(E.Supplier,E.TargetKg,Mat.SourceCount*S.SourceKg(E.Supplier),Mat.SourceCount);
    if(Mat.InitialCount==0)return Prefix+TEXT("장입 원료 없음");
    if(Mat.InitialCount!=Mat.SourceCount)return Prefix+TEXT("원료 상류 보존 미확인");
+   if(E.FullStock)continue;
    const auto Why=PlantDose::Validate(E.TargetKg,E.ToleranceKg,S.SourceKg(E.Supplier),Mat.SourceCount*S.SourceKg(E.Supplier));
    if(!Why.IsEmpty())return Prefix+Why;
   }
@@ -103,11 +111,13 @@ FString FProcessAutoRun::CanStart(const FProcessControlMachine& M,double Now) co
  if(!B.Valid||B.CaptureRevision||B.TotalCount<=0||B.SourceCount!=B.TotalCount||B.ForeignCount||B.UnknownCount)
    return TEXT("초기 A 원료 전량이 공급호퍼에 있는 새 배치가 필요합니다. 초기화 후 확인하세요.");
  if(Settings.BatchMode!=EProcessBatchMode::Full){
+  if(Settings.TargetMassKg>B.TotalKg+1e-12)return Stock(0,Settings.TargetMassKg,B.TotalKg,B.TotalCount);
   const auto Why=PlantDose::Validate(Settings.TargetMassKg,Settings.WeighingToleranceKg,S.ModelParticleMassKg,B.TotalKg);if(!Why.IsEmpty())return Why;
  }
  if(Settings.BatchMode==EProcessBatchMode::SequentialAB){
   const auto& BMaterial=S.SequentialBatch.B;
   if(!PlantDoseValveReady(S,1)||!S.SupplyBPurge.Supported||!S.SupplyBPurge.Valid||BMaterial.SourceCount!=BMaterial.InitialCount)return TEXT("B 상류 재고·밸브 구동·하류 공기 구성 미확인");
+  if(Settings.TargetMassBKg>BMaterial.SourceCount*S.SourceKg(1)+1e-12)return Stock(1,Settings.TargetMassBKg,BMaterial.SourceCount*S.SourceKg(1),BMaterial.SourceCount);
   const auto Why=PlantDose::Validate(Settings.TargetMassBKg,Settings.WeighingToleranceBKg,S.SourceKg(1),BMaterial.SourceCount*S.SourceKg(1));if(!Why.IsEmpty())return TEXT("B: ")+Why;
  }
  if(Settings.AdditiveEnabled){
@@ -116,6 +126,7 @@ FString FProcessAutoRun::CanStart(const FProcessControlMachine& M,double Now) co
      (Settings.AdditiveScheduled&&Settings.AdditiveDelaySeconds>=Settings.MixingDurationSeconds))return TEXT("예약 시각 N은 0 이상이며 혼합 종료 시각보다 앞서야 합니다.");
   const auto& C=S.SequentialBatch.Additive;
   if(!PlantDoseValveReady(S,2)||!S.SupplyCPurge.Supported||!S.SupplyCPurge.Valid||C.SourceCount!=C.InitialCount)return TEXT("첨가제 C 초기 재고·밸브 구동·하류 공기 구성 미확인");
+  if(Settings.AdditiveTargetKg>C.SourceCount*S.SourceKg(2)+1e-12)return Stock(2,Settings.AdditiveTargetKg,C.SourceCount*S.SourceKg(2),C.SourceCount);
   const auto Why=PlantDose::Validate(Settings.AdditiveTargetKg,Settings.AdditiveToleranceKg,S.SourceKg(2),C.SourceCount*S.SourceKg(2));
   if(!Why.IsEmpty())return TEXT("첨가제 C: ")+Why;
  }
@@ -123,7 +134,8 @@ FString FProcessAutoRun::CanStart(const FProcessControlMachine& M,double Now) co
  if(!S.ValveActuators.IsEmpty()){
   if(S.ValveActuators.Num()!=S.ExpectedValveCount())return TEXT("공급·칭량·수취 밸브 위치 미확인");
   for(const auto& V:S.ValveActuators)if(!V.Closed||V.Tripped)return TEXT("전동 밸브 닫힘 끝 위치 또는 과부하 보호 상태 미확인");
-  if(Settings.BatchMode!=EProcessBatchMode::Full&&!S.DoseCutoff.Supported)return TEXT("작업자 전동 밸브 계량 차단 미지원");
+  if(S.InletCount&&S.WeighingLoadCell.Validity==EPlantValueValidity::Unsupported)return TEXT("WH-101 가상 로드셀 미지원 · 입구 자동 계량 불가");
+  if((NeedsCutoff||S.InletCount)&&!S.DoseCutoff.Supported)return TEXT("작업자 전동 밸브 계량 차단 미지원");
  }
  bool Requested=false;for(bool Open:S.RequestedSuppliers)Requested|=Open;
  if(S.AppliedSupplierMask||Requested||S.RequestedHopperOpen||S.AppliedHopperOpen||S.RequestedReceiverOpen||S.AppliedReceiverOpen||
@@ -144,8 +156,13 @@ bool FProcessAutoRun::Start(FGuid Id,FProcessControlMachine& M,double Now)
  State.LockedTargetAKg=Settings.TargetMassKg;State.LockedToleranceAKg=Settings.WeighingToleranceKg;State.LockedTargetBKg=Settings.TargetMassBKg;State.LockedToleranceBKg=Settings.WeighingToleranceBKg;
  State.AdditiveEnabled=Settings.AdditiveEnabled;State.AdditiveSupplier=Settings.AdditiveSupplier;State.AdditiveScheduled=Settings.AdditiveScheduled;
  State.AdditiveTargetKg=Settings.AdditiveTargetKg;State.AdditiveToleranceKg=Settings.AdditiveToleranceKg;State.AdditiveDelaySeconds=Settings.AdditiveScheduled?Settings.AdditiveDelaySeconds:0;
- State.Entries=Settings.Entries;State.FinalBySupplierKg.Init(-1,6);
+ State.LockedTargetCounts=Settings.RequiredTargetCounts;State.Entries=Settings.Entries;State.FinalBySupplierKg.Init(-1,6);
  if(!State.Entries.IsEmpty()){
+  // Resolve stock only in the locked run copy. The recipe remains inventory-independent.
+  for(auto& E:State.Entries)if(E.Enabled&&E.FullStock){
+   E.TargetKg=M.Snapshot.SequentialBatch.Materials[E.Supplier].SourceCount*M.Snapshot.SourceKg(E.Supplier);
+   if(E.Additive)State.AdditiveTargetKg=E.TargetKg;
+  }
   State.ActiveSupplier=State.NextRegular(INDEX_NONE);
   State.TargetMassKg=State.DoseFor(State.ActiveSupplier,false);State.WeighingToleranceKg=State.DoseFor(State.ActiveSupplier,true);
  }
@@ -157,12 +174,25 @@ bool FProcessAutoRun::Start(FGuid Id,FProcessControlMachine& M,double Now)
 }
 void FProcessAutoRun::Enter(EProcessAutoStage Next,const FPlantSimulationSnapshot& S,double Now)
 {
- EndReceiverPressure();
- State.PressureStageToken.Invalidate();
- if(Next==EProcessAutoStage::Feeding||Next==EProcessAutoStage::Transferring){
-  State.PressureStageToken=FGuid::NewGuid();
-  State.ExpectedPressurePa=Next==EProcessAutoStage::Feeding?State.FeedBaseline():State.LockedTransferPressurePa;
-  State.PressureEquipment.Empty();State.ReceiverPressureRequest.Invalidate();State.ReceiverPressureStatus.Empty();
+ // Only the connector-only recovery path reopens an inlet with the supply outlet shut.
+ bRecoveringConnector=Next==EProcessAutoStage::RecoveryClearPressure||
+    (bRecoveringConnector&&(Next==EProcessAutoStage::PurgePressure||Next==EProcessAutoStage::OpenPurgeInlet));
+ if(Next==EProcessAutoStage::OpenPurgeInlet&&bRecoveringConnector){
+  InletProgressWall=Now;
+  InletProgressSim=S.PhysicalSeconds;
+  InletProgressAngle=S.HasInlet(State.ActiveSupplier)?S.ValveActuators[S.RequestedSuppliers.Num()+2+State.ActiveSupplier].AngleDegrees:0;
+ }
+ const bool ContinuePressure=State.PressureStageToken.IsValid()&&
+    ((FeedPressureStage(State.Stage)&&FeedPressureStage(Next))||
+     (TransferPressureStage(State.Stage)&&TransferPressureStage(Next)));
+ if(!ContinuePressure){
+  EndReceiverPressure();State.PressureStageToken.Invalidate();
+  if(FeedPressureStage(Next)||TransferPressureStage(Next)){
+   State.PressureStageToken=FGuid::NewGuid();
+   State.ExpectedPressurePa=FeedPressureStage(Next)?State.FeedBaseline():State.LockedTransferPressurePa;
+   State.PressureEquipment.Empty();State.ReceiverPressureRequest.Invalidate();State.ReceiverPressureStatus.Empty();
+   State.ReceiverPressureRequestedSeconds=State.ReceiverPressureAppliedSeconds=-1;
+  }
  }
  State.Stage=Next;State.PendingRequest.Invalidate();State.Reason=StageText(Next);
  if(Next==EProcessAutoStage::TransferPressure&&State.DoseFinalized)State.Reason=FString::Printf(TEXT("계량 확정 · 공급 %c · %d개 · %.6f g"),TCHAR('A'+State.ActiveSupplier),S.SupplyABatch.TotalCount,S.SupplyABatch.DoseFinalKg*1000.);
@@ -305,6 +335,28 @@ bool FProcessAutoRun::WatchProgress(const FPlantSimulationSnapshot& S,double Lim
  if(S.PhysicalSeconds-ProgressSim>Settings.StagnationSimulationSeconds){State.StalledStage=State.Stage;State.StalledDistribution=Key;Why=TEXT("잔량 분포가 시험 관찰 시간 동안 줄지 않습니다. 물리 막힘 확정이 아닌 정체 관찰로 중단합니다.");return false;}
  return true;
 }
+bool FProcessAutoRun::StageTimedOut(const FProcessControlMachine& M,double Now)
+{
+ if(!bRecoveringConnector||State.Stage!=EProcessAutoStage::OpenPurgeInlet)
+  return Now-EnteredWall>Settings.StageWallSeconds;
+ // Bound time without verified forward motion. Polls and duplicate snapshots cannot renew it.
+ if(Now-InletProgressWall>Settings.StageWallSeconds)return true;
+ const auto& S=M.Snapshot;
+ const auto* R=M.History.Find(State.PendingRequest);
+ const int32 Supplier=State.ActiveSupplier;
+ if(!R||!R->IsPending()||R->Command!=EProcessCommand::Valve||R->Value!=1||
+    R->EquipmentId!=ProcessPlantBinding::InletId(Supplier)||R->Epoch!=S.Epoch||R->Connection!=M.Connection||
+    R->Revision<=0||S.ProcessedControlRevision<R->Revision||S.Sequence<=FMath::Max(LastSequence,R->BaselineSequence)||
+    S.Execution!=EPlantExecutionState::Running||!S.HasInlet(Supplier)||!(S.RequestedInlets&(1u<<Supplier)))return false;
+ const auto& V=S.ValveActuators[S.RequestedSuppliers.Num()+2+Supplier];
+ if(!V.Tripped&&FMath::IsFinite(V.AngleDegrees)&&V.AngularSpeedDegrees>0&&
+    S.PhysicalSeconds>InletProgressSim&&V.AngleDegrees>InletProgressAngle){
+  InletProgressAngle=V.AngleDegrees;
+  InletProgressSim=S.PhysicalSeconds;
+  InletProgressWall=Now;
+ }
+ return false;
+}
 void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAutoCommand& Send)
 {
  if(!State.Active){ObserveRecovery(M);M.AutomationActive=false;return;}
@@ -330,9 +382,9 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
  if(const auto* R=M.History.Find(State.SpeedRequest);R&&R->Status==EProcessCommandStatus::Applied&&
     R->SpeedRun==State.ConfirmedMixRun&&S.SpeedAppliedRevision==R->Revision)State.ConfirmedMixRPM=R->Value;
  if(TickAdditiveClock(M,Now,Send))return;
- if(Now-EnteredWall>Settings.StageWallSeconds){Fail(TEXT("자동 단계의 벽시계 제한 시간을 초과했습니다."),M,Now,Send);return;}
+ if(StageTimedOut(M,Now)){Fail(State.Reason+TEXT(" · 자동 단계 벽시계 제한 시간 초과"),M,Now,Send);return;}
  const auto* DoseRequest=M.History.Find(State.PendingRequest);
- const bool Finalizing=State.Stage==EProcessAutoStage::FinalizeDose&&State.BatchMode!=EProcessBatchMode::Full&&DoseRequest&&
+ const bool Finalizing=State.Stage==EProcessAutoStage::FinalizeDose&&DoseRequest&&
   DoseRequest->Command==EProcessCommand::FinalizeADose&&DoseRequest->Epoch==State.Epoch&&DoseRequest->Connection==State.Connection&&
   B.DoseFinalized&&B.DoseFinalizeRevision==DoseRequest->Revision&&DoseRequest->Revision>0;
  if(State.Stage==EProcessAutoStage::FinalizeDose&&B.DoseFinalSimulationSeconds>=0){State.FinalDoseKg=B.DoseFinalKg;State.FinalDoseSimulationSeconds=B.DoseFinalSimulationSeconds;}
@@ -348,6 +400,8 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
  {Fail(TEXT("현재 단계의 공급·수취 밸브/혼합 정지 조건이 바뀌었습니다."),M,Now,Send);return;}
  if(State.DownstreamStarted&&(!S.MixerFeed.Valid||S.MixerFeed.State==EPlantTransferState::Indeterminate))
  {Fail(TEXT("혼합 투입 판정 불가: ")+S.MixerFeed.Reason,M,Now,Send);return;}
+ const bool ActiveInlet=S.InletCount&&S.InletDoseCapture==State.BatchRevision&&State.BatchRevision>0&&S.InletDoseSupplier==State.ActiveSupplier;
+ if(ActiveInlet&&!B.DoseFinalized&&S.InletDoseFault){Fail(S.InletDoseReason,M,Now,Send);return;}
  const auto& Purge=PlantPurgeFor(S,State.ActiveSupplier);
  const bool Metering=State.Stage==EProcessAutoStage::OpenA||State.Stage==EProcessAutoStage::Feeding||State.Stage==EProcessAutoStage::CloseA||
     State.Stage==EProcessAutoStage::Clearing||State.Stage==EProcessAutoStage::PurgeStop||State.Stage==EProcessAutoStage::WeighingStable||State.Stage==EProcessAutoStage::FinalizeDose;
@@ -366,7 +420,20 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
  const auto FeedOpen=S.InletCount?EProcessAutoStage::OpenFeedInlet:EProcessAutoStage::OpenA;
  const bool NewSample=S.Sequence>LastSequence;LastSequence=S.Sequence;FString Why;
  if(NewSample&&State.ActiveSupplier==1&&(State.Stage==EProcessAutoStage::Feeding||State.Stage==EProcessAutoStage::OpenA||State.Stage==EProcessAutoStage::CloseA))PlantDoseTrace::Snapshot(TEXT("controller_read"),S);
+ // Observe trims independently of the pending valve command. A worker cutoff owns closure.
+ const bool Opening=State.Stage==EProcessAutoStage::OpenFeedInlet||State.Stage==EProcessAutoStage::OpenA||State.Stage==EProcessAutoStage::OpenWeigher;
+ const bool WorkerClosing=State.Stage==EProcessAutoStage::OpenA&&State.PendingRequest.IsValid()&&
+    S.DoseCutoff.Triggered&&S.DoseCutoff.RequestId==State.PendingRequest&&S.DoseCutoff.Supplier==State.ActiveSupplier&&
+    S.DoseCutoff.BatchRevision==State.BatchRevision;
+ if(Opening&&State.ReceiverPressurePending&&!WorkerClosing&&
+    !ObserveReceiverPressure(M,Why)){Fail(TEXT("개방 중 압력 적용 상태 불일치 · ")+Why,M,Now,Send);return;}
  const auto Go=[&](EProcessCommand C,const TCHAR* Id,double V,EProcessAutoStage Next){return Command(C,Id,V,Next,M,Now,Send);};
+ // Once the worker commits the inlet stroke, never reopen it to start a purge.
+ // Supply venting still completes through its normal acknowledged commands.
+ if(ActiveInlet&&S.InletCloseRequested&&(State.Stage==EProcessAutoStage::PurgePressure||
+    State.Stage==EProcessAutoStage::OpenPurgeInlet||State.Stage==EProcessAutoStage::PurgeStart||State.Stage==EProcessAutoStage::Clearing)){
+  Enter(EProcessAutoStage::PurgeStop,S,Now);
+ }
  switch(State.Stage){
  case EProcessAutoStage::InitialStop:Go(EProcessCommand::StopAll,TEXT("plant"),0,EProcessAutoStage::CaptureBatch);break;
  case EProcessAutoStage::CaptureBatch:Go(EProcessCommand::CaptureABatch,SupplierId,0,EProcessAutoStage::Resume);break;
@@ -378,16 +445,19 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
  case EProcessAutoStage::OpenPurgeInlet:Go(EProcessCommand::Valve,*InletId,1,EProcessAutoStage::PurgeStart);break;
  case EProcessAutoStage::CloseFeedInlet:Go(EProcessCommand::Valve,*InletId,0,EProcessAutoStage::WeighingStable);break;
  case EProcessAutoStage::OpenA:
-  if(S.InletCount&&!S.IsInletOpen(State.ActiveSupplier)){
+  if(S.InletCount&&!S.IsInletOpen(State.ActiveSupplier)&&!WorkerClosing){
    Fail(TEXT("공급 전 WH-101 입구의 열림 끝 위치 미확인"),M,Now,Send);break;
   }
+  // The inlet stroke can accept a trim immediately before reaching its end switch.
+  // Before issuing the distinct supplier opening, wait for its worker boundary acknowledgement.
+  if(!State.PendingRequest.IsValid()&&State.ReceiverPressurePending){State.Reason=TEXT("WH-101 입구 열림 · 공급 시작 전 압력 적용 확인 중");break;}
   Go(EProcessCommand::Valve,SupplierId,1,EProcessAutoStage::Feeding);break;
  case EProcessAutoStage::Feeding:
-  if((!State.Entries.IsEmpty()||(!S.ValveActuators.IsEmpty()&&State.BatchMode!=EProcessBatchMode::Full))&&!S.DoseCutoff.Supported){Fail(TEXT("작업자 계량 차단 상태 미확인"),M,Now,Send);break;}
-  if(State.BatchMode!=EProcessBatchMode::Full&&S.DoseCutoff.Supported){
+  if((S.InletCount||!State.UsesFullStock(State.ActiveSupplier))&&(!State.Entries.IsEmpty()||!S.ValveActuators.IsEmpty())&&!S.DoseCutoff.Supported){Fail(TEXT("작업자 계량 차단 상태 미확인"),M,Now,Send);break;}
+  if((S.InletCount||!State.UsesFullStock(State.ActiveSupplier))&&S.DoseCutoff.Supported){
    const auto& D=S.DoseCutoff;
    if(!D.Valid||D.Cancelled||D.Epoch!=State.Epoch||D.BatchRevision!=State.BatchRevision||D.Supplier!=State.ActiveSupplier||
-      D.TargetKg!=State.TargetMassKg||D.ToleranceKg!=State.WeighingToleranceKg){Fail(TEXT("작업자 계량 차단 확인 실패: ")+D.Reason,M,Now,Send);break;}
+      D.TargetKg!=(State.UsesFullStock(State.ActiveSupplier)?B.InitialKg:State.TargetMassKg)||D.ToleranceKg!=(State.UsesFullStock(State.ActiveSupplier)?0.:State.WeighingToleranceKg)){Fail(TEXT("작업자 계량 차단 확인 실패: ")+D.Reason,M,Now,Send);break;}
    State.CutoffEstimatedKg=D.EstimatedKg;State.CutoffDrainableKg=D.SpillKg;State.CutoffLeadKg=D.LeadKg;
    State.Reason=FString::Printf(TEXT("작업자 계량 · 목표 %.6f g · 통과 %.6f g · 차단 추정 %.6f g · 표본 %lld"),State.TargetMassKg*1000,D.PassedKg*1000,D.EstimatedKg*1000,D.Sample);
    if(D.Triggered){Enter(EProcessAutoStage::CloseA,S,Now);Go(EProcessCommand::Valve,SupplierId,0,EProcessAutoStage::SupplyZero);break;}
@@ -398,7 +468,7 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
   }
   if(S.AppliedSupplierMask!=(1<<State.ActiveSupplier)||!S.AppliedPressureValid||!ObserveReceiverPressure(M,Why)){Fail(TEXT("현재 공급 밸브·검증 압력의 적용 상태가 바뀌었습니다."),M,Now,Send);break;}
   State.Reason=FString::Printf(TEXT("현재 공급호퍼 잔량 %d / %d개 · 작업자 좌표로 출구 통과 확인 중"),B.SourceCount,State.BatchCount);
-  if(State.BatchMode!=EProcessBatchMode::Full&&NewSample){
+  if(!State.UsesFullStock(State.ActiveSupplier)&&NewSample){
    const double Passed=(B.WeighingCount+B.ConnectorCount)*S.ModelParticleMassKg;
    if(S.PhysicalSeconds>PreviousPassedTime){
     State.CutoffLeadKg=PreviousPassedTime>=0?FMath::Max(0.,Passed-PreviousPassedKg):0.;
@@ -422,7 +492,14 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
  case EProcessAutoStage::Clearing:
   State.Reason=FString::Printf(TEXT("공급 실제 닫힘 · 연결부 %d개 남음 / %.6f g · 적용 공기 %.6g m³/s"),Purge.ResidualCount,Purge.ResidualKg*1000.,Purge.FlowM3s);
   if(!Purge.Valid||S.AppliedSupplierMask||S.AppliedHopperOpen||!Purge.AppliedEnabled||Purge.AppliedGaugePa!=500||Purge.FlowM3s<=0||S.AppliedGaugePressurePa!=FVector(0,-500,0)){Fail(TEXT("연결부 공기/밸브 적용 상태가 바뀌었습니다."),M,Now,Send);break;}
-  if(NewSample&&B.ConnectorCount==0&&Purge.ResidualCount==0){State.ConnectorEmptySimulationSeconds=S.PhysicalSeconds;Enter(EProcessAutoStage::PurgeStop,S,Now);}
+  if(NewSample&&B.ConnectorCount==0&&Purge.ResidualCount==0){
+   if(State.ConnectorEmptySimulationSeconds<0)State.ConnectorEmptySimulationSeconds=S.PhysicalSeconds;
+   if(!S.InletCount)Enter(EProcessAutoStage::PurgeStop,S,Now);
+   else{
+    State.Reason=ActiveInlet?S.InletDoseReason:TEXT("현재 계량 작업의 V102 작업자 응답 대기");
+    if(S.PhysicalSeconds-EnteredSim>Settings.PurgeSimulationSeconds)Fail(State.Reason+TEXT(" · 연결부 비우기 관찰 시간 초과"),M,Now,Send);
+   }
+  }
   else if(!WatchProgress(S,Settings.PurgeSimulationSeconds,Why))Fail(Why,M,Now,Send);break;
  case EProcessAutoStage::PurgeStop:Go(EProcessCommand::PurgeEnabled,SupplierId,0,S.InletCount?EProcessAutoStage::CloseFeedInlet:EProcessAutoStage::WeighingStable);break;
  case EProcessAutoStage::WeighingStable:
@@ -432,15 +509,19 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
    break;
   }
   if(!Purge.Valid||Purge.ResidualCount!=0||S.AppliedSupplierMask||!PurgeOff(S)||B.ConnectorCount||B.PipeCount||B.ReceiverCount||B.MixerConnectorCount||B.MixerCount||B.WeighingCount<=0||
-     (State.BatchMode==EProcessBatchMode::Full?(B.WeighingCount!=State.BatchCount||B.SourceCount):(B.WeighingCount+B.SourceCount!=State.BatchCount)))
+     (State.UsesFullStock(State.ActiveSupplier)?(B.WeighingCount!=State.BatchCount||B.SourceCount):(B.WeighingCount+B.SourceCount!=State.BatchCount)))
   {Fail(TEXT("공기 차단 후 칭량·상류 잔량의 배치 보존 상태를 확인할 수 없습니다."),M,Now,Send);break;}
+  if(S.InletCount&&(!ActiveInlet||!S.InletLoadReady)){
+   State.Reason=ActiveInlet?S.InletDoseReason:TEXT("현재 계량 작업의 V102·로드셀 확인 대기");break;
+  }
+  if(State.ConnectorEmptySimulationSeconds<0)State.ConnectorEmptySimulationSeconds=S.PhysicalSeconds;
   if(NewSample&&S.Execution==EPlantExecutionState::Running){
    if(LastWeighingSetRevision!=B.WeighingSetRevision){StableSince=-1;LastWeighingSetRevision=B.WeighingSetRevision;}
    if(StableSince<0)StableSince=S.PhysicalSeconds;State.PreparationStableSeconds=S.PhysicalSeconds-StableSince;
    if(State.BatchMode!=EProcessBatchMode::Full)State.PreparationStableSeconds=FMath::Min(State.PreparationStableSeconds,B.WeighingStableSeconds);
   }
   State.Reason=FString::Printf(TEXT("계량 안정 대기 · 동일 입자·질량 %.3f / %.3f 해석초"),State.PreparationStableSeconds,S.Transfer.Criteria.StableSimulationSeconds);
-  if(State.PreparationStableSeconds>=S.Transfer.Criteria.StableSimulationSeconds)Enter(State.BatchMode!=EProcessBatchMode::Full?EProcessAutoStage::FinalizeDose:EProcessAutoStage::TransferPressure,S,Now);break;
+  if(State.PreparationStableSeconds>=S.Transfer.Criteria.StableSimulationSeconds)Enter((S.InletCount||State.BatchMode!=EProcessBatchMode::Full)?EProcessAutoStage::FinalizeDose:EProcessAutoStage::TransferPressure,S,Now);break;
  case EProcessAutoStage::FinalizeDose:Go(EProcessCommand::FinalizeADose,SupplierId,0,EProcessAutoStage::TransferPressure);break;
  case EProcessAutoStage::TransferPressure:
   if(S.ReceiverInletUnrated){Fail(TEXT("계량 후 수취 이송 보류 · BV122 구동 사양 설정 필요"),M,Now,Send);break;}
@@ -452,9 +533,6 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
   if(Go(EProcessCommand::Valve,TEXT("weigher"),1,EProcessAutoStage::Transferring)){
    const auto& T=S.Transfer;
    if(T.Id<=0||FMath::Abs(T.BaselineKg-State.BatchKg)>T.Criteria.MassErrorKg){Fail(TEXT("개방 직전 기준량과 확정 계량분 총량 불일치"),M,Now,Send);break;}
-   State.ReceiverPressureTransferId=T.Id;State.ReceiverPressureConfirmedPa=State.LockedTransferPressurePa.Z;
-   State.ReceiverPressurePreviousPa=State.ReceiverPressureRequestedPa=State.LockedTransferPressurePa.Z;
-   State.ReceiverPressureRequest.Invalidate();State.ReceiverPressureRevision=0;State.ReceiverPressureStatus.Empty();
    State.TransferId=T.Id;State.BaselineSimulationSeconds=T.StartedSimulationSeconds;State.OutletOpenSimulationSeconds=S.FeedPreparation.OutletAppliedSimulationSeconds;
   }break;
  case EProcessAutoStage::Transferring:{

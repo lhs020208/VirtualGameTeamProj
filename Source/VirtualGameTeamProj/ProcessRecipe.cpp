@@ -1,5 +1,6 @@
 #include "ProcessRecipe.h"
 #include "ProcessPlantBinding.h"
+#include "ProcessDisplay.h"
 #include "ProcessControlTypes.h"
 #include "ProcessStagePressure.h"
 #include "Dom/JsonObject.h"
@@ -30,15 +31,30 @@ TArray<FString> Order(const FProcessRecipe& R){TArray<FString> A{TEXT("supply-a"
 FString KeyFor(const FString& Name){FTCHARToUTF8 Bytes(*Name.ToLower());FMD5 Hash;Hash.Update(reinterpret_cast<const uint8*>(Bytes.Get()),Bytes.Length());uint8 Digest[16];Hash.Final(Digest);return BytesToHex(Digest,16).ToLower()+TEXT(".json");}
 }
 
+TArray<FProcessFeedEntry> ProcessRecipe::OrderedEntries(const FProcessRecipe& R)
+{
+ if(R.Mode==EProcessBatchMode::HopperSequence)return R.Entries;
+ TArray<FProcessFeedEntry> Rows;
+ auto Add=[&](int32 Supplier,const FString& Name,double Kg,double Tol){
+  auto& E=Rows.AddDefaulted_GetRef();E.Supplier=Supplier;E.DisplayName=Name;E.TargetKg=Kg;E.ToleranceKg=Tol;
+  E.FullStock=R.Mode==EProcessBatchMode::Full;E.Additive=Supplier==2;
+ };
+ Add(0,R.MaterialA,R.TargetAKg,R.ToleranceAKg);
+ if(R.Mode==EProcessBatchMode::SequentialAB)Add(1,R.MaterialB,R.TargetBKg,R.ToleranceBKg);
+ if(R.AdditiveEnabled)Add(2,R.MaterialC,R.TargetCKg,R.ToleranceCKg);
+ return Rows;
+}
+
 FString ProcessRecipe::ValidateEntries(const TArray<FProcessFeedEntry>& Entries,bool WithAdditive)
 {
   int32 Used=0,Regular=0,Additives=0;
   for(const auto& E:Entries){
    if(E.Supplier<0||E.Supplier>=6||(Used&(1<<E.Supplier)))return TEXT("공급호퍼 ID가 중복되었거나 지원 범위를 벗어납니다.");
    Used|=1<<E.Supplier;
-   if(!TextOK(E.DisplayName,80)||!FMath::IsFinite(E.TargetKg)||!FMath::IsFinite(E.ToleranceKg)||E.TargetKg<0||E.ToleranceKg<0)return TEXT("원료 표시명·목표량·오차를 확인하세요.");
+   if(!TextOK(E.DisplayName,80)||!FMath::IsFinite(E.TargetKg)||!FMath::IsFinite(E.ToleranceKg)||E.TargetKg<0||E.ToleranceKg<0)return TEXT("원료 표시명·목표량·허용오차를 확인하세요.");
+   if(E.FullStock&&(E.TargetKg!=0||E.ToleranceKg!=0))return TEXT("전량 행에는 고정 목표량이나 공차를 저장할 수 없습니다.");
    if(!E.Enabled)continue;
-   if(E.TargetKg<=0||E.ToleranceKg>=E.TargetKg)return TEXT("사용 원료의 목표량은 양수, 오차는 목표량 미만이어야 합니다.");
+   if(!E.FullStock&&(E.TargetKg<=0||E.ToleranceKg>=E.TargetKg))return TEXT("사용 원료의 목표량은 양수, 허용오차는 목표량 미만이어야 합니다.");
    if(E.Additive)++Additives;
    else {if(Additives)return TEXT("첨가제는 일반 원료 뒤에 배치하세요.");++Regular;}
   }
@@ -46,7 +62,7 @@ FString ProcessRecipe::ValidateEntries(const TArray<FProcessFeedEntry>& Entries,
   return WithAdditive==(Additives==1)?FString():FString(TEXT("첨가제 역할과 사용 설정이 일치하지 않습니다."));
 }
 
-FString ProcessRecipe::Validate(const FProcessRecipe& R)
+FString ProcessRecipe::Validate(const FProcessRecipe& R,bool AllowUnnamed)
 {
  if(!R.DiameterMm.IsEmpty()||!R.TargetCounts.IsEmpty()){
   if(R.DiameterMm.Num()!=6||R.TargetCounts.Num()!=6)return TEXT("A~F 입자 설정 6개가 필요합니다.");
@@ -56,13 +72,13 @@ FString ProcessRecipe::Validate(const FProcessRecipe& R)
    const auto* E=R.Entries.FindByPredicate([I](const auto& V){return V.Supplier==I;});
    const bool Active=E?E->Enabled:R.Mode!=EProcessBatchMode::HopperSequence&&R.Mode!=EProcessBatchMode::Full&&(I==0||(I==1&&R.Mode==EProcessBatchMode::SequentialAB)||(I==2&&R.AdditiveEnabled));
    const double Tolerance=E?E->ToleranceKg:I==0?R.ToleranceAKg:I==1?R.ToleranceBKg:R.ToleranceCKg;
-   if(!Active||Tolerance!=0)return TEXT("개수 목표는 사용 중인 원료의 정확한 정수 개수로 판정합니다.");
+   if(!Active||(E&&E->FullStock)||Tolerance!=0)return TEXT("개수 목표는 사용 중인 원료의 정확한 정수 개수로 판정합니다.");
    const double Kg=E?E->TargetKg:R.Mode==EProcessBatchMode::HopperSequence?0:I==0?R.TargetAKg:I==1?R.TargetBKg:I==2?R.TargetCKg:0;
    if(FMath::Abs(Kg-R.TargetCounts[I]*GrainKg(R.DiameterMm[I]))>1e-13*FMath::Max(1.,Kg))return TEXT("입자 개수와 목표 질량이 일치하지 않습니다.");
   }
  }
  const auto PressureWhy=ProcessStagePressure::Validate(R.FeedPressurePa,R.TransferPressurePa,R.SupplierFeedPa);if(!PressureWhy.IsEmpty())return PressureWhy;
- if(!TextOK(R.Name,80))return TEXT("레시피 이름은 공백으로 시작/끝나지 않는 1~80자여야 합니다. 제어 문자는 사용할 수 없습니다.");
+ if(!(AllowUnnamed&&R.Name.IsEmpty())&&!TextOK(R.Name,80))return TEXT("레시피 이름은 공백으로 시작/끝나지 않는 1~80자여야 합니다. 제어 문자는 사용할 수 없습니다.");
  if(R.Mode!=EProcessBatchMode::HopperSequence&&R.Mode!=EProcessBatchMode::Full&&R.Mode!=EProcessBatchMode::TargetMass&&R.Mode!=EProcessBatchMode::SequentialAB)return TEXT("지원하지 않는 배치 모드입니다.");
  if(R.Mode!=EProcessBatchMode::HopperSequence&&(!TextOK(R.MaterialA,80)||(R.Mode==EProcessBatchMode::SequentialAB&&!TextOK(R.MaterialB,80))||(R.AdditiveEnabled&&!TextOK(R.MaterialC,80))))return TEXT("원료 표시명은 제어 문자 없는 1~80자여야 합니다.");
  for(double V:{R.TargetAKg,R.ToleranceAKg,R.TargetBKg,R.ToleranceBKg,R.TargetCKg,R.ToleranceCKg,R.DelaySeconds,R.TargetRPM,R.MixingSeconds})
@@ -76,12 +92,12 @@ FString ProcessRecipe::Validate(const FProcessRecipe& R)
  }
  if(!R.Entries.IsEmpty())return TEXT("호퍼별 투입 목록은 선택 순차 모드에서만 적용됩니다.");
  auto Dose=[](double T,double E){return T>0&&E<T;};
- if(R.Mode!=EProcessBatchMode::Full&&!Dose(R.TargetAKg,R.ToleranceAKg))return TEXT("A 목표량은 양수, 계량 오차는 목표량 미만이어야 합니다.");
- if(R.Mode==EProcessBatchMode::SequentialAB&&!Dose(R.TargetBKg,R.ToleranceBKg))return TEXT("B 목표량은 양수, 계량 오차는 목표량 미만이어야 합니다.");
+ if(R.Mode!=EProcessBatchMode::Full&&!Dose(R.TargetAKg,R.ToleranceAKg))return TEXT("A 목표량은 양수, 허용오차는 목표량 미만이어야 합니다.");
+ if(R.Mode==EProcessBatchMode::SequentialAB&&!Dose(R.TargetBKg,R.ToleranceBKg))return TEXT("B 목표량은 양수, 허용오차는 목표량 미만이어야 합니다.");
  if(R.Mode==EProcessBatchMode::Full&&(R.TargetAKg!=0||R.ToleranceAKg!=0))return TEXT("A 전량 모드에는 목표 계량값을 저장할 수 없습니다.");
  if(R.Mode!=EProcessBatchMode::SequentialAB&&(R.AdditiveEnabled||R.TargetBKg!=0||R.ToleranceBKg!=0))return TEXT("B와 C는 A→B 순차 모드에서만 지원합니다.");
  if(R.AdditiveEnabled){
-  if(!Dose(R.TargetCKg,R.ToleranceCKg))return TEXT("C 목표량은 양수, 계량 오차는 목표량 미만이어야 합니다.");
+  if(!Dose(R.TargetCKg,R.ToleranceCKg))return TEXT("C 목표량은 양수, 허용오차는 목표량 미만이어야 합니다.");
   if(R.Scheduled&&R.DelaySeconds>=R.MixingSeconds)return TEXT("예약 N은 혼합 종료보다 앞서야 합니다. ON·0초는 지원합니다.");
  }else if(R.TargetCKg!=0||R.ToleranceCKg!=0||R.Scheduled||R.DelaySeconds!=0)return TEXT("첨가제 미사용 레시피에 첨가제 투입값이 있습니다.");
  if(!R.Scheduled&&R.DelaySeconds!=0)return TEXT("예약 OFF의 N은 0이어야 합니다. 초기 투입은 ON·0초와 구분됩니다.");
@@ -90,6 +106,7 @@ FString ProcessRecipe::Validate(const FProcessRecipe& R)
 
 FString ProcessRecipe::Encode(const FProcessRecipe& R)
 {
+ const bool FullRows=R.Mode==EProcessBatchMode::HopperSequence&&R.Entries.ContainsByPredicate([](const auto& E){return E.FullStock;});
  Obj O=MakeShared<FJsonObject>();O->SetStringField(TEXT("schema"),TEXT("virtual-game-team.batch-recipe"));O->SetNumberField(TEXT("version"),!R.SupplierFeedPa.IsEmpty()?4:R.Mode==EProcessBatchMode::HopperSequence?3:Version);O->SetStringField(TEXT("name"),R.Name);O->SetStringField(TEXT("mode"),R.Mode==EProcessBatchMode::HopperSequence?TEXT("hopper_sequence"):ModeId(R.Mode));
  Obj U=MakeShared<FJsonObject>();U->SetStringField(TEXT("mass"),TEXT("kg"));U->SetStringField(TEXT("time"),TEXT("simulation_s"));U->SetStringField(TEXT("speed"),TEXT("rpm"));U->SetStringField(TEXT("pressure"),TEXT("Pa_g"));O->SetObjectField(TEXT("units"),U);
  TArray<TSharedPtr<FJsonValue>> Steps,Materials;auto Ids=Order(R);
@@ -101,6 +118,7 @@ FString ProcessRecipe::Encode(const FProcessRecipe& R)
    const FString Id=ProcessPlantBinding::SupplierId(E.Supplier);
    if(E.Enabled){Steps.Add(MakeShared<FJsonValueString>(Id));if(E.Additive)AdditiveId=Id;}
    Obj M=MakeShared<FJsonObject>();M->SetStringField(TEXT("hopper_id"),Id);M->SetStringField(TEXT("display_name"),E.DisplayName);
+   if(FullRows)M->SetBoolField(TEXT("full_stock"),E.FullStock);
    M->SetBoolField(TEXT("enabled"),E.Enabled);M->SetStringField(TEXT("role"),E.Additive?TEXT("additive"):TEXT("material"));
    M->SetNumberField(TEXT("target_kg"),E.TargetKg);M->SetNumberField(TEXT("tolerance_kg"),E.ToleranceKg);Materials.Add(MakeShared<FJsonValueObject>(M));
   }
@@ -126,16 +144,17 @@ FString ProcessRecipe::Encode(const FProcessRecipe& R)
   }
   O->SetNumberField(TEXT("version"),5);O->SetObjectField(TEXT("particle_settings"),Sizes);
  }
+ if(FullRows)O->SetNumberField(TEXT("version"),6);
  FString Text;FJsonSerializer::Serialize(O.ToSharedRef(),TJsonWriterFactory<>::Create(&Text));return Text;
 }
 
-bool ProcessRecipe::Decode(const FString& Text,FProcessRecipe& Out,FString& Error)
+bool ProcessRecipe::Decode(const FString& Text,FProcessRecipe& Out,FString& Error,bool AllowUnnamed)
 {
  auto Fail=[&](const TCHAR* Why){Error=Why;return false;};Obj O;
  if(Text.Len()>65536||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),O)||!O)return Fail(TEXT("레시피 JSON이 손상됐거나 크기 제한(64 KiB)을 초과했습니다."));
  FString Schema,Mode;double V=0;FProcessRecipe R;
- if(!Str(O,TEXT("schema"),Schema)||Schema!=TEXT("virtual-game-team.batch-recipe")||!Num(O,TEXT("version"),V)||(V!=1&&V!=Version&&V!=3&&V!=4&&V!=5))return Fail(TEXT("지원하지 않는 레시피 형식 또는 버전입니다."));
- if(V==5){
+ if(!Str(O,TEXT("schema"),Schema)||Schema!=TEXT("virtual-game-team.batch-recipe")||!Num(O,TEXT("version"),V)||(V!=1&&V!=Version&&V!=3&&V!=4&&V!=5&&V!=6))return Fail(TEXT("지원하지 않는 레시피 형식 또는 버전입니다."));
+ if(V==5||(V==6&&O->HasField(TEXT("particle_settings")))){
   const auto Sizes=Sub(O,TEXT("particle_settings"));
   if(!Sizes||Sizes->Values.Num()!=6)return Fail(TEXT("호퍼별 입자 설정 누락"));
   for(int I=0;I<6;++I){
@@ -149,7 +168,7 @@ bool ProcessRecipe::Decode(const FString& Text,FProcessRecipe& Out,FString& Erro
  const bool RootKeys=Modern?Keys(O,{TEXT("schema"),TEXT("version"),TEXT("name"),TEXT("mode"),TEXT("units"),TEXT("feed_order"),TEXT("materials"),TEXT("mixing"),TEXT("additive"),TEXT("hopper_pressure_targets")}):Keys(O,{TEXT("schema"),TEXT("version"),TEXT("name"),TEXT("mode"),TEXT("units"),TEXT("feed_order"),TEXT("materials"),TEXT("mixing"),TEXT("additive")});
  if(!RootKeys)return Fail(TEXT("레시피 필드가 누락됐거나 지원하지 않는 필드가 있습니다. 실행 상태/명령은 레시피가 아닙니다."));
  if(!Str(O,TEXT("name"),R.Name)||!Str(O,TEXT("mode"),Mode))return Fail(TEXT("레시피 이름/모드 형식 오류"));
- if(V==3&&Mode!=TEXT("hopper_sequence"))return Fail(TEXT("버전 3 모드 오류"));
+ if((V==3||V==6)&&Mode!=TEXT("hopper_sequence"))return Fail(TEXT("호퍼별 투입 행에는 hopper_sequence 모드가 필요합니다."));
  if(V>=3&&Mode==TEXT("hopper_sequence"))R.Mode=EProcessBatchMode::HopperSequence;else if(Mode==TEXT("a_full"))R.Mode=EProcessBatchMode::Full;else if(Mode==TEXT("a_target"))R.Mode=EProcessBatchMode::TargetMass;else if(Mode==TEXT("sequential_ab"))R.Mode=EProcessBatchMode::SequentialAB;else return Fail(TEXT("미지원 배치 모드입니다."));
  Obj U=Sub(O,TEXT("units")),Mix=Sub(O,TEXT("mixing")),C=Sub(O,TEXT("additive"));FString Mass,Time,Speed,Hopper,PressureUnit;
  const bool UnitKeys=Modern?Keys(U,{TEXT("mass"),TEXT("time"),TEXT("speed"),TEXT("pressure")}):Keys(U,{TEXT("mass"),TEXT("time"),TEXT("speed")});
@@ -159,7 +178,7 @@ bool ProcessRecipe::Decode(const FString& Text,FProcessRecipe& Out,FString& Erro
   Obj P=Sub(O,TEXT("hopper_pressure_targets"));
   auto ReadStage=[&](const TCHAR* Id,FVector& OutPressure){Obj T=Sub(P,Id);return Keys(T,{TEXT("supply-common"),TEXT("weigher"),TEXT("receiver")})&&Num(T,TEXT("supply-common"),OutPressure.X)&&Num(T,TEXT("weigher"),OutPressure.Y)&&Num(T,TEXT("receiver"),OutPressure.Z);};
   bool Fields=Keys(P,{TEXT("supply_to_weighing"),TEXT("weighing_to_receiver")});
-  if(V==4||(V==5&&P&&P->HasField(TEXT("supplier_feed_pa")))){
+  if(V==4||(V>=5&&P&&P->HasField(TEXT("supplier_feed_pa")))){
    Fields=Keys(P,{TEXT("supply_to_weighing"),TEXT("weighing_to_receiver"),TEXT("supplier_feed_pa")});
    const Obj Sources=Sub(P,TEXT("supplier_feed_pa"));
    if(!Sources||Sources->Values.Num()!=6)return Fail(TEXT("공급원별 압력 목록 오류"));
@@ -175,6 +194,7 @@ bool ProcessRecipe::Decode(const FString& Text,FProcessRecipe& Out,FString& Erro
   int32 Step=0;FString AdditiveId;
   for(const auto& Item:*Materials){
    Obj M=Item->Type==EJson::Object?Item->AsObject():nullptr;FProcessFeedEntry E;FString Id,Role;
+   if(V==6){if(!Bool(M,TEXT("full_stock"),E.FullStock))return Fail(TEXT("호퍼별 전량 설정 누락"));M->RemoveField(TEXT("full_stock"));}
    if(!Keys(M,{TEXT("enabled"),TEXT("role"),TEXT("hopper_id"),TEXT("display_name"),TEXT("target_kg"),TEXT("tolerance_kg")})||
     !Str(M,TEXT("hopper_id"),Id)||!Str(M,TEXT("role"),Role)||(Role!=TEXT("material")&&Role!=TEXT("additive"))||
     !Bool(M,TEXT("enabled"),E.Enabled)||!Str(M,TEXT("display_name"),E.DisplayName)||!Num(M,TEXT("target_kg"),E.TargetKg)||!Num(M,TEXT("tolerance_kg"),E.ToleranceKg))return Fail(TEXT("투입 항목 형식 오류"));
@@ -186,15 +206,15 @@ bool ProcessRecipe::Decode(const FString& Text,FProcessRecipe& Out,FString& Erro
    R.Entries.Add(E);
   }
   if(Step!=Steps->Num()||AdditiveId!=Hopper)return Fail(TEXT("첨가제 또는 사용 순서 불일치"));
-  Error=Validate(R);if(!Error.IsEmpty())return false;Out=R;return true;
+  Error=Validate(R,AllowUnnamed);if(!Error.IsEmpty())return false;Out=R;return true;
  }
  if(!O->TryGetArrayField(TEXT("feed_order"),Steps)||!O->TryGetArrayField(TEXT("materials"),Materials)||Steps->Num()!=Expected.Num()||Materials->Num()!=Expected.Num())return Fail(TEXT("원료 목록/투입 순서가 지원 모드와 맞지 않습니다."));
  FString* Labels[]={&R.MaterialA,&R.MaterialB,&R.MaterialC};double* Targets[]={&R.TargetAKg,&R.TargetBKg,&R.TargetCKg};double* Tolerances[]={&R.ToleranceAKg,&R.ToleranceBKg,&R.ToleranceCKg};
  for(int I=0;I<Expected.Num();++I){FString Id,Step;const auto& MV=(*Materials)[I];Obj M=MV->Type==EJson::Object?MV->AsObject():nullptr;
   if((*Steps)[I]->Type!=EJson::String||!(*Steps)[I]->TryGetString(Step)||Step!=Expected[I]||!Keys(M,{TEXT("hopper_id"),TEXT("display_name"),TEXT("target_kg"),TEXT("tolerance_kg")})||!Str(M,TEXT("hopper_id"),Id)||Id!=Expected[I])return Fail(TEXT("투입 순서/호퍼 ID 오류: A→B와 그 이후 C만 지원합니다. 표시명으로 호퍼를 선택하지 않습니다."));
-  if(!Str(M,TEXT("display_name"),*Labels[I])||!Num(M,TEXT("target_kg"),*Targets[I])||!Num(M,TEXT("tolerance_kg"),*Tolerances[I]))return Fail(TEXT("원료 표시명/목표량/계량 오차 형식 오류"));
+  if(!Str(M,TEXT("display_name"),*Labels[I])||!Num(M,TEXT("target_kg"),*Targets[I])||!Num(M,TEXT("tolerance_kg"),*Tolerances[I]))return Fail(TEXT("원료 표시명/목표량/허용오차 형식 오류"));
  }
- Error=Validate(R);if(!Error.IsEmpty())return false;Out=R;return true;
+ Error=Validate(R,AllowUnnamed);if(!Error.IsEmpty())return false;Out=R;return true;
 }
 bool ProcessRecipe::Same(const FProcessRecipe& A,const FProcessRecipe& B){return Encode(A)==Encode(B);}
 FString ProcessRecipe::Summary(const FProcessRecipe& R)
@@ -203,17 +223,16 @@ FString ProcessRecipe::Summary(const FProcessRecipe& R)
  if(R.SupplierFeedPa.IsEmpty())PressureText+=FString::Printf(TEXT("A~F 공통 %g"),R.FeedPressurePa.X/1000.);
  else for(int I=0;I<R.SupplierFeedPa.Num();++I)PressureText+=FString::Printf(TEXT(" %c %g"),'A'+I,R.SupplierFeedPa[I]/1000.);
  PressureText+=FString::Printf(TEXT(" kPa(g)\n공급 중 칭량 %g / 수취 %g · 수취 이송 중 칭량 %g / 수취 %g kPa(g)"),R.FeedPressurePa.Y/1000.,R.FeedPressurePa.Z/1000.,R.TransferPressurePa.Y/1000.,R.TransferPressurePa.Z/1000.);
- if(R.Mode==EProcessBatchMode::HopperSequence){
-  FString Result=R.Name;
-  for(const auto& E:R.Entries)if(E.Enabled)Result+=FString::Printf(TEXT("\n%s %s · %s · %g ± %g g"),ProcessPlantBinding::SupplierId(E.Supplier),*E.DisplayName,E.Additive?TEXT("첨가제"):TEXT("원료"),E.TargetKg*1000,E.ToleranceKg*1000);
-  return Result+PressureText+FString::Printf(TEXT("\n%g RPM · %g 해석초"),R.TargetRPM,R.MixingSeconds);
+ TArray<FString> Steps;
+ for(const auto& E:OrderedEntries(R))if(E.Enabled){
+  const int Count=R.TargetCounts.IsValidIndex(E.Supplier)?R.TargetCounts[E.Supplier]:0;
+  const FString Goal=E.FullStock?FString(TEXT("전량")):Count?FString::Printf(TEXT("%d개"),Count):
+   ProcessDisplay::Mass(E.TargetKg)+TEXT(" ± ")+ProcessDisplay::Mass(E.ToleranceKg);
+  Steps.Add(FString::Printf(TEXT("%c %s"),'A'+E.Supplier,*Goal));
  }
- FString S=R.Name+TEXT(" · ")+(R.Mode==EProcessBatchMode::Full?TEXT("A 전량"):R.Mode==EProcessBatchMode::TargetMass?TEXT("A 목표량"):TEXT("A→B 순차 계량 (순서 고정)"));
- S+=FString::Printf(TEXT("\nA [%s] %s"),*R.MaterialA,R.Mode==EProcessBatchMode::Full?TEXT("전량"):*FString::Printf(TEXT("%.6f g ± %.6f g"),R.TargetAKg*1000,R.ToleranceAKg*1000));
- if(R.Mode==EProcessBatchMode::SequentialAB)S+=FString::Printf(TEXT("\nB [%s] %.6f g ± %.6f g"),*R.MaterialB,R.TargetBKg*1000,R.ToleranceBKg*1000);
- if(R.AdditiveEnabled)S+=FString::Printf(TEXT("\nC [%s] %.6f g ± %.6f g · %s"),*R.MaterialC,R.TargetCKg*1000,R.ToleranceCKg*1000,R.Scheduled?*FString::Printf(TEXT("예약 ON · N=%.6f 해석초"),R.DelaySeconds):TEXT("예약 OFF · 초기 투입"));
- S+=PressureText;
- return S+FString::Printf(TEXT("\n목표 %.6g RPM · 혼합 %.6g 해석초"),R.TargetRPM,R.MixingSeconds);
+ FString Result=FString::Join(Steps,TEXT(" → "))+TEXT(" · ")+ProcessDisplay::Number(R.TargetRPM)+TEXT(" RPM · 혼합 ")+ProcessDisplay::Number(R.MixingSeconds)+TEXT("초");
+ if(R.AdditiveEnabled)Result+=R.Scheduled?TEXT(" · 첨가제 예약 ")+ProcessDisplay::Number(R.DelaySeconds)+TEXT("초"):FString(TEXT(" · 첨가제 초기 투입"));
+ return Result+PressureText;
 }
 
 FProcessRecipeStore::FProcessRecipeStore(FString Directory):Root(Directory.IsEmpty()?FPaths::ProjectSavedDir()/TEXT("BatchRecipes"):MoveTemp(Directory)){}

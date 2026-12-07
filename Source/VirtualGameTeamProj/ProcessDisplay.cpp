@@ -49,7 +49,7 @@ FString ProcessDisplay::Mass(double Kg,bool Valid,int32 Count)
 FString ProcessDisplay::LoadCell(double Kg,bool Valid)
 {
  if(!Valid||!FMath::IsFinite(Kg))return TEXT("미확인");
- return FMath::Abs(Kg)>=1?Number(Kg,4)+TEXT(" kg"):Number(Kg*1000,4)+TEXT(" g");
+ return Number(Kg*1000)+TEXT(" g");
 }
 FString ProcessDisplay::CompactText(const FString& T)
 {

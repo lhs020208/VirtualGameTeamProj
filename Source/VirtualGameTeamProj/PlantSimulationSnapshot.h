@@ -165,6 +165,30 @@ struct FPlantFeedBrakeSnapshot
  UPROPERTY(BlueprintReadOnly) double ObservedSimulationSeconds=-1;
 };
 
+// Read-only metering evidence, copied with the worker snapshot. Negative times/counts mean no observation.
+struct FPlantDoseGateReport
+{
+ double RequestSeconds=-1, RequestDegrees=0, PredictedKg=0, ClosedSeconds=-1, AdditionalKg=0;
+ int32 PredictedCount=-1, AdditionalCount=-1;
+ void Requested(double Seconds,double Degrees,int32 Count,double Kg)
+ {
+  *this=FPlantDoseGateReport();
+  RequestSeconds=Seconds;RequestDegrees=Degrees;PredictedCount=Count;PredictedKg=Kg;
+ }
+ void Closed(double Seconds,int32 Count,double Kg)
+ {
+  ClosedSeconds=Seconds;AdditionalCount=Count;AdditionalKg=Kg;
+ }
+};
+struct FPlantWeighingReport
+{
+ int64 Capture=0;
+ double Seconds=-1, ArrivedKg=0, LoadSeconds=-1, LoadKg=0;
+ int32 ArrivedCount=-1;
+ bool AwaitingStability=false, Rejected=false;
+ FPlantDoseGateReport Outlet, Inlet;
+};
+
 // Worker-owned original-charge ID cohorts; per-material mass cannot offset another material's error.
 USTRUCT(BlueprintType)
 struct FPlantMaterialBatchSnapshot
@@ -172,6 +196,7 @@ struct FPlantMaterialBatchSnapshot
  GENERATED_BODY()
  UPROPERTY(BlueprintReadOnly) int32 InitialCount=0;
  UPROPERTY(BlueprintReadOnly) int32 SourceCount=0;
+ FPlantWeighingReport Weighing;
  UPROPERTY(BlueprintReadOnly) int32 SelectedCount=0;
  UPROPERTY(BlueprintReadOnly) int32 ReceiverCount=0;
  UPROPERTY(BlueprintReadOnly) int32 MixerCount=0;
@@ -190,6 +215,8 @@ struct FPlantSequentialBatchSnapshot
 {
  GENERATED_BODY()
  UPROPERTY(BlueprintReadOnly) TArray<FPlantMaterialBatchSnapshot> Materials;
+ // The regular cohort stays combined while the additive has its own supply capture.
+ bool HasIndividualWeighingSource() const {return !Combined||AdditiveActive;}
  bool RegularsInMixer() const
  {
   if(Materials.IsEmpty())return A.SelectedCount==A.MixerCount&&B.SelectedCount==B.MixerCount;
@@ -416,6 +443,7 @@ struct FPlantSimulationSnapshot
     UPROPERTY(BlueprintReadOnly) bool AppliedHopperOpen = false;
     UPROPERTY(BlueprintReadOnly) bool RequestedReceiverOpen = false;
     UPROPERTY(BlueprintReadOnly) bool AppliedReceiverOpen = false;
+    UPROPERTY(BlueprintReadOnly) bool AwaitingOperationStart = false;
     UPROPERTY(BlueprintReadOnly) bool RequestedRunning = false;
     UPROPERTY(BlueprintReadOnly) bool RequestedMixerEnabled = false;
     UPROPERTY(BlueprintReadOnly) double RequestedRPM = 0;
@@ -446,6 +474,12 @@ struct FPlantSimulationSnapshot
     // Boundary settings successfully uploaded by the worker, not measured chamber pressure.
     UPROPERTY(BlueprintReadOnly) FVector AppliedGaugePressurePa = FVector::ZeroVector;
     UPROPERTY(BlueprintReadOnly) bool AppliedPressureValid = false;
+    // Worker-owned inlet cutoff and paired load/ID evidence for this capture.
+    int64 InletDoseCapture=0;
+    int32 InletDoseSupplier=INDEX_NONE;
+    bool InletCloseRequested=false, InletLoadReady=false, InletDoseFault=false;
+    FString InletDoseReason;
+    int64 ScopedPressureAppliedRevision=-1; // Exact live-pressure upload, separate from the aggregate mailbox revision.
     UPROPERTY(BlueprintReadOnly) int64 PressureAppliedRevision = 0;
     UPROPERTY(BlueprintReadOnly) double PressureAppliedSimulationSeconds = -1;
     UPROPERTY(BlueprintReadOnly) int64 TransferPressureRejectedRevision = 0;

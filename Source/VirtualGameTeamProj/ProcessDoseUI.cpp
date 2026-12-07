@@ -39,11 +39,11 @@ void UProcessControlUI::BuildDoseControls(UVerticalBox* Panel)
   auto Style=I->GetWidgetStyle();auto Font=Style.TextStyle.Font;Font.Size=17;Style.SetFont(Font);Style.SetForegroundColor(FLinearColor(.025f,.055f,.09f));I->SetWidgetStyle(Style);
   I->SetHintText(FText::FromString(Hint));DoseControls->AddChildToVerticalBox(I)->SetPadding(FMargin(0,3));};
  DoseControls->AddChildToVerticalBox(Text(TEXT("TargetMassLabel"),TEXT("A 목표량 (g)")));Input(TEXT("TargetMassInput"),TEXT("g 단위 양수"));
- DoseControls->AddChildToVerticalBox(Text(TEXT("WeighToleranceLabel"),TEXT("A 계량 허용 오차 ± (g)")));Input(TEXT("WeighToleranceInput"),TEXT("g 단위 0 이상, 목표량 미만"));
- auto* Apply=Button(TEXT("ApplyTargetMass"),TEXT("목표량·계량 오차 적용"));DoseControls->AddChildToVerticalBox(Apply)->SetPadding(FMargin(0,3));Apply->OnClicked.AddDynamic(this,&UProcessControlUI::ApplyTargetMass);
+ DoseControls->AddChildToVerticalBox(Text(TEXT("WeighToleranceLabel"),TEXT("A 허용오차 ± (g)")));Input(TEXT("WeighToleranceInput"),TEXT("g 단위 0 이상, 목표량 미만"));
+ auto* Apply=Button(TEXT("ApplyTargetMass"),TEXT("목표량·허용오차 적용"));DoseControls->AddChildToVerticalBox(Apply)->SetPadding(FMargin(0,3));Apply->OnClicked.AddDynamic(this,&UProcessControlUI::ApplyTargetMass);
  DoseControls->AddChildToVerticalBox(Text(TEXT("BTargetMassLabel"),TEXT("B 목표량 (g) · A·B 순차 모드")));Input(TEXT("BTargetMassInput"),TEXT("B g 단위 양수"));
- DoseControls->AddChildToVerticalBox(Text(TEXT("BWeighToleranceLabel"),TEXT("B 계량 허용 오차 ± (g)")));Input(TEXT("BWeighToleranceInput"),TEXT("B g 단위 0 이상"));
- auto* ApplyB=Button(TEXT("ApplyBTargetMass"),TEXT("B 목표량·계량 오차 적용"));DoseControls->AddChildToVerticalBox(ApplyB)->SetPadding(FMargin(0,3));ApplyB->OnClicked.AddDynamic(this,&UProcessControlUI::ApplyBTargetMass);
+ DoseControls->AddChildToVerticalBox(Text(TEXT("BWeighToleranceLabel"),TEXT("B 허용오차 ± (g)")));Input(TEXT("BWeighToleranceInput"),TEXT("B g 단위 0 이상"));
+ auto* ApplyB=Button(TEXT("ApplyBTargetMass"),TEXT("B 목표량·허용오차 적용"));DoseControls->AddChildToVerticalBox(ApplyB)->SetPadding(FMargin(0,3));ApplyB->OnClicked.AddDynamic(this,&UProcessControlUI::ApplyBTargetMass);
  DoseControls->AddChildToVerticalBox(Text(TEXT("AutoDoseSummary"),TEXT("")));
  BuildAdditiveControls(DoseControls);
  // No edit/Enter/refresh callbacks dispatch controls. Explicit apply only changes settings.
@@ -53,7 +53,7 @@ void UProcessControlUI::SelectTargetBatch(){if(Is3D())return;if(auto* S=Service.
 void UProcessControlUI::ApplyTargetMass()
 {
  if(Is3D())return;auto* W=Widget.Get();auto* S=Service.Get();if(!W||!S)return;
- FString Why;DoseMessage=S->SetAutomaticTargetMass(Grams(W,TEXT("TargetMassInput")),Grams(W,TEXT("WeighToleranceInput")),Why)?TEXT("목표량·계량 오차 적용 완료 · 시작 시 이번 배치 값으로 확정"):Why;Refresh();
+ FString Why;DoseMessage=S->SetAutomaticTargetMass(Grams(W,TEXT("TargetMassInput")),Grams(W,TEXT("WeighToleranceInput")),Why)?TEXT("목표량·허용오차 적용 완료 · 시작 시 이번 배치 값으로 확정"):Why;Refresh();
 }
 void UProcessControlUI::RefreshDoseControls()
 {
@@ -65,9 +65,9 @@ void UProcessControlUI::RefreshDoseControls()
  for(const TCHAR* N:{TEXT("AutoModeSequential"),TEXT("BTargetMassInput"),TEXT("BWeighToleranceInput"),TEXT("ApplyBTargetMass"),TEXT("AutoModeFull"),TEXT("AutoModeTarget"),TEXT("TargetMassInput"),TEXT("WeighToleranceInput"),TEXT("ApplyTargetMass")})if(auto* C=W->GetWidgetFromName(N))C->SetIsEnabled(Editable);
  const auto& V=S->AutoSettings;const auto& Snap=S->State.Snapshot;
  if(auto* T=Cast<UTextBlock>(W->GetWidgetFromName(TEXT("AutoDoseSummary"))))T->SetText(FText::FromString(
-  FString::Printf(TEXT("선택: %s · 적용 목표 %.6f g ± %.6f g\n입자당 %.9f g · 현재 A 상류 %.6f g\n계량 오차와 이송 질량 보존 오차(%.6f g)는 별개입니다.\n%s"),
+  FString::Printf(TEXT("선택: %s · 적용 목표 %.6f g ± %.6f g\n입자당 %.9f g · 현재 A 상류 %.6f g\n허용오차와 이송 질량 보존 오차(%.6f g)는 별개입니다.\n%s"),
    V.BatchMode==EProcessBatchMode::Full?TEXT("A 전량"):(V.BatchMode==EProcessBatchMode::SequentialAB?TEXT("A·B 순차 계량"):TEXT("A 목표량")),V.TargetMassKg*1000,V.WeighingToleranceKg*1000,Snap.SourceKg(0)*1000,Snap.SequentialBatch.A.SourceCount*Snap.SourceKg(0)*1000,Snap.Transfer.Criteria.MassErrorKg*1000,*DoseMessage)+FString::Printf(TEXT("\nB 적용 목표 %.6f g ± %.6f g · B 상류 %.6f g"),V.TargetMassBKg*1000,V.WeighingToleranceBKg*1000,Snap.SequentialBatch.B.SourceCount*Snap.SourceKg(1)*1000)));
 }
 
 void UProcessControlUI::SelectSequentialBatch(){if(Is3D())return;if(auto* S=Service.Get()){FString Why;DoseMessage=S->SetAutomaticBatchMode(EProcessBatchMode::SequentialAB,Why)?TEXT("A 다음 B 계량 · 각각 허용 범위 확인 후 함께 혼합"):Why;Refresh();}}
-void UProcessControlUI::ApplyBTargetMass(){if(Is3D())return;auto* W=Widget.Get();auto* S=Service.Get();if(!W||!S)return;FString Why;DoseMessage=S->SetAutomaticBTargetMass(Grams(W,TEXT("BTargetMassInput")),Grams(W,TEXT("BWeighToleranceInput")),Why)?TEXT("B 목표량·계량 오차 적용 완료"):Why;Refresh();}
+void UProcessControlUI::ApplyBTargetMass(){if(Is3D())return;auto* W=Widget.Get();auto* S=Service.Get();if(!W||!S)return;FString Why;DoseMessage=S->SetAutomaticBTargetMass(Grams(W,TEXT("BTargetMassInput")),Grams(W,TEXT("BWeighToleranceInput")),Why)?TEXT("B 목표량·허용오차 적용 완료"):Why;Refresh();}

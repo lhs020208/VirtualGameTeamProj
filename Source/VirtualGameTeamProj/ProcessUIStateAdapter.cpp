@@ -625,14 +625,14 @@ bool UProcessUIStateSubsystem::IsReadOnlyScreenActive() const
 
 bool UProcessUIStateSubsystem::IsObservationViewActive() const
 {
-    const auto* Is3D = StatusWidget ? FindFProperty<FBoolProperty>(StatusWidget->GetClass(), TEXT("Is3D")) : nullptr;
-    return IsReadOnlyScreenActive() && Is3D && Is3D->GetPropertyValue_InContainer(StatusWidget);
+    return IsReadOnlyScreenActive() && ControlUI && ControlUI->IsObservingScene();
 }
 
 void UProcessUIStateSubsystem::HandleObservationViewRequested(bool ShowObservation)
 {
     auto* PC = StatusWidget ? StatusWidget->GetOwningPlayer() : nullptr;
     if (!PC) return;
+    if (ControlUI) ControlUI->CloseViewPanels();
     if (auto* Camera = Cast<APowderCameraController>(PC)) Camera->CancelNavigation();
     if (ShowObservation)
     {

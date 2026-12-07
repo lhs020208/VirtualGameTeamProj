@@ -22,6 +22,7 @@ public:
     bool AdditiveScheduled() const {return Sequential.AdditiveActive&&Sequential.AdditiveScheduled;}
     const FPlantMixerFeedSnapshot& MixerStartSnapshot() const {return AdditiveScheduled()?InitialFeed:Feed;}
     const FPlantMixerFeedSnapshot& InitialMixerSnapshot() const {return InitialFeed;}
+    FPlantWeighingReport& WeighingReport(){return Sequential.Materials[ActiveSupplier()].Weighing;}
     int32 ActiveSupplier() const {return Sequential.ActiveSupplier;}
     const FPlantSequentialBatchSnapshot& SequentialSnapshot() const {return Sequential;}
     bool Transition(const std::vector<powder::Grain>& P,double Time,int64 CaptureRevision,int64 Revision,bool Combine,int32 Supplier=1);
@@ -29,7 +30,7 @@ public:
 
     bool Capture(const std::vector<powder::Grain>& Positions, double Time, int64 Revision,int32 Supplier=0);
     bool VerifyOpening(const std::vector<powder::Grain>& Positions, double Time, int64 Revision);
-    bool FinalizeDose(const std::vector<powder::Grain>& P,double Time,int64 CaptureRevision,int64 Revision,double TargetKg,double ToleranceKg);
+    bool FinalizeDose(const std::vector<powder::Grain>& P,double Time,int64 CaptureRevision,int64 Revision,double TargetKg,double ToleranceKg,bool FullStock=false,int32 RequiredCount=0);
     void RejectDose(int64 Revision,const FString& Reason);
     void SupplyCloseRequested(const std::vector<powder::Grain>& P,double Time,int64 Revision);
     void ResetSupplyClosure();

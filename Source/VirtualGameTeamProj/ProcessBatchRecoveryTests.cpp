@@ -90,4 +90,44 @@ bool FRecoveryArrivalRace::RunTest(const FString&){
  T.State=EPlantTransferState::Complete;T.StableSeconds=.5;F.A.Tick(F.M,100,Send);TestTrue(TEXT("still requires actual UI completion ack"),A.Stage==EProcessAutoStage::Transferring);
  F.A.ConfirmUI(S.Epoch,T.Id,S.PhysicalSeconds);F.A.Tick(F.M,100,Send);TestTrue(TEXT("then progresses without recapturing baseline"),A.Stage==EProcessAutoStage::CloseWeigher);TestEqual(TEXT("original id kept"),T.Id,int64(7));TestEqual(TEXT("original mass kept"),T.BaselineKg,.01);return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRecoveryInletWatchdog,"ProcessUI.Recovery.ConnectorInletMotionTimeout",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FRecoveryInletWatchdog::RunTest(const FString&)
+{
+ FRecoveryFixture F;
+ auto& S=F.M.Snapshot;auto& A=F.A.State;
+ A.Active=true;A.Stage=EProcessAutoStage::RecoveryRoute;A.RecoveryNext=EProcessAutoStage::RecoveryClearPressure;
+ A.BatchCount=S.SupplyABatch.TotalCount;A.BatchKg=S.SupplyABatch.TotalKg;
+ S.InletCount=7;S.ValveActuators.SetNum(15);S.RequestedInlets=1;
+ S.Execution=EPlantExecutionState::Running;S.RequestedRunning=true;S.ProcessedControlRevision=23;
+ int Openings=0,AirStarts=0;
+ FProcessAutoCommand Send=[&](EProcessCommand C,const FString& Id,double Value){
+  FProcessCommandRecord R;R.RequestId=FGuid::NewGuid();R.EquipmentId=Id;R.Command=C;R.Value=Value;
+  R.Revision=23;R.Epoch=S.Epoch;R.Connection=F.M.Connection;R.BaselineSequence=S.Sequence;
+  R.Status=EProcessCommandStatus::Applied;
+  if(C==EProcessCommand::Valve){++Openings;R.Status=EProcessCommandStatus::Processing;}
+  if(C==EProcessCommand::PurgeEnabled)++AirStarts;
+  F.M.History.Add(R.RequestId,R);return R;
+ };
+ auto Tick=[&](double Wall){S.PublishedWallSeconds=Wall;F.A.Tick(F.M,Wall,Send);};
+ // Enter through explicit connector-only recovery, then issue one inlet command.
+ F.A.Settings.StageWallSeconds=1800;
+ for(int I=0;I<6;++I){++S.Sequence;Tick(100+I);}
+ TestEqual(TEXT("one inlet request"),Openings,1);
+ auto& Valve=S.ValveActuators[8];Valve.Closed=false;Valve.AngularSpeedDegrees=8.2;
+ ++S.Sequence;S.PhysicalSeconds=5;Valve.AngleDegrees=41;Tick(1000);
+ ++S.Sequence;S.PhysicalSeconds=10.27;Valve.AngleDegrees=84.2;Tick(1906);
+ TestTrue(TEXT("changing actuator survives original absolute deadline"),A.Stage==EProcessAutoStage::OpenPurgeInlet);
+ TestEqual(TEXT("no purge before end switch"),AirStarts,0);
+ auto Stalled=F;
+ Stalled.M.Snapshot.PublishedWallSeconds=3000;Stalled.M.Snapshot.PhysicalSeconds+=1;++Stalled.M.Snapshot.Sequence;
+ Stalled.A.Tick(Stalled.M,3000,Send);
+ Stalled.M.Snapshot.PublishedWallSeconds=3707;Stalled.A.Tick(Stalled.M,3707,Send);
+ TestTrue(TEXT("same angle and repeated heartbeat do not renew the deadline"),Stalled.A.State.Stage==EProcessAutoStage::Stopping);
+ Valve.AngleDegrees=90;Valve.Open=true;Valve.AngularSpeedDegrees=0;
+ F.M.History[A.PendingRequest].Status=EProcessCommandStatus::Applied;++S.Sequence;Tick(2000);
+ TestTrue(TEXT("worker acknowledgement advances to purge"),A.Stage==EProcessAutoStage::PurgeStart);
+ Tick(2001);TestEqual(TEXT("purge issued once"),AirStarts,1);TestEqual(TEXT("no second opening"),Openings,1);
+ return true;
+}
 #endif

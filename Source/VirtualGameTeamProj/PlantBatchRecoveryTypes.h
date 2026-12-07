@@ -17,6 +17,9 @@ struct FPlantRecoveryMaterial
  UPROPERTY(BlueprintReadOnly) int32 Unknown=0;
  UPROPERTY(BlueprintReadOnly) TArray<int32> SelectedIds;
  UPROPERTY(BlueprintReadOnly) TArray<int32> PassedIds;
+ // Same observation and classification as SupplyConnector; kept for read-only position comparisons.
+ TArray<int32> SupplyConnectorIds;
+ double PassedKg=0;
  UPROPERTY(BlueprintReadOnly) TArray<int32> ReceiverIds;
  UPROPERTY(BlueprintReadOnly) TArray<int32> MixerIds;
 };

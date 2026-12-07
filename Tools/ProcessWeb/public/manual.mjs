@@ -27,18 +27,6 @@ function pressureContext(env){
  return JSON.stringify([env?.run_id,env?.snapshot?.epoch,env?.control?.stop_request_id,
   env?.control?.batch_workflow?.batch_id,Boolean(env?.snapshot?.batch?.active)]);
 }
-function recipePressureText(env,equipment){
- const w=env?.control?.batch_workflow;
- if(!w||!(Number(w.recipe_revision)>0))return '레시피 기준 · 미적용';
- try{
-  const p=JSON.parse(w.applied_json).hopper_pressure_targets;
-  const axis=equipment.startsWith('supply-')?'supply-common':equipment;
-  const feed=p?.supplier_feed_pa?.[equipment]??p?.supply_to_weighing?.[axis];
-  const transfer=p?.weighing_to_receiver?.[axis];
-  if(Number.isFinite(feed)&&Number.isFinite(transfer))return '레시피 기준 · 공급→칭량 '+operatorNumber(feed/1000)+' / 칭량→수취 '+operatorNumber(transfer/1000)+' kPa(g)';
- }catch{}
- return '레시피 기준 확인 대기';
-}
 function number(e,kind,label,unit,step,min,max){
  const box=make('div'),l=make('label',label),row=make('div'),input=make('input'),minus=make('button','−'),plus=make('button','+'),u=make('span',unit),local=make('p'),applied=make('button','적용');box.className='manual-field';row.className='number-row';input.type='text';input.inputMode='decimal';input.id=`manual-${kind}`;input.setAttribute('aria-label',label);l.htmlFor=input.id;
  const hopper=kind==='pressure',summary=make('p'),baseline=make('p'),result=make('p');
@@ -63,7 +51,7 @@ function number(e,kind,label,unit,step,min,max){
    const draft=pressureDrafts.has(e)&&valid()&&(pa===null||parsed()*1000!==pa);
    summary.textContent=(pa===null?'압력 적용 미확인':'현재 적용 '+operatorNumber(pa/1000)+' kPa(g)'+(pa===0?' · 대기압':''))+
     (draft?' · 적용 대기 '+(parsed()>0?'+':'')+operatorNumber(parsed())+' kPa(g)':'');
-   baseline.textContent=recipePressureText(env,e)+' · 0 kPa(g) = 대기압';
+   baseline.textContent='0 kPa(g) = 대기압'+(e==='receiver'?' · −1 kPa(g) = 모델의 최대 흡입 설정':'');
    const last=[...records.values()].reverse().find(x=>x.command?.kind===kind&&x.command.equipment===e&&x.command.run_id===env?.run_id&&x.command.epoch===s?.epoch&&(x.command.stop_request_id??'')===(env?.control?.stop_request_id??''));
    const service=env?.control?.actions?.find(a=>a.kind===kind&&a.equipment===e);
    let message='';
@@ -137,7 +125,7 @@ function buildDetail(){const root=$('manual-detail');const env=packet?.envelope,
  if(!root||built===identity)return;built=identity;root.replaceChildren();controls.length=0;const e=packet?.envelope?.snapshot?.equipment.find(d=>d.id===selected);if(!e){root.append(make('p','장비 연결 후 지원 조작이 표시됩니다.'));built='';return;}
  root.append(make('h3','선택 장비 수동 조작'));
  if(['supplier','weigher','receiver'].includes(e.kind)&&!env.snapshot.batch.active){
-  root.append(number(e.id,'pressure',e.label+' · 호퍼 압력','kPa(g)',.1,-1,e.id==='receiver'?0:1));
+  root.append(number(e.id,'pressure',e.id==='receiver'?'RH-201 수취호퍼 흡입 압력':e.label+' · 호퍼 압력','kPa(g)',.1,-1,e.id==='receiver'?0:1));
  }
  if(e.inlet_notice)root.append(make('p',e.inlet_notice));
  function add(text,k,v,u){const c=button(text,e.id,k,v,u);controls.push(c);root.append(c.wrap);}
@@ -164,6 +152,9 @@ function render(){
  const batch=packet?.envelope?.snapshot?.batch;
  const autoOperating=batch?.active&&['none','complete'].includes(batch.stop_stage);
  const current=packet?.connection.status==='connected'&&!unavailable&&!packet?.data_stale&&packet?.envelope?.snapshot?.validity==='valid';
+ const standby=current&&packet.envelope.snapshot.awaiting_operation_start&&!batch?.active&&batch?.stop_stage==='none';
+ $('resume').textContent=standby?'수동 운전 시작':'계산만 재개';
+ $('resume-help').textContent=standby?'레시피 없이 계산을 시작합니다. 밸브·압력·혼합기는 별도로 조작하세요.':'계산을 다시 시작합니다. 중단된 자동 투입은 대기합니다.';
  $('stop-detail').textContent=!current?'정지 상태 미확인 · 연결과 최신 작업자 응답을 확인하세요.':autoOperating?'자동 배치 운전 중 · 전체 정지 가능':batch?.stop_reason||'';
  $('requests').replaceChildren(...[...records.values()].slice(-8).reverse().map(r=>{const d=make('div');d.className='request '+r.status;const c=r.command;d.append(make('strong',`${statusLabels[r.status]??r.status} · ${c?commandLabels[c.kind]+' / '+c.equipment:'이전 요청'}`),make('p',r.message??''),make('small',`ID ${r.request_id} · 서비스 번호 ${r.revision??'미확인'}${c?` · 요청값 ${c.value} ${c.unit}`:''}`));return d;}));
 }

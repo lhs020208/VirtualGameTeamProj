@@ -16,8 +16,10 @@ function render(){
  if(stageContext!==context){stageContext=context;drafts.clear();}
  const visible=active&&(selected==='receiver'||rootState?.targets&&Object.hasOwn(rootState.targets,selected));
  $('transfer-pressure-panel').hidden=!visible;if(!visible){scope='';target=null;button.disabled=true;return;}
- $('pressure-section').textContent=(t?.section||'칭량 → 수취')+' · '+(selected==='receiver'?'수취호퍼':selected==='weigher'?'칭량호퍼':selected.slice(-1).toUpperCase()+' 공급')+' 압력';
- $('pressure-phase-note').textContent='이번 구간에만 적용 · 다음 구간은 레시피 기준값 사용 · 0 kPa(g) = 대기압';
+ const device=selected==='receiver'?'RH-201 수취호퍼 흡입 압력':selected==='weigher'?'WH-101 칭량호퍼 압력':'공급 '+selected.slice(-1).toUpperCase()+' 압력';
+ $('pressure-section').textContent=(t?.section||'칭량 → 수취')+' · '+device;
+ document.querySelector('label[for="transfer-pressure-input"]').textContent=device;
+ $('pressure-phase-note').textContent='이번 구간에만 적용 · 다음 구간은 레시피 기준값 사용 · 0 kPa(g) = 대기압'+(selected==='receiver'?' · −1 kPa(g) = 모델의 최대 흡입 설정':'');
  const key=context+'|'+selected;
  if(scope!==key){scope=key;target=t?{batch_id:t.batch_id,transfer_id:t.transfer_id,...(t.targets?{stage_token:t.stage_token,supplier_id:t.supplier_id}:{})}:null;input.value=drafts.has(selected)?drafts.get(selected):t?.applied_pa!==null&&t?.applied_pa!==undefined?String(t.applied_pa/1000):t?.recipe_pa!==null&&t?.recipe_pa!==undefined?String(t.recipe_pa/1000):'';localMessage='대상 변경 시 편집값을 새로 확인하세요.';}
  const fresh=!unavailable&&packet?.connection.status==='connected'&&!packet?.data_stale&&e?.snapshot?.validity==='valid'&&t?.validity==='valid'&&t.epoch===e.snapshot.epoch&&t.sequence===e.snapshot.sequence;

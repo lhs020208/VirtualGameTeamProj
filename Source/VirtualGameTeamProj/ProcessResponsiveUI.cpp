@@ -1,5 +1,6 @@
 #include "ProcessControlUI.h"
 #include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -102,10 +103,10 @@ void UProcessControlUI::BuildResponsiveOperatorLayout(UCanvasPanel* Root)
     auto* RecipeScroll=CastChecked<UScrollBox>(Get(TEXT("RecipeScroll")));
     auto* Settings=CastChecked<UVerticalBox>(RecipeScroll->GetChildAt(0));
     const auto Fields=Settings->GetAllChildren();Settings->ClearChildren();
+    for(auto* Item:Fields)Settings->AddChildToVerticalBox(Item)->SetPadding(FMargin(2,5));
     for(const TCHAR* Name:{TEXT("RecipeNotice"),TEXT("OperatorAppliedRecipe"),TEXT("RecipeMessage")}){
         auto* Item=Get(Name);Item->RemoveFromParent();Settings->AddChildToVerticalBox(Item)->SetPadding(FMargin(0,4));
     }
-    for(auto* Item:Fields)Settings->AddChildToVerticalBox(Item)->SetPadding(FMargin(2,5));
 
     // Reflow rows of recipe fields/buttons, retaining the named outer rows used
     // for mode visibility. Numeric input +/-/unit rows remain intact.
@@ -144,13 +145,14 @@ void UProcessControlUI::RefreshResponsiveOperatorLayout()
     FVector2D Size=W->GetCachedGeometry().GetLocalSize();
     if(Size.X<=0||Size.Y<=0)Size=FVector2D(1280,900);
     const float Width=FMath::Max(240.f,float(Size.X)-24.f);
-    const bool Stacked=Width<1150;
+    const double ViewportWidth=UWidgetLayoutLibrary::GetViewportSize(W).X;
+    const bool Stacked=Width<1150||(ViewportWidth>0&&ViewportWidth<=1280);
     CastChecked<UWrapBox>(Get(TEXT("OperatorNavigationWrap")))->SetWrapSize(Width-24);
     CastChecked<USizeBox>(Get(TEXT("OperatorStateLimit")))->SetMaxDesiredHeight(FMath::Clamp(float(Size.Y)*.22f,64.f,200.f));
     CastChecked<USizeBox>(Get(TEXT("OperatorActionHintLimit")))->SetMaxDesiredHeight(FMath::Clamp(float(Size.Y)*.10f,36.f,90.f));
     auto* NoticeLimit=CastChecked<USizeBox>(Get(TEXT("OperatorObservationLimit")));
     NoticeLimit->SetWidthOverride(FMath::Min(Width-24,660.f));NoticeLimit->SetMaxDesiredHeight(FMath::Clamp(float(Size.Y)*.18f,54.f,160.f));
-    Get(TEXT("OperatorObservationPanel"))->SetVisibility(Is3D()&&!RecipeOpen&&!OperatorDetailsOpen?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+    Get(TEXT("OperatorObservationPanel"))->SetVisibility(IsObservingScene()?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
 
     auto* Layouts=CastChecked<UWidgetSwitcher>(Get(TEXT("OperatorBodyLayouts")));
     CastChecked<USizeBox>(Get(TEXT("OperatorCompactDiagram")))->SetHeightOverride((Width-60)*730.f/1100.f);

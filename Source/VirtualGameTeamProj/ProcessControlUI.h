@@ -24,6 +24,8 @@ class UProcessControlUI : public UObject
 public:
     bool Attach(UUserWidget* Widget, UProcessControlService* Service);
     void Detach();
+    bool IsObservingScene() const;
+    void CloseViewPanels();
     void Refresh();
     UFUNCTION() void ToggleParticleSettings();
     UFUNCTION() void ApplyParticleSettings();
@@ -92,6 +94,9 @@ private:
     bool ParticleSettingsOpen=false;
     EPlantSimulationMode ParticleModeDraft=EPlantSimulationMode::Formal;
     FString ParticleSettingsMessage;
+    int64 PendingChargeEpoch=-1;
+    TArray<int32> PendingChargeCounts;
+    TArray<double> PendingChargeSizes;
     UPROPERTY(Transient) TObjectPtr<UBorder> ParticleSettingsPanel;
     UPROPERTY(Transient) TArray<TObjectPtr<UProcessNumericField>> ParticleCountFields;
     UPROPERTY(Transient) TArray<TObjectPtr<UProcessNumericField>> ParticleDiameterFields;
@@ -121,7 +126,8 @@ private:
     bool OriginalRecipeValid=false;
     TMap<FString,FString> OriginalRecipeText;
     UPROPERTY(Transient) TObjectPtr<UBorder> RecipePanel;
-    bool RecipeOpen=false,RecipeFilling=false,RecipeDirty=true;
+    bool ReviewingStart=false;
+    bool RecipeOpen=false,RecipeFilling=false,RecipeDirty=false,RecipeLoadedPending=false;
     FString RecipeMessage;
     TArray<FProcessRecipeFile> RecipeFiles;
     void BuildRecipeControls(UCanvasPanel* Root);
@@ -164,5 +170,6 @@ private:
     FString LocalError;
     FString Selected() const;
     bool Is3D() const;
+    void EnterSettingsView();
     void Send(EProcessCommand Command, double Value, bool Global = false);
 };

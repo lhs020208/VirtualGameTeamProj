@@ -102,6 +102,18 @@ bool FRecipeStart::RunTest(const FString&)
  A.Cancel(TEXT("test reset"));M.AutomationActive=false;A.Settings.BatchMode=EProcessBatchMode::TargetMass;A.Settings.TargetMassKg=.2;A.Settings.WeighingToleranceKg=.002;TestFalse(TEXT("start rejects current inventory shortage"),A.CanStart(M,100).IsEmpty());
  A.Settings.TargetMassKg=.0505;A.Settings.WeighingToleranceKg=0;TestFalse(TEXT("start rejects unrepresentable mass"),A.CanStart(M,100).IsEmpty());
  A.Settings.BatchMode=EProcessBatchMode::Full;A.Settings.TargetMixerRPM=0;S.RequestedRPM=17;TestTrue(TEXT("legacy individual RPM still supported"),A.CanStart(M,100).IsEmpty());TestEqual(TEXT("legacy RPM chosen"),A.ConfiguredRPM(S),17.);
- A.Settings.TargetMixerRPM=std::numeric_limits<double>::quiet_NaN();TestFalse(TEXT("NaN setting cannot fall back silently"),A.CanStart(M,100).IsEmpty());return true;
+ A.Settings.TargetMixerRPM=std::numeric_limits<double>::quiet_NaN();TestFalse(TEXT("NaN setting cannot fall back silently"),A.CanStart(M,100).IsEmpty());
+ A.Settings.BatchMode=EProcessBatchMode::SequentialAB;A.Settings.TargetMixerRPM=15;
+ FProcessRecipe Legacy;Legacy.Mode=EProcessBatchMode::Full;Legacy.MaterialA=TEXT("A");
+ A.Settings.Entries=ProcessRecipe::OrderedEntries(Legacy);
+ S.SupplyABrake.Supported=S.SupplyABrake.Valid=true;S.SequentialBatch.Materials.SetNum(6);
+ for(int32 Stock:{2,11}){
+  auto& Source=S.SequentialBatch.Materials[0];Source.InitialCount=Source.SourceCount=Stock;
+  if(!TestTrue(TEXT("unified full recipe can start with this stock"),A.Start(FGuid::NewGuid(),M,100)))return false;
+  TestEqual(TEXT("run resolves current available mass"),A.State.TargetMassKg,Stock*S.SourceKg(0));
+  TestEqual(TEXT("saved recipe retains dynamic full-stock goal"),A.Settings.Entries[0].TargetKg,0.);
+  A.Cancel(TEXT("test next charge"));M.AutomationActive=false;
+ }
+ return true;
 }
 #endif

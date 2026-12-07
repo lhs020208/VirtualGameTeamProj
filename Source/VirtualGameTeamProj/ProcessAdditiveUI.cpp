@@ -4,7 +4,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
 #include "Components/CheckBox.h"
-#include "Components/ComboBoxString.h"
+#include "ProcessComboBox.h"
 #include "Components/EditableTextBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -28,11 +28,11 @@ void UProcessControlUI::BuildAdditiveControls(UVerticalBox* Panel)
  AdditiveControls->AddChildToVerticalBox(Text(TEXT("AdditiveTitle"),TEXT("A·B 배치 첨가제 1종 · 공용 계량 경로")));
  auto Check=[&](const TCHAR* N,const TCHAR* Label){auto* C=W->WidgetTree->ConstructWidget<UCheckBox>(UCheckBox::StaticClass(),N);C->AddChild(Text(TEXT(""),Label));AdditiveControls->AddChildToVerticalBox(C)->SetPadding(FMargin(0,4));};
  Check(TEXT("AdditiveEnabledInput"),TEXT("첨가제 사용"));
- auto* Source=W->WidgetTree->ConstructWidget<UComboBoxString>(UComboBoxString::StaticClass(),TEXT("AdditiveSupplierInput"));
+ auto* Source=W->WidgetTree->ConstructWidget<UComboBoxString>(UProcessComboBox::StaticClass(),TEXT("AdditiveSupplierInput"));
  for(const TCHAR* Value:{TEXT("C"),TEXT("D"),TEXT("E"),TEXT("F")})Source->AddOption(Value);
  Source->SetSelectedOption(TEXT("C"));AdditiveControls->AddChildToVerticalBox(Source)->SetPadding(FMargin(0,4));
  auto Input=[&](const TCHAR* N,const TCHAR* Label){AdditiveControls->AddChildToVerticalBox(Text(TEXT(""),Label));auto* I=W->WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(),N);auto S=I->GetWidgetStyle();auto Font=S.TextStyle.Font;Font.Size=17;S.SetFont(Font);S.SetForegroundColor(FLinearColor(.025f,.055f,.09f));I->SetWidgetStyle(S);AdditiveControls->AddChildToVerticalBox(I)->SetPadding(FMargin(0,3));};
- Input(TEXT("AdditiveTargetInput"),TEXT("첨가제 목표량 (g)"));Input(TEXT("AdditiveToleranceInput"),TEXT("첨가제 계량 오차 ± (g)"));
+ Input(TEXT("AdditiveTargetInput"),TEXT("첨가제 목표량 (g)"));Input(TEXT("AdditiveToleranceInput"),TEXT("첨가제 허용오차 ± (g)"));
  Check(TEXT("AdditiveScheduledInput"),TEXT("예약 ON · OFF는 혼합 전 초기 투입"));
  Input(TEXT("AdditiveDelayInput"),TEXT("혼합 시작 후 수취 출구를 열 시각 N (해석초) · ON 0초는 사전 준비 후 혼합 시작 직후 투입"));
  auto* B=W->WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),TEXT("ApplyAdditiveSettings"));B->AddChild(Text(TEXT(""),TEXT("첨가제 설정 적용")));

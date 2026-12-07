@@ -157,7 +157,9 @@ FString FProcessControlMachine::UnavailableReason(const FString& Id, EProcessCom
         }
         return FString(); // Closing/stop never waits behind another device command.
     }
-    if (!ManualGranted) return TEXT("먼저 ‘수동 조작 · 전체 정지’를 선택해 정지 완료를 확인하세요.");
+    if (!ManualGranted && InStartupStandby() && C!=EProcessCommand::Resume)
+        return TEXT("설정 대기 중입니다. 수동 운전 시작 후 장비를 조작하세요.");
+    if (!ManualGranted && !(C==EProcessCommand::Resume && InStartupStandby())) return TEXT("먼저 ‘수동 조작 · 전체 정지’를 선택해 정지 완료를 확인하세요.");
     // Manual pause has the same priority as full stop, including over pending openings/RPM changes.
     if (C == EProcessCommand::Pause && UsesStopSequence(C,V)) return FString();
     if(!FMath::IsFinite(CommandTimeoutSeconds)||CommandTimeoutSeconds<=0)return TEXT("명령 제한 시간은 유한한 양수여야 합니다.");
@@ -172,10 +174,22 @@ FString FProcessControlMachine::UnavailableReason(const FString& Id, EProcessCom
         return C==EProcessCommand::Pressure && Snapshot.Execution==EPlantExecutionState::Paused?
             TEXT("계산이 일시정지돼 있습니다. 계산만 재개한 뒤 압력 적용을 누르세요."):
             TEXT("계산이 일시정지 중입니다. ‘수동 운전 시작 · 계산 재개’를 먼저 누르세요.");
+    // Equipment-only commissioning can exercise the VT stroke without an inventory batch.
+    const int32 VT=Snapshot.RequestedSuppliers.Num();
+    const bool DryVTPressure=!AutomationActive&&C==EProcessCommand::Pressure&&Id==TEXT("weigher")&&
+        Snapshot.EquipmentOnly&&Snapshot.IsInletOpen(6)&&Snapshot.RequestedHopperOpen&&Snapshot.AppliedHopperOpen&&
+        !Snapshot.RequestedReceiverOpen&&!Snapshot.AppliedReceiverOpen&&!Snapshot.AppliedSupplierMask&&!Snapshot.RequestedSuppliers.Contains(true)&&
+        !Snapshot.ValveActuators.ContainsByPredicate([](const auto& Valve){return Valve.Tripped;})&&
+        Snapshot.ValveActuators.IsValidIndex(VT)&&Snapshot.ValveActuators[VT].AngleDegrees>0&&Snapshot.ValveActuators[VT].AngularSpeedDegrees>=0;
     for (const auto& Pair : History)
-        {
+    {
+        if(DryVTPressure&&Pair.Value.Command==EProcessCommand::Valve&&Pair.Value.EquipmentId==Id&&Pair.Value.Value==1&&
+            Pair.Value.Epoch==Snapshot.Epoch&&Pair.Value.Connection==Connection&&Pair.Value.Revision>0&&
+            Pair.Value.Revision==Snapshot.Transfer.OpeningControlRevision)continue;
         if (!AutomationDispatch && C == EProcessCommand::Valve && OppositeValveRequest(Pair.Value,Id,V) &&
             Snapshot.ValveActuators.IsValidIndex(ValveIndex(Snapshot,Id))) continue;
+        if(StagePressureDispatch&&C==EProcessCommand::Pressure&&Pair.Key==ConcurrentPressureOpening&&
+            Pair.Value.Command==EProcessCommand::Valve&&Pair.Value.Value==1)continue;
         const auto Other=Pair.Value.Command;
         const bool IndependentMaterialCommand=DispatchMixRun>0&&(Other==EProcessCommand::CaptureABatch||
             Other==EProcessCommand::BeginB||Other==EProcessCommand::CombineAB||Other==EProcessCommand::BeginAdditive);
@@ -202,6 +216,7 @@ bool FProcessControlMachine::Matches(const FProcessCommandRecord& R) const
     }
     if(R.Command==EProcessCommand::Pressure)
     {
+        if(R.PressureStage.IsValid()&&Snapshot.ScopedPressureAppliedRevision!=R.Revision)return false;
         const int32 Target=PlantControl::PressureTarget(R.EquipmentId);
         if(Target==0&&R.IndividualPressure){
             const int32 Source=ProcessPlantBinding::SupplierIndex(R.EquipmentId);
@@ -318,6 +333,11 @@ FProcessCommandRecord FProcessControlMachine::Submit(FGuid Id, int64 Epoch, cons
     if (!StopSequence && Command==EProcessCommand::Valve)
         for (const auto& Pair : History)
             if (OppositeValveRequest(Pair.Value,Equipment,Value)) { Reversing=true; break; }
+    // Register this capture even if an inlet was already open; persist the worker close
+    // in the actor mailbox even if the motor reached its end switch before this tick.
+    const int32 Inlet=ProcessPlantBinding::InletIndex(Equipment);
+    const bool AutoInlet=AutomationDispatch&&Command==EProcessCommand::Valve&&Inlet>=0&&Inlet<6&&
+        (Value==0||Snapshot.InletDoseCapture!=Snapshot.SupplyABatch.CaptureRevision||Snapshot.InletDoseSupplier!=Inlet);
     const bool MailboxConfirmed=Snapshot.ProcessedControlRevision>=Snapshot.RequestedControlRevision;
     DispatchDeadline=R.Deadline;
     TGuardValue<FGuid> DispatchId(DispatchRequestId,Id);
@@ -328,7 +348,7 @@ FProcessCommandRecord FProcessControlMachine::Submit(FGuid Id, int64 Epoch, cons
     }
     // An automatic timed stop needs an acknowledgement for this request even when a
     // previous whole-stop already left RPM at zero. Manual idempotent controls stay unchanged.
-    else if (!StopSequence && !Reversing && !DispatchMixRun && !StagePressureDispatch && !(AutomationDispatch&&Command==EProcessCommand::MixerEnabled&&Value==0) && MailboxConfirmed && Matches(R))
+    else if (!StopSequence && !AutoInlet && !Reversing && !DispatchMixRun && !StagePressureDispatch && !(AutomationDispatch&&Command==EProcessCommand::MixerEnabled&&Value==0) && MailboxConfirmed && Matches(R))
     {
         R.Status=EProcessCommandStatus::Applied;
         R.Message=Command==EProcessCommand::Valve ? (Value==0?TEXT("이미 닫힘 · 최신 적용값 확인"):TEXT("이미 열림 · 최신 적용값 확인")) : TEXT("이미 요청한 상태입니다 · 최신 확인값 기준");
@@ -340,6 +360,7 @@ FProcessCommandRecord FProcessControlMachine::Submit(FGuid Id, int64 Epoch, cons
     }
     else
     {
+        if(Command==EProcessCommand::Resume && InStartupStandby())ManualGranted=true;
         R.Status=EProcessCommandStatus::Processing;
         R.Message=StopSequence?TEXT("정지 요청 중 · 닫힘 처리를 위해 계산을 유지/재개한 뒤 다시 일시정지합니다."):TEXT("접수됨 · 작업자 적용 확인 중");
         if(StopSequence)StopRevision=R.Revision;
@@ -559,7 +580,11 @@ FString FProcessControlMachine::StopDescription() const
         if(FreezeState==EProcessFreezeState::Confirmed)return TEXT("정지 실패 · 계산 동결 확인 · 전체 정지 다시 시도 필요");
         if(FreezeState==EProcessFreezeState::Unconfirmed)return TEXT("정지 실패 · 계산 동결 미확인 · 수동 운전 차단");
         return TEXT("정지 실패 · 수동 운전 허용 보류");
-    default:return TEXT("장비 조회 중 · 수동 조작 전 전체 정지 확인 필요");}
+    default:
+        if(InStartupStandby())return TEXT("설정 대기 · 운전 시작 전");
+        if(Snapshot.Execution==EPlantExecutionState::Initializing)return TEXT("설비 준비 중");
+        if(ManualGranted&&Snapshot.Execution==EPlantExecutionState::Running)return TEXT("수동 운전 중");
+        return TEXT("장비 조회 중 · 수동 조작 전 전체 정지 확인 필요");}
 }
 
 FString FProcessControlMachine::StatusText(EProcessCommandStatus S)

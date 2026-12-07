@@ -149,6 +149,34 @@ bool FPoweredGateTrajectory::RunTest(const FString&)
  return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMotorRimApproachReplay,"ProcessUI.MotorDose.MovingChordReplay",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FMotorRimApproachReplay::RunTest(const FString&)
+{
+ const FString Root=FPaths::ProjectDir()/TEXT("SourceAssets/PlantRevision1125/Simulation");
+ powder::GranularConfig C;C.plant=true;C.plant_powered_valves=true;C.radius=.002f;C.count=1;C.dt=1.e-5f;
+ C.plant_data=powder::read_plant_data(TCHAR_TO_UTF8(*(Root/TEXT("runtime.plant"))));
+ const auto Routes=powder::read_plant_routes(TCHAR_TO_UTF8(*(Root/TEXT("runtime.routes"))));
+ const auto Gates=powder::plant_supplier_gates(C.plant_data);
+ FPlantTransferTelemetry Mass(C,Routes,{});
+ auto Forecast=[&](int Supplier,float Angle,const powder::Grain& Position,const powder::Grain& Velocity){
+  FPlantFeedPreparation Prep(C,Routes,Mass,.5,true);
+  std::vector<powder::PlantActuatorState> Valves(8);
+  const TArray<int32> Source={Supplier};
+  auto Initial=C.plant_data[Gates[Supplier]];Initial.z+=.10f;
+  Prep.TrackPoweredGates({Initial},Source,Valves,0);
+  auto& Drive=Valves[Supplier];Drive.angle_rad=Angle;Drive.omega_rad_s=.1428f;Drive.power_fraction=1;
+  Prep.TrackPoweredGates({Position},Source,Valves,1);
+  return Prep.ForecastClosing(Supplier,{Velocity},Drive,C.small_valve,C.dt).Count;
+ };
+ TestEqual(TEXT("A ID 4 moves towards a wider chord before reaching the rim"),
+     Forecast(0,.872926831f,{-1.188662648f,1.383583069f,2.217941284f,0},{-.004226364f,-.002825473f,-.012222332f,0}),0);
+ TestEqual(TEXT("A ID 4 overlaps the adjacent projected rim even though its centre chord clears"),
+     Forecast(0,.873132825f,{-1.188662648f,1.383583069f,2.217930079f,0},{-.004023217f,-.003172561f,-.012369119f,0}),0);
+ TestEqual(TEXT("previous GPU D passage still clears its rim"),
+     Forecast(3,.761232555f,{-1.199999928f,-1.419995666f,2.217071295f,0},{.001730512f,-.000107750f,-.042075906f,0}),1);
+ return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMotorDosePrediction,"ProcessUI.MotorDose.WorkerPredictionAndProtection",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FMotorDosePrediction::RunTest(const FString&)
 {

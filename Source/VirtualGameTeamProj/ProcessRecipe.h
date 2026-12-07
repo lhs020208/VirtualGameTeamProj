@@ -53,10 +53,11 @@ namespace ProcessRecipe
  }
 
  FString ValidateEntries(const TArray<FProcessFeedEntry>& Entries,bool WithAdditive);
- FString Validate(const FProcessRecipe& R);
+ TArray<FProcessFeedEntry> OrderedEntries(const FProcessRecipe& R);
+ FString Validate(const FProcessRecipe& R,bool AllowUnnamed=false);
  FString Encode(const FProcessRecipe& R);
  // Failed decode never changes Out. Strict version/units/IDs/order and finite numbers.
- bool Decode(const FString& Json,FProcessRecipe& Out,FString& Error);
+ bool Decode(const FString& Json,FProcessRecipe& Out,FString& Error,bool AllowUnnamed=false);
  bool Same(const FProcessRecipe& A,const FProcessRecipe& B);
  FString Summary(const FProcessRecipe& R);
 }

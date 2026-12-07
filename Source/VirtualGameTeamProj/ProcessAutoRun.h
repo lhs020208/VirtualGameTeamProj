@@ -11,7 +11,7 @@ public:
  FProcessAutoSettings Settings;
  bool SetMixingDuration(double Seconds,FString& Reason);
  double ConfiguredRPM(const FPlantSimulationSnapshot& S) const { return Settings.TargetMixerRPM!=0?Settings.TargetMixerRPM:S.RequestedRPM; }
- FString CanStart(const FProcessControlMachine& Machine,double Now) const;
+ FString CanStart(const FProcessControlMachine& Machine,double Now,FString* InputKey=nullptr) const;
  bool Start(FGuid Id,FProcessControlMachine& Machine,double Now);
  void Tick(FProcessControlMachine& Machine,double Now,const FProcessAutoCommand& Send);
  void Cancel(const FString& Reason);
@@ -19,6 +19,10 @@ public:
  FString MixSpeedReason(const FProcessControlMachine& M,double Now) const;
  bool MixSpeedMatches(const FProcessControlMachine& M) const;
  void ConfirmMixStart();
+ static bool FeedPressureStage(EProcessAutoStage Stage);
+ static bool TransferPressureStage(EProcessAutoStage Stage);
+ bool PressureParticipant(const FString& Equipment) const;
+ int64 PressureTransferId(const FPlantSimulationSnapshot& S) const;
  FString PressureSection() const;
  bool PressureFlow(const FPlantSimulationSnapshot& Snapshot,double& Flow) const;
  FVector StageBaseline() const;
@@ -42,6 +46,9 @@ private:
  bool TickAdditiveClock(FProcessControlMachine& M,double Now,const FProcessAutoCommand& Send);
  int64 LastClockSequence=-1;
  double EnteredWall=0,EnteredSim=0,ProgressSim=0,StableSince=-1;
+ bool bRecoveringConnector=false;
+ double InletProgressWall=0, InletProgressSim=0, InletProgressAngle=0;
+ bool StageTimedOut(const FProcessControlMachine& Machine,double Now);
  int64 LastSequence=-1,LastWeighingSetRevision=-1;
  double PreviousPassedKg=0,PreviousPassedTime=-1;
  FString ProgressKey;

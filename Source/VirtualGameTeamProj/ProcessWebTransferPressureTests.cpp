@@ -41,4 +41,37 @@ bool FWebTransferProjection::RunTest(const FString&){
  M.Snapshot.Transfer.Id++;A.State.TransferId++;J=ProcessWebTransferPressure::Describe(*S,Now+.01);TestTrue(TEXT("next transfer old requested cleared"),J->Values[TEXT("requested_pa")]->IsNull());TestEqual(TEXT("no new command on projection"),Calls,1);
  M.Snapshot.Validity=EPlantValueValidity::Error;J=ProcessWebTransferPressure::Describe(*S,Now+.01);TestTrue(TEXT("error snapshot simulation time is null like main envelope"),J->Values[TEXT("simulation_seconds")]->IsNull());TestTrue(TEXT("error pressure unknown not zero"),J->Values[TEXT("applied_pa")]->IsNull());return true;
 }
+// A zero-charge level cannot enter the automatic weighed-transfer stage. Replay the
+// worker's partial VT stroke to exercise admission, the command and its exact receipt.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWebOpeningWHPressure,"ProcessWeb.TransferPressure.OpeningWeigher",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FWebOpeningWHPressure::RunTest(const FString&){
+ const double Now=FPlatformTime::Seconds();
+ auto* Service=Ready(Now);auto& M=Service->State;auto& S=M.Snapshot;
+ auto& Run=Service->AutoRun;auto& A=Run.State;
+ A.Stage=EProcessAutoStage::OpenWeigher;A.ExpectedPressurePa=A.LockedTransferPressurePa;
+ A.PressureStageToken=FGuid::NewGuid();A.PendingRequest=FGuid::NewGuid();
+ auto& Open=M.History.Add(A.PendingRequest);Open.RequestId=A.PendingRequest;Open.Command=EProcessCommand::Valve;
+ Open.EquipmentId=TEXT("weigher");Open.Value=1;Open.Connection=M.Connection;Open.Epoch=S.Epoch;
+ Open.BaselineSequence=S.Sequence-1;Open.Revision=S.ProcessedControlRevision=S.Transfer.OpeningControlRevision=8;
+ S.ValveActuators.SetNum(15);S.InletCount=7;S.RequestedInlets=1u<<6;
+ auto& VT=S.ValveActuators[6];VT.Open=VT.Closed=false;VT.AngleDegrees=24;VT.AngularSpeedDegrees=7;
+ auto& BV=S.ValveActuators[14];BV.Closed=false;BV.Open=false;
+ TestFalse(TEXT("waiting for BV122 end switch"),Run.PressureUnavailable(M,Now,TEXT("weigher")).IsEmpty());
+ BV.Open=true;BV.AngleDegrees=90;
+ TestTrue(TEXT("WH control enabled during confirmed VT opening"),Run.PressureUnavailable(M,Now,TEXT("weigher")).IsEmpty());
+ TestFalse(TEXT("receiver remains locked until transfer"),Run.PressureUnavailable(M,Now,TEXT("receiver")).IsEmpty());
+ int Calls=0;
+ FProcessControlTransport Send=[&](EProcessCommand Cmd,const FString& Id,double Pa,int64,int64& Rev,FString&){
+  ++Calls;TestTrue(TEXT("only WH pressure sent"),Cmd==EProcessCommand::Pressure&&Id==TEXT("weigher")&&Pa==600);Rev=9;return true;
+ };
+ auto Request=Run.RequestStagePressure(FGuid::NewGuid(),S.Epoch,S.Transfer.Id,600,M,Now,Send,TEXT("weigher"));
+ if(!TestTrue(TEXT("pressure accepted"),Request.IsPending()))return false;
+ auto Next=S;++Next.Sequence;Next.PublishedWallSeconds=Now+.1;Next.PhysicalSeconds+=.03;
+ Next.RequestedGaugePressurePa.Y=Next.AppliedGaugePressurePa.Y=600;
+ Next.ProcessedControlRevision=Next.PressureAppliedRevision=Next.ScopedPressureAppliedRevision=9;
+ M.Observe(Next,Now+.1,Send);
+ FString Why;TestTrue(TEXT("exact confirmation at same transfer"),Run.ObserveReceiverPressure(M,Why)&&!A.ReceiverPressurePending);
+ TestEqual(TEXT("no repeated valve opening"),Calls,1);
+ return true;
+}
 #endif

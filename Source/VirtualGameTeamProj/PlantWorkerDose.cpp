@@ -46,7 +46,7 @@ uint32 FPlantWorkerDose::Requests(const FPlantControlTargets& C) const
 }
 void FPlantWorkerDose::Opened(int32 Supplier,double Sim)
 {if(State.Armed&&!State.Cancelled&&State.Supplier==Supplier&&State.OpenedSeconds<0)State.OpenedSeconds=Sim;}
-bool FPlantWorkerDose::Observe(double Passed,double Spill,int32 Source,double Sim,double Now,int64 Sequence,bool IncludeSampleLead,bool WaitForAllPassages)
+bool FPlantWorkerDose::Observe(double Passed,double Spill,int32 Source,double Sim,double Now,int64 Sequence,bool IncludeSampleLead,bool WaitForAllPassages,TOptional<bool> CountCutoff)
 {
  if(!State.Armed||State.Cancelled||State.Triggered||State.OpenedSeconds<0||Sim<=PreviousTime)return false;
  if(!FMath::IsFinite(Passed)||!FMath::IsFinite(Spill)||Passed<0||Spill<0||Source<0){Cancel(TEXT("작업자 계량 관찰 값 오류"));return false;}
@@ -54,16 +54,20 @@ bool FPlantWorkerDose::Observe(double Passed,double Spill,int32 Source,double Si
  State.LeadKg=IncludeSampleLead&&PreviousTime>=0?FMath::Max(0.,Passed-PreviousPassed):0;
  PreviousTime=Sim;PreviousPassed=Passed;++State.Sample;State.ObservedSeconds=Sim;
  State.PassedKg=Passed;State.SpillKg=Spill;State.EstimatedKg=Passed+Spill+State.LeadKg;
- if(WaitForAllPassages && Passed+1e-12<State.TargetKg-State.ToleranceKg)return false;
- if(State.EstimatedKg<State.TargetKg&&Source>0)return false;
+ if(CountCutoff.IsSet()){
+  if(!CountCutoff.GetValue())return false;
+ }else{
+  if(WaitForAllPassages && Passed+1e-12<State.TargetKg-State.ToleranceKg)return false;
+  if(State.EstimatedKg<State.TargetKg&&Source>0)return false;
+ }
  State.Triggered=true;State.TriggerSeconds=Sim;State.TriggerWall=Now;State.TriggerSample=State.Sample;State.TriggerPublicationSequence=Sequence;
  State.Reason=TEXT("작업자 목표량 차단 확정 · 제동·점유 해소·실제 닫힘 확인 중");return true;
 }
-bool FPlantWorkerDose::ObserveMotor(double Passed,double PredictedKg,int32 Source,double Sim,double Now,int64 Sequence)
+bool FPlantWorkerDose::ObserveMotor(double Passed,double PredictedKg,int32 Source,double Sim,double Now,int64 Sequence,TOptional<bool> CountCutoff)
 {
  // Pending grain IDs already account for material about to pass. Do not add the last
  // observed increase again. Observe retains the request/epoch cancellation and one-shot latch.
- const bool Trigger=Observe(Passed,PredictedKg,Source,Sim,Now,Sequence,false,RequiresEntireInventory);
+ const bool Trigger=Observe(Passed,PredictedKg,Source,Sim,Now,Sequence,false,RequiresEntireInventory,CountCutoff);
  if(Trigger)State.Reason=TEXT("작업자 차단 요청 접수 · 전동 밸브 실제 닫힘 확인 중");
  return Trigger;
 }

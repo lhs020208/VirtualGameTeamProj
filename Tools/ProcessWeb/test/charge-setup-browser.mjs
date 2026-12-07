@@ -4,7 +4,7 @@ import path from 'node:path';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {startServer} from '../server.mjs';
-const dir=path.resolve('../../Saved/ChargeSetupValidation'),frames={};
+const dir=path.resolve(process.env.PROCESS_WEB_REPORT??'../../Saved/ChargeSetupValidation'),frames={};
 for(const key of ['idle','short','zero','load','removed','finish','cancel','one','stale','empty'])
  frames[key]=JSON.parse(await readFile(path.join(dir,'frames',key+'.json'),'utf8'));
 await mkdir(path.join(dir,'screens'),{recursive:true});
@@ -17,11 +17,19 @@ try{
   const requests=[],errors=[],acks=new Map();
   page.on('pageerror',e=>errors.push(e.message));
   page.on('request',r=>{if(r.url().endsWith('/api/command'))requests.push(r.postDataJSON());});
-  let stage='idle',publication=0;
+  let stage='idle',publication=0,appliedCharge;
   const recipe=frames.idle.control.batch_workflow.applied_json;
   const advance={scale_zero:'zero',scale_load:'load',scale_remove:'removed',scale_finish:'finish',scale_cancel:'cancel',particle_charge:'empty'};
   function publish(){
    const e=structuredClone(frames[stage]);e.publication_sequence=String(++publication);
+   if(stage==='empty'&&appliedCharge){
+    // A successful charge rebinds the actor. Its original request receipt
+    // remains in control.results while the lease and run identifier change.
+    e.run_id='charge-test-after-rebind';e.publisher_id='cpu-test:'+e.run_id;
+    const flow=e.control.batch_workflow;
+    flow.supplier_diameters_mm=appliedCharge.diameters_mm;
+    flow.charge_comparison[3]=flow.charge_comparison[3].replace('장입 지름 4 mm','장입 지름 '+appliedCharge.diameters_mm[3]+' mm');
+   }
    e.snapshot.sequence=e.snapshot.controller_observed_sequence=String(publication);
    for(const scoped of [e.control.mix_rpm,e.control.transfer_pressure])if(scoped)scoped.sequence=e.snapshot.sequence;
    const f=server.control.frame(e);e.control.lease_id=f.lease_id||'';e.control.owner=f.lease_id?'web':'unreal';
@@ -29,7 +37,7 @@ try{
     let data={};
     if(c.kind==='recipe_list')data={files:[{file_id:'cpu-recipe',name:'CPU D 60',file_version:'1',error:''}]};
     else if(c.kind==='recipe_load')data={file_id:'cpu-recipe',file_version:'1',recipe_json:recipe};
-    else if(advance[c.kind])stage=advance[c.kind];
+    else if(advance[c.kind]){stage=advance[c.kind];if(c.kind==='particle_charge')appliedCharge=c;}
     else throw Error('unexpected command '+c.kind);
     acks.set(c.request_id,{request_id:c.request_id,epoch:c.epoch,status:'applied',message:'모의 처리 완료',data});
    }
@@ -55,6 +63,13 @@ try{
    await page.selectOption('#recipe-files','cpu-recipe');await page.click('#recipe-load');
    await page.waitForFunction(()=>document.querySelector('#recipe-name').value==='CPU D 60');
    await page.click('#recipe-charge');await compare('idle');
+   const footer=page.locator('#charge-apply'),list=page.locator('#charge-rows');
+   const top=await footer.boundingBox();
+   await list.evaluate(e=>e.scrollTop=e.scrollHeight);
+   const bottom=await footer.boundingBox();assert.equal(top.y,bottom.y);
+   for(const button of [footer,page.locator('#global-stop')]){
+    assert.ok(await button.evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}));
+   }
    const input=page.locator('#charge-count-D');assert.equal(await input.inputValue(),'100');
    assert.equal(await page.locator('#charge-diameter-B').inputValue(),'3');
    assert.equal(await page.locator('#charge-diameter-D').inputValue(),'4');
@@ -66,6 +81,10 @@ try{
    if(await page.locator('#owner').innerText()!=='웹 · 이 화면')await page.click('#acquire');
    await wait('owner','웹 · 이 화면');stage='short';await compare(stage);await wait('start-reason','목표 60개 / 현재 40개');
    await capture('charge-target','#charge-count-D');
+   const beforeExpand=requests.length;
+   await page.click('#charge-scale > summary');
+   assert.ok(await page.locator('#scale-advance').isVisible());
+   assert.equal(requests.length,beforeExpand);
    for(const next of ['zero','load','removed','finish']){
     await page.click('#scale-advance');await compare(next);
     if(next==='load'){await page.waitForFunction(()=>!document.querySelector('#scale-advance').disabled);await capture('scale-100g','#scale-status');}
@@ -80,7 +99,8 @@ try{
    await page.locator('#charge-diameter-D').fill('20');
    assert.ok(await page.locator('#charge-apply').isDisabled());
    await page.locator('#charge-diameter-D').fill('3.5');
-   await page.click('#charge-apply');await compare('empty');await wait('start-reason','전체 0개');
+   await page.click('#charge-apply');await wait('charge-apply-reason','적용 완료');await wait('charge-total','적용 합계 0개');
+   await page.click('#acquire');await wait('owner','웹 · 이 화면');await wait('start-reason','전체 0개');
    assert.deepEqual(requests.filter(c=>c.kind==='particle_charge').map(c=>c.counts),[[0,0,0,0,0,0]]);
    assert.deepEqual(requests.filter(c=>c.kind==='particle_charge').map(c=>c.diameters_mm),[[4,3,4,3.5,4,4]]);
    assert.deepEqual(errors,[]);results.push({viewport,commands:requests.map(c=>c.kind)});

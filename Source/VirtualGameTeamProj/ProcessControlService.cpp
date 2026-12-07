@@ -73,16 +73,25 @@ FProcessControlTransport UProcessControlService::Transport()
     {
         auto* A=Source.Get();
         if(!A || A->ControlOwner.Get()!=this){Error=TEXT("제어 대상 연결이 끊겼습니다.");return false;}
+        FPlantInletDoseTarget Meter;
+        const auto& Run=AutoRun.State;
+        if(State.AutomationDispatch&&Run.Active&&Run.BatchRevision>0&&!Run.DoseFinalized){
+            Meter.Capture=Run.BatchRevision;Meter.Supplier=Run.ActiveSupplier;
+            Meter.ResumeIsolated=Run.Stage==EProcessAutoStage::RecoveryRun&&(Run.RecoveryNext==EProcessAutoStage::RecoveryClearPressure||
+                Run.RecoveryNext==EProcessAutoStage::WeighingStable);
+            Meter.Count=Run.LockedTargetCounts.IsValidIndex(Meter.Supplier)?Run.LockedTargetCounts[Meter.Supplier]:0;
+            Meter.FullStock=Run.UsesFullStock(Meter.Supplier);Meter.Kg=Run.TargetMassKg;Meter.ToleranceKg=Run.WeighingToleranceKg;
+        }
         switch(C){
         case EProcessCommand::Valve:
             if(const int32 Inlet=ProcessPlantBinding::InletIndex(Id);Inlet!=INDEX_NONE)
-                return A->SetProcessInlet(Inlet,V!=0,Epoch,Revision,Error);
+                return A->SetProcessInlet(Inlet,V!=0,Epoch,Revision,Error,Meter);
             if(Id==TEXT("weigher"))return A->SetWeighingValve(V!=0,Epoch,Revision,Error,State.DispatchDeadline,State.AutomationDispatch?AutoRun.State.BatchRevision:0);
             if(Id==TEXT("receiver"))return A->SetReceiverValve(V!=0,Epoch,Revision,Error,State.AutomationDispatch?AutoRun.State.BatchRevision:0,State.DispatchDeadline);
             if(ProcessPlantBinding::SupplierIndex(Id)!=INDEX_NONE){
-                const bool Dose=State.AutomationDispatch&&V!=0&&AutoRun.State.BatchMode!=EProcessBatchMode::Full;
+                const bool Dose=State.AutomationDispatch&&V!=0&&(State.Snapshot.InletCount||!Run.UsesFullStock(ProcessPlantBinding::SupplierIndex(Id)));
                 return A->SetSupplierValve(ProcessPlantBinding::SupplierIndex(Id),V!=0,Epoch,Revision,Error,
-                  Dose?AutoRun.State.TargetMassKg:-1,Dose?AutoRun.State.WeighingToleranceKg:0,Dose?AutoRun.State.BatchRevision:0,
+                  Dose?(Meter.FullStock?State.Snapshot.SupplyABatch.InitialKg:Run.TargetMassKg):-1,Dose&&!Meter.FullStock?Run.WeighingToleranceKg:0,Dose?AutoRun.State.BatchRevision:0,
                   Dose?State.DispatchRequestId:FGuid(),Dose?FPlatformTime::Seconds()+AutoRun.Settings.StageWallSeconds:0);
             }
             break;
@@ -91,10 +100,11 @@ FProcessControlTransport UProcessControlService::Transport()
             if(State.DispatchMixRun)return A->SetLiveMixerRPM(V,Epoch,State.DispatchMixRun,AutoRun.State.MixingDeadlineSimulationSeconds,State.DispatchDeadline,Revision,Error);
             return A->SetMixerRPM(V,Epoch,Revision,Error);
         case EProcessCommand::Pressure:return A->SetGaugePressure(PlantControl::PressureTarget(Id),V,Epoch,Revision,Error,
-            State.StagePressureDispatch&&AutoRun.State.Stage==EProcessAutoStage::Transferring?AutoRun.State.TransferId:0,State.DispatchDeadline,
+            State.StagePressureDispatch?AutoRun.PressureTransferId(State.Snapshot):0,State.DispatchDeadline,
             ProcessPlantBinding::SupplierIndex(Id),
-            State.StagePressureDispatch?AutoRun.State.BatchRevision:0,AutoRun.State.ActiveSupplier);
-        case EProcessCommand::FinalizeADose:return A->FinalizeADose(AutoRun.State.TargetMassKg,AutoRun.State.WeighingToleranceKg,AutoRun.State.BatchRevision,Epoch,Revision,Error,State.DispatchDeadline);
+            State.StagePressureDispatch?AutoRun.State.BatchRevision:0,AutoRun.State.ActiveSupplier,
+            State.StagePressureDispatch&&AutoRun.State.Stage==EProcessAutoStage::OpenFeedInlet);
+        case EProcessCommand::FinalizeADose:return A->FinalizeADose(Meter.FullStock?State.Snapshot.SupplyABatch.InitialKg:Run.TargetMassKg,Meter.FullStock?0.:Run.WeighingToleranceKg,AutoRun.State.BatchRevision,Epoch,Revision,Error,State.DispatchDeadline,AutoRun.State.UsesFullStock(AutoRun.State.ActiveSupplier));
         case EProcessCommand::BeginAdditive:return A->BeginAdditive(AutoRun.State.AdditiveScheduled,AutoRun.State.AdditiveDelaySeconds,AutoRun.State.BatchRevision,Epoch,Revision,Error,State.DispatchDeadline,AutoRun.State.AdditiveSupplier);
         case EProcessCommand::BeginB:case EProcessCommand::CombineAB:return A->TransitionBatch(C==EProcessCommand::CombineAB,AutoRun.State.BatchRevision,Epoch,Revision,Error,State.DispatchDeadline,AutoRun.State.NextRegular(AutoRun.State.ActiveSupplier));
         case EProcessCommand::RecoverBatch:return A->RecoverBatch(AutoRun.State.BatchRevision,Epoch,State.DispatchRequestId,Revision,Error,State.DispatchDeadline);
@@ -102,7 +112,7 @@ FProcessControlTransport UProcessControlService::Transport()
         case EProcessCommand::PurgePressure:return A->SetSupplyAPurge(true,V,Epoch,Revision,Error,ProcessPlantBinding::SupplierIndex(Id));
         case EProcessCommand::PurgeEnabled:return A->SetSupplyAPurge(false,V,Epoch,Revision,Error,ProcessPlantBinding::SupplierIndex(Id));
         case EProcessCommand::StopAll:return A->RequestAllClosed(Epoch,Revision,Error);
-        case EProcessCommand::Resume:return A->SetSimulationRunning(true,Epoch,Revision,Error);
+        case EProcessCommand::Resume:return A->SetSimulationRunning(true,Epoch,Revision,Error,Meter);
         case EProcessCommand::Pause:return A->SetSimulationRunning(false,Epoch,Revision,Error);
         }
         Error=TEXT("지원하지 않는 명령입니다.");return false;
@@ -403,7 +413,7 @@ FProcessCommandRecord UProcessControlService::RequestStagePressure(FGuid Id,int6
  if(WebLease&&(!WebOwnsControl()||*WebLease!=WebLeaseId))Why=TEXT("웹 제어권을 다시 확인하세요.");
  else if(!WebLease&&WebOwnsControl())Why=LocalOperatorReason();
  else if(!A.Active||!Stage.IsValid()||Stage!=A.PressureStageToken||Batch!=A.RunId||Epoch!=A.Epoch||Supplier!=A.ActiveSupplier||
-         TransferId!=(A.Stage==EProcessAutoStage::Transferring?A.TransferId:0))Why=TEXT("압력 요청의 배치·공급원·단계가 변경되었습니다. 현재 구간에서 다시 입력하세요.");
+         TransferId!=AutoRun.PressureTransferId(State.Snapshot))Why=TEXT("압력 요청의 배치·공급원·단계가 변경되었습니다. 현재 구간에서 다시 입력하세요.");
  if(!Why.IsEmpty())return State.Submit(Id,Epoch,Equipment,EProcessCommand::Pressure,Pa,FPlatformTime::Seconds(),Transport(),Why);
  return AutoRun.RequestStagePressure(Id,Epoch,TransferId,Pa,State,FPlatformTime::Seconds(),Transport(),Equipment);
 }

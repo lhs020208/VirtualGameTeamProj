@@ -77,7 +77,7 @@ void UProcessControlUI::BuildOperatorLayout(UCanvasPanel* Root)
  for(const TCHAR* N:{TEXT("View2D"),TEXT("View3D")})if(auto* X=Get(N)){X->RemoveFromParent();auto* S=Nav->AddChildToHorizontalBox(X);S->SetPadding(FMargin(5,0));Style(Cast<UButton>(X));}
  auto* ParticleButton=Button(TEXT("ParticleSettingsToggle"),TEXT("① 초기 장입"));Nav->AddChildToHorizontalBox(ParticleButton)->SetPadding(FMargin(5,0));ParticleButton->OnClicked.AddDynamic(this,&UProcessControlUI::ToggleParticleSettings);BuildParticleControls(Root);
  if(auto* Recipe=Get(TEXT("RecipeToggle"))){Recipe->RemoveFromParent();Nav->AddChildToHorizontalBox(Recipe);}
- auto* Operate=Button(TEXT("OpenOperatingPage"),TEXT("③ 적용·시작"));Nav->AddChildToHorizontalBox(Operate);Operate->OnClicked.AddDynamic(this,&UProcessControlUI::CloseRecipes);
+ auto* Operate=Button(TEXT("OpenOperatingPage"),TEXT("③ 시작 전 확인"));Nav->AddChildToHorizontalBox(Operate);Operate->OnClicked.AddDynamic(this,&UProcessControlUI::CloseRecipes);
  auto* Details=Button(TEXT("OperatorDetailsToggle"),TEXT("상세 보기"));Nav->AddChildToHorizontalBox(Details)->SetPadding(FMargin(5,0));Details->OnClicked.AddDynamic(this,&UProcessControlUI::ToggleOperatorDetails);
  auto* StatePanel=Tree->ConstructWidget<UBorder>(UBorder::StaticClass(),TEXT("OperatorStatePanel"));StatePanel->SetPadding(FMargin(20,10));
  Canvas(StatePanel,FAnchors(0,0,1,0),FMargin(20,90,20,128),5);
@@ -125,12 +125,26 @@ void UProcessControlUI::BuildOperatorLayout(UCanvasPanel* Root)
  for(const TCHAR* N:{TEXT("CheckBatch"),TEXT("AbandonBatch")})if(auto* X=Get(N)){X->RemoveFromParent();auto* S=RecoveryRow->AddChildToHorizontalBox(X);S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));S->SetPadding(FMargin(3,0));}
  Right->AddChildToVerticalBox(Text(TEXT("OperatorSelectHint"),TEXT("공정도에서 장비를 클릭하면 관련 수동 조작을 볼 수 있습니다."),20))->SetPadding(FMargin(0,16));
  for(const TCHAR* N:{TEXT("PanelBlocker"),TEXT("HoverCard"),TEXT("SelectHint"),TEXT("DiagramNote")})if(auto* X=Get(N))X->SetVisibility(ESlateVisibility::Collapsed);
- for(int I=0;I<9;++I){Font(Cast<UTextBlock>(Get(*FString::Printf(TEXT("Name%d"),I))),25);Font(Cast<UTextBlock>(W->GetWidgetFromName(FName(*FString::Printf(TEXT("Equipment%dText"),I)))),24);}
+ for(int I=0;I<9;++I){
+  Font(Cast<UTextBlock>(Get(*FString::Printf(TEXT("Name%d"),I))),25);
+  auto* Label=Cast<UTextBlock>(Get(*FString::Printf(TEXT("Equipment%dText"),I)));
+  Font(Label,24);
+  if(I<6&&Label){
+   if(auto* Card=Cast<UButton>(Label->GetParent())){
+    // Fit both valve readings inside the existing clickable area and pipe layout.
+    auto* Fit=Tree->ConstructWidget<UScaleBox>();
+    Fit->SetStretch(EStretch::ScaleToFit);Fit->SetStretchDirection(EStretchDirection::DownOnly);
+    Label->RemoveFromParent();Fit->SetContent(Label);Card->SetContent(Fit);
+   }
+  }
+ }
 
  auto* Footer=Tree->ConstructWidget<UBorder>(UBorder::StaticClass(),TEXT("OperatorActionPanel"));Footer->SetPadding(FMargin(16,8));Footer->SetBrushColor(FLinearColor(.04f,.085f,.13f));
  Canvas(Footer,FAnchors(0,1,1,1),FMargin(20,-154,20,136),100);
  GlobalControls->ClearChildren();GlobalControls->RemoveFromParent();Footer->SetContent(GlobalControls);
  for(const TCHAR* N:{TEXT("AutoStartA"),TEXT("ResumeBatch")})if(auto* X=Get(N)){X->RemoveFromParent();auto* Box=Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass(),FName(*(FString(N)+TEXT("Container"))));Box->SetWidthOverride(270);Box->SetContent(X);GlobalControls->AddChildToHorizontalBox(Box)->SetPadding(FMargin(4,0));}
+ auto* ManualStart=Button(TEXT("StartupManual"),TEXT("수동 운전 시작"));
+ GlobalControls->AddChildToHorizontalBox(ManualStart)->SetVerticalAlignment(VAlign_Center);ManualStart->OnClicked.AddDynamic(this,&UProcessControlUI::Resume);
  auto* FooterHint=Text(TEXT("OperatorActionHint"),TEXT("설정 적용 후 시작 · 전체 정지는 언제든 가능"),18);Font(FooterHint,18,FLinearColor::White);
  auto* Guidance=Tree->ConstructWidget<UVerticalBox>();auto* HS=GlobalControls->AddChildToHorizontalBox(Guidance);HS->SetSize(FSlateChildSize(ESlateSizeRule::Fill));HS->SetPadding(FMargin(18,0));HS->SetVerticalAlignment(VAlign_Center);
  Guidance->AddChildToVerticalBox(FooterHint);auto* StartSettingsButton=Button(TEXT("OperatorOpenRecipe"),TEXT("레시피 설정 열기"));Guidance->AddChildToVerticalBox(StartSettingsButton)->SetPadding(FMargin(0,4,0,0));StartSettingsButton->OnClicked.AddDynamic(this,&UProcessControlUI::OpenStartSetting);
@@ -151,20 +165,12 @@ void UProcessControlUI::BuildOperatorLayout(UCanvasPanel* Root)
  auto* FileRow=Get(TEXT("RecipeFileList"))->GetParent();const auto Children=Settings->GetAllChildren();Settings->ClearChildren();
  auto Section=[&](const TCHAR* N,const TCHAR* Caption){auto* T=Text(N,Caption,26);Font(T,26,Blue);Settings->AddChildToVerticalBox(T)->SetPadding(FMargin(0,18,0,8));};
  for(auto* Child:Children){
-  if(Child==FileRow)Section(TEXT("RecipeSection1"),TEXT("01  레시피"));
-  if(Child==Get(TEXT("FeedSlot0")))Section(TEXT("RecipeSection2"),TEXT("02  공급호퍼 · 목표량과 투입 순서"));
-  if(Child==Get(TEXT("RecipeAdditiveEnabled")))Section(TEXT("RecipeSection3"),TEXT("03  첨가제 · 투입 시점"));
+  if(Child==FileRow)Section(TEXT("RecipeSection1"),TEXT("저장 레시피 (선택)"));
+
+  if(Child==Get(TEXT("RecipeScheduled")))Section(TEXT("RecipeSection3"),TEXT("03  첨가제 · 투입 시점"));
   if(Child==MixRow){Settings->AddChildToVerticalBox(DelayColumn)->SetPadding(FMargin(4,8));Section(TEXT("RecipeSection4"),TEXT("04  혼합 설정"));}
   Settings->AddChildToVerticalBox(Child)->SetPadding(FMargin(2,5));
  }
- for(const TCHAR* N:{TEXT("RecipeARow"),TEXT("RecipeBRow"),TEXT("RecipeCRow")}){
-  auto* Row=Cast<UHorizontalBox>(Get(N));const auto Items=Row->GetAllChildren();Row->ClearChildren();
-  auto* Group=Tree->ConstructWidget<UVerticalBox>();Row->AddChildToHorizontalBox(Group)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-  Group->AddChildToVerticalBox(Items[0])->SetPadding(FMargin(0,0,0,8));auto* Values=Tree->ConstructWidget<UHorizontalBox>();Group->AddChildToVerticalBox(Values);
-  for(int I=1;I<Items.Num();++I){auto* Slot=Values->AddChildToHorizontalBox(Items[I]);Slot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));Slot->SetPadding(FMargin(0,0,20,0));}
- }
- for(const TCHAR* N:{TEXT("RecipeName"),TEXT("RecipeMaterialA"),TEXT("RecipeMaterialB"),TEXT("RecipeMaterialC")})if(auto* I=Cast<UEditableTextBox>(Get(N))){auto Style=I->GetWidgetStyle();auto F=Style.TextStyle.Font;F.Size=22;Style.SetFont(F);Style.Padding=FMargin(10,8);I->SetWidgetStyle(Style);}
- auto* LegacyToggle=Button(TEXT("IndividualSettingsToggle"),TEXT("개별 설정 펼치기 · 기존 조작"));Settings->AddChildToVerticalBox(LegacyToggle)->SetPadding(FMargin(0,16));LegacyToggle->OnClicked.AddDynamic(this,&UProcessControlUI::ToggleIndividualSettings);
  Move(DoseControls,Settings);Move(MixTimeControls,Settings);
 
  OperatorDetails=Tree->ConstructWidget<UBorder>(UBorder::StaticClass(),TEXT("OperatorDetailsPanel"));OperatorDetails->SetPadding(FMargin(24));OperatorDetails->SetBrushColor(FLinearColor(.97f,.98f,1));
@@ -181,13 +187,13 @@ void UProcessControlUI::BuildOperatorLayout(UCanvasPanel* Root)
  for(auto* X:All){bool InSettings=false;for(auto* P=X->GetParent();P;P=P->GetParent())if(P==RecipePanel){InSettings=true;break;}
   if(InSettings)if(auto* T=Cast<UTextBlock>(X))Font(T,T->GetName().StartsWith(TEXT("RecipeSection"))?26:21);
  }
- for(const TCHAR* N:{TEXT("RecipeMode"),TEXT("RecipeFileList")})if(auto* C=Cast<UComboBoxString>(Get(N)))C->SetContentPadding(FMargin(12,12));
+ if(auto* C=Cast<UComboBoxString>(Get(TEXT("RecipeFileList"))))C->SetContentPadding(FMargin(12,12));
  const double Unlimited=std::numeric_limits<double>::max();
  auto Numeric=[&](const TCHAR* N,const TCHAR* Unit,double Step,double Min=0,double Max=std::numeric_limits<double>::max(),bool Positive=false){
   auto* F=NewObject<UProcessNumericField>(this);if(F->Attach(W,N,Unit,Step,Min,Max,Positive))NumericFields.Add(F);
  };
- for(const TCHAR* N:{TEXT("RecipeTargetA"),TEXT("RecipeTargetB"),TEXT("RecipeTargetC"),TEXT("TargetMassInput"),TEXT("BTargetMassInput"),TEXT("AdditiveTargetInput")})Numeric(N,TEXT("g"),1,0,Unlimited,true);
- for(const TCHAR* N:{TEXT("RecipeToleranceA"),TEXT("RecipeToleranceB"),TEXT("RecipeToleranceC"),TEXT("WeighToleranceInput"),TEXT("BWeighToleranceInput"),TEXT("AdditiveToleranceInput")})Numeric(N,TEXT("g"),.1);
+ for(const TCHAR* N:{TEXT("TargetMassInput"),TEXT("BTargetMassInput"),TEXT("AdditiveTargetInput")})Numeric(N,TEXT("g"),1,0,Unlimited,true);
+ for(const TCHAR* N:{TEXT("WeighToleranceInput"),TEXT("BWeighToleranceInput"),TEXT("AdditiveToleranceInput")})Numeric(N,TEXT("g"),.1);
  for(const TCHAR* N:{TEXT("RecipeDelay"),TEXT("AdditiveDelayInput")})Numeric(N,TEXT("초"),.1);
  for(const TCHAR* N:{TEXT("RecipeMixSeconds"),TEXT("AutoMixTimeInput")})Numeric(N,TEXT("초"),1,0,Unlimited,true);
  for(int I=0;I<6;++I){
@@ -301,13 +307,12 @@ void UProcessControlUI::RefreshOperatorLayout()
  for(const TCHAR* N:{TEXT("PanelBlocker"),TEXT("HoverCard"),TEXT("SelectHint"),TEXT("DiagramNote"),TEXT("TransferStart"),TEXT("TransferStop"),TEXT("PanelDescription"),TEXT("PanelState")})Show(N,false);
  OperatorDetails->SetVisibility(OperatorDetailsOpen?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
  Show(TEXT("AutoDoseControls"),RecipeOpen&&IndividualSettingsOpen);Show(TEXT("AutoMixTimeControls"),RecipeOpen&&IndividualSettingsOpen);
- if(auto* B=Cast<UButton>(W->GetWidgetFromName(TEXT("IndividualSettingsToggle"))))if(auto* T=Cast<UTextBlock>(B->GetContent()))T->SetText(FText::FromString(IndividualSettingsOpen?TEXT("개별 설정 접기"):TEXT("개별 설정 펼치기 · 기존 조작")));
  if(auto* B=Cast<UButton>(W->GetWidgetFromName(TEXT("RecipeToggle"))))if(auto* T=Cast<UTextBlock>(B->GetContent()))T->SetText(FText::FromString(TEXT("② 레시피 목표")));
  for(const TCHAR* N:{TEXT("View2D"),TEXT("View3D"),TEXT("RecipeToggle"),TEXT("OperatorDetailsToggle"),TEXT("ValveOpen"),TEXT("ValveClose"),TEXT("ManualResume"),TEXT("ManualPause")})Style(Cast<UButton>(W->GetWidgetFromName(N)),21);
  Style(Cast<UButton>(W->GetWidgetFromName(TEXT("AutoStartA"))),25,true);Style(Cast<UButton>(W->GetWidgetFromName(TEXT("ResumeBatch"))),25,true);Style(Cast<UButton>(W->GetWidgetFromName(TEXT("GlobalStop"))),28,false,true);
  RefreshParticleControls();
  RefreshWarningPanel();
- FString Title=A.RunId.IsValid()&&Same?Stage(A):(S->RecipeRevision>0?TEXT("시작 대기 · 레시피 적용됨"):TEXT("설정 대기 · 레시피를 적용하세요"));
+ FString Title=A.RunId.IsValid()&&Same?Stage(A):(S->RecipeRevision>0?TEXT("시작 대기 · 레시피 적용됨"):TEXT("설정 대기 · 현재 운전 설정"));
  FString Why=A.RunId.IsValid()&&Same?(A.RecoveryPending&&!A.RecoveryReason.IsEmpty()?A.RecoveryReason:A.Reason):M.StopDescription();
  bool Error=A.Stage==EProcessAutoStage::Failed||M.StopStage==EProcessStopStage::Failed;
  if(A.RecoveryPending&&A.RecoveryReason.Contains(TEXT("차단"))){Title=TEXT("배치 재개 차단");Error=true;}
@@ -333,7 +338,13 @@ void UProcessControlUI::RefreshOperatorLayout()
  if(Fresh&&Snap.WeighingMass.Validity==EPlantValueValidity::Valid)
   Comparison+=FString::Printf(TEXT(" · %d개"),Snap.InWeighingHopper);
  Comparison+=TEXT("\n가상 로드셀  ")+ProcessDisplay::LoadCell(Snap.WeighingLoadCell.Kg,Fresh&&Snap.WeighingLoadCell.Validity==EPlantValueValidity::Valid);
- Put(W,TEXT("WeighingComparison"),Comparison);
+ TArray<FString> Results,Audit;
+ if(Fresh&&Same)for(int32 I=0;I<Snap.SequentialBatch.Materials.Num();++I){
+  const auto Row=ProcessOperatingReadout::WeighingResult(Snap,A,I);
+  if(!Row.Status.IsEmpty())Results.Add(Row.Status);
+  if(!Row.Detail.IsEmpty())Audit.Add(Row.Detail);
+ }
+ Put(W,TEXT("WeighingComparison"),Results.IsEmpty()?Comparison:FString::Join(Results,TEXT("\n")));
  FString Summary;
  if(Complete&&!A.Entries.IsEmpty())Summary=TEXT("배치 완료\n최종 혼합기 도착량\n")+ProcessDisplay::CompactText(A.FinalSummary());
  else if(Complete){
@@ -353,9 +364,10 @@ void UProcessControlUI::RefreshOperatorLayout()
  Summary+=Snap.EquipmentOnly?TEXT("\n입자 없음 · 설비 동작 1배속"):FString::Printf(TEXT("\n입자 %d개 · 물리 계산"),Snap.TotalParticleCount);Summary+=TEXT("\n시뮬레이션 계산값 · 모델 기준");Put(W,TEXT("OperatorSummary"),Summary);
  // Retain unrounded diagnostic evidence in a separate explicit view.
  FString Exact=FString::Printf(TEXT("정밀 수치 · 스냅샷 %lld / 초기화 %lld\n해석 시간 %.17g초\n칭량 %.17g kg / 배관 %.17g kg / 수취 %.17g kg\n요청 압력 [%.17g, %.17g, %.17g] Pa(g)\n적용 압력 [%.17g, %.17g, %.17g] Pa(g)\n목표 RPM %.17g / 계산 적용 RPM %.17g\n\n현재 진단: %s\n작업자: %s\n\n"),Snap.Sequence,Snap.Epoch,Snap.PhysicalSeconds,Snap.WeighingMass.Kg,Snap.PipeMass.Kg,Snap.ReceiverMass.Kg,Snap.RequestedGaugePressurePa.X,Snap.RequestedGaugePressurePa.Y,Snap.RequestedGaugePressurePa.Z,Snap.AppliedGaugePressurePa.X,Snap.AppliedGaugePressurePa.Y,Snap.AppliedGaugePressurePa.Z,Snap.RequestedRPM,Snap.AppliedRPM,*Why,*Snap.Error);
+ if(!Audit.IsEmpty())Exact+=FString::Join(Audit,TEXT("\n"))+TEXT("\n");
  if(!Metering.Detail.IsEmpty())Exact+=Metering.Detail+TEXT("\n");
  if(Fresh&&Snap.WeighingLoadCell.Validity==EPlantValueValidity::Valid)
-  Exact+=TEXT("칭량 로드셀 (접촉 하중)  ")+ProcessDisplay::Exact(Snap.WeighingLoadCell.Kg)+TEXT(" kg\n");
+  Exact+=TEXT("칭량 로드셀 (접촉 하중)  ")+ProcessDisplay::Exact(Snap.WeighingLoadCell.Kg*1000)+TEXT(" g\n");
  Exact+=TEXT("적용 레시피 원본 설정\n")+ProcessRecipe::Encode(R)+TEXT("\n\n단계별 진단 / 이력\n");
  for(const FString& Event:S->WarningHistory())Exact+=Event+TEXT("\n");
  if(auto* T=Cast<UTextBlock>(W->GetWidgetFromName(TEXT("PurgeSummary"))))Exact+=TEXT("\n선택 공급 공기 정밀 수치\n")+T->GetText().ToString();
@@ -375,7 +387,7 @@ void UProcessControlUI::RefreshOperatorLayout()
    const auto* Mat=Fresh&&HasBatch&&Snap.SequentialBatch.Materials.IsValidIndex(Supplier)?&Snap.SequentialBatch.Materials[Supplier]:nullptr;
    const FString Name=Plan?Plan->DisplayName:Supplier==0?R.MaterialA:Supplier==1?R.MaterialB:R.MaterialC;
    const bool Additive=Plan?Plan->Additive:Supplier==2;
-   const bool Full=LegacyUsed&&(HasBatch?A.BatchMode:R.Mode)==EProcessBatchMode::Full;
+   const bool Full=Plan?Plan->FullStock:LegacyUsed&&(HasBatch?A.BatchMode:R.Mode)==EProcessBatchMode::Full;
    const double Target=Plan?Plan->TargetKg:HasBatch?A.DoseFor(Supplier,false):Supplier==0?R.TargetAKg:Supplier==1?R.TargetBKg:R.TargetCKg;
    Dose=FString::Printf(TEXT("%c %s · %s · %s\n목표 %s · 확정 %s"),'A'+Supplier,*Name,Additive?TEXT("첨가제"):TEXT("일반 원료"),*Title,
     Full?TEXT("전량"):*ProcessDisplay::Mass(Target),Mat&&Mat->FinalSimulationSeconds>=0?*ProcessDisplay::Mass(Mat->FinalKg):TEXT("미확인"));
@@ -390,15 +402,20 @@ void UProcessControlUI::RefreshOperatorLayout()
  for(int I=0;I<9;++I){
   const FName N(*FString::Printf(TEXT("Equipment%dText"),I));auto* T=Cast<UTextBlock>(W->GetWidgetFromName(N));if(!T)continue;
   FString Caption;
-  if(I<6){Caption=Fresh?(Snap.AppliedSupplierMask&(1<<I)?TEXT("열림"):TEXT("닫힘")):TEXT("미확인");
-   Put(W,*FString::Printf(TEXT("Name%d"),I),FString::Printf(TEXT("공급 %c"),'A'+I));}
+  if(I<6){
+   const TCHAR Letter=TCHAR('A'+I);
+   const FString Unknown=TEXT("현재 위치 미확인");
+   const FString Outlet=Fresh&&Snap.RequestedSuppliers.IsValidIndex(I)?ProcessOperatingReadout::Valve(Snap,I):Unknown;
+   const FString InletState=Fresh&&Snap.HasInlet(I)?ProcessOperatingReadout::Valve(Snap,Snap.RequestedSuppliers.Num()+2+I):Unknown;
+   Caption=FString::Printf(TEXT("%c 출구(V101%c)\n%s\n칭량 %c 입구(V102%c)\n%s"),Letter,Letter,*Outlet,Letter,Letter,*InletState);
+   Put(W,*FString::Printf(TEXT("Name%d"),I),FString::Printf(TEXT("공급 %c"),Letter));
+  }
   else if(I==6)Caption=TEXT("현재량\n")+ProcessDisplay::Mass(Snap.WeighingMass.Kg,Fresh&&Snap.WeighingMass.Validity==EPlantValueValidity::Valid)+TEXT("\n")+(Fresh?(Snap.AppliedHopperOpen?TEXT("열림"):TEXT("닫힘")):TEXT("미확인"));
   else if(I==7)Caption=TEXT("현재량\n")+ProcessDisplay::Mass(Snap.ReceiverMass.Kg,Fresh&&Snap.ReceiverMass.Validity==EPlantValueValidity::Valid)+TEXT("\n")+(Fresh?(Snap.AppliedReceiverOpen?TEXT("열림"):TEXT("닫힘")):TEXT("미확인"));
   else Caption=(Fresh&&Snap.AppliedRPMValid?ProcessDisplay::Number(Snap.AppliedRPM):TEXT("미확인"))+TEXT(" RPM");
-  if(Fresh&&I<8){
+  if(Fresh&&(I==6||I==7)){
    const auto Position=ProcessOperatingReadout::Valve(Snap,I);
-   if(I<6)Caption=Position;
-   else if(I==6){
+   if(I==6){
     const auto& Cell=Snap.WeighingLoadCell;
     const bool CountKnown=Snap.WeighingMass.Validity==EPlantValueValidity::Valid;
     Caption=TEXT("로드셀 ")+ProcessDisplay::LoadCell(Cell.Kg,Cell.Validity==EPlantValueValidity::Valid)+TEXT("\n")+
@@ -409,33 +426,39 @@ void UProcessControlUI::RefreshOperatorLayout()
    }
   }
   const int32 Inlet=I<6?I:I==7?6:INDEX_NONE;
-  if(Fresh&&Snap.HasInlet(Inlet)){
+  if(I==7&&Fresh&&Snap.HasInlet(Inlet)){
    const int32 Index=Snap.RequestedSuppliers.Num()+2+Inlet;
    const auto& V=Snap.ValveActuators[Index];
    if(!V.Open&&!V.Closed){
-    const FString Tag=Inlet==6?FString(TEXT("BV122")):FString::Printf(TEXT("V102%c"),'A'+Inlet);
-    Caption+=TEXT("\n")+Tag+TEXT(" ")+ProcessOperatingReadout::Valve(Snap,Index);
+    Caption+=TEXT("\nBV122 ")+ProcessOperatingReadout::Valve(Snap,Index);
    }
   }
   const FString Equipment=I<6?FString(ProcessPlantBinding::SupplierId(I)):I==6?TEXT("weigher"):I==7?TEXT("receiver"):TEXT("mixer");
   const bool Warn=Fresh && S->OperatorWarnings().ContainsByPredicate([&](const auto& Alert){
    return Alert.Equipment==Equipment || (Inlet!=INDEX_NONE && ProcessPlantBinding::InletId(Inlet)==Alert.Equipment);
   });
-  if(Warn)Caption=TEXT("공정 경고 · ")+Caption;
+  if(Warn){
+   if(I<6)Put(W,*FString::Printf(TEXT("Name%d"),I),FString::Printf(TEXT("공급 %c · 경고"),'A'+I));
+   else Caption=TEXT("공정 경고 · ")+Caption;
+  }
   T->SetText(FText::FromString(Caption));Font(T,I==6?15:18,Warn?Red:Ink);T->SetAutoWrapText(false);
-  if(auto* B=Cast<UButton>(T->GetParent())){auto Style=B->GetStyle();Style.NormalPadding=Style.PressedPadding=FMargin(4);B->SetStyle(Style);}
+  if(auto* B=Cast<UButton>(W->GetWidgetFromName(*FString::Printf(TEXT("Equipment%d"),I)))){auto Style=B->GetStyle();Style.NormalPadding=Style.PressedPadding=FMargin(4);B->SetStyle(Style);}
  }
  Font(Cast<UTextBlock>(W->GetWidgetFromName(TEXT("SupplyValvePressureSummary"))),21);
  RefreshOperationGuidance();
  // Always visible after operator guidance has selected the current stage, including 3D.
  if(auto* T=Cast<UTextBlock>(W->GetWidgetFromName(TEXT("OperatorReason"))))T->SetText(FText::FromString((S->WebOwnsControl()?S->LocalOperatorReason():FString(TEXT("현재 조작 주체: 언리얼 · 전체 정지는 양쪽에서 가능")))+TEXT("\n")+T->GetText().ToString()));
  if(S->WebOwnsControl())for(const TCHAR* Name:{TEXT("AutoStartA"),TEXT("ResumeBatch"),TEXT("ValveOpen"),TEXT("ValveClose"),TEXT("MixerStart"),TEXT("MixerStop"),TEXT("SetRPM"),TEXT("ManualResume"),TEXT("ManualPause"),TEXT("ApplyPressure"),TEXT("PurgeApplyPressure"),TEXT("PurgeStart"),TEXT("PurgeStop")})if(auto* B=Cast<UButton>(W->GetWidgetFromName(Name))){B->SetIsEnabled(false);B->SetToolTipText(FText::FromString(S->LocalOperatorReason()));}
+ const auto AppliedRows=ProcessRecipe::OrderedEntries(R);
  for(auto F:NumericFields){
   const FString N=F->Name;double Applied=0;bool Known=true;FString Cross;
   if(N.StartsWith(TEXT("FeedSlot"))){
-   const int Slot=N[7]-TCHAR('0');
-   Known=R.Entries.IsValidIndex(Slot);
-   if(Known)Applied=1000*(N.EndsWith(TEXT("Target"))?R.Entries[Slot].TargetKg:R.Entries[Slot].ToleranceKg);
+   const int Slot=N[FCString::Strlen(TEXT("FeedSlot"))]-TCHAR('0');
+   auto* Hopper=Cast<UComboBoxString>(W->GetWidgetFromName(*FString::Printf(TEXT("FeedSlot%dHopper"),Slot)));
+   const int Supplier=Hopper?Hopper->GetSelectedIndex()-1:INDEX_NONE;
+   const auto* Entry=AppliedRows.FindByPredicate([Supplier](const auto& E){return E.Supplier==Supplier;});
+   Known=Entry&&!Entry->FullStock;
+   if(Known)Applied=1000*(N.EndsWith(TEXT("Target"))?Entry->TargetKg:Entry->ToleranceKg);
   }else if(N.StartsWith(TEXT("RecipeSourcePressure"))){
    const int Supplier=N[N.Len()-1]-TCHAR('0');
    Applied=(R.SupplierFeedPa.IsValidIndex(Supplier)?R.SupplierFeedPa[Supplier]:R.FeedPressurePa.X)/1000.;
@@ -457,7 +480,7 @@ void UProcessControlUI::RefreshOperatorLayout()
   else if(N==TEXT("RecipeDelay")||N==TEXT("AdditiveDelayInput"))Applied=R.DelaySeconds;
   else if(N==TEXT("PressureInput")){const int32 Target=PlantControl::PressureTarget(Selected());Known=Fresh&&Target!=INDEX_NONE&&Snap.AppliedPressureValid;Applied=Known?(Target==0?Snap.SupplierPressure(ProcessPlantBinding::SupplierIndex(Selected()),true):Snap.AppliedGaugePressurePa[Target])/1000:0;F->Maximum=Target==2?0:1;}
   else if(N==TEXT("PurgePressureInput")&&ProcessPlantBinding::SupplierIndex(Selected())>=0){const auto& P=PlantPurgeFor(Snap,ProcessPlantBinding::SupplierIndex(Selected()));Applied=P.AppliedGaugePa/1000;Known=Fresh&&P.Valid;}
-  auto Compare=[&](const FString& Other,bool Less){if(auto* X=Cast<UEditableTextBox>(W->GetWidgetFromName(FName(*Other)))){double V=0,T=0;if(ProcessDisplay::Parse(F->Input->GetText().ToString(),V)&&ProcessDisplay::Parse(X->GetText().ToString(),T)&&V>=T)Cross=Less?TEXT("계량 오차는 목표량보다 작아야 합니다."):TEXT("예약 시각은 혼합 종료보다 앞서야 합니다.");}};
+  auto Compare=[&](const FString& Other,bool Less){if(auto* X=Cast<UEditableTextBox>(W->GetWidgetFromName(FName(*Other)))){double V=0,T=0;if(ProcessDisplay::Parse(F->Input->GetText().ToString(),V)&&ProcessDisplay::Parse(X->GetText().ToString(),T)&&V>=T)Cross=Less?TEXT("허용오차는 목표량보다 작아야 합니다."):TEXT("예약 시각은 혼합 종료보다 앞서야 합니다.");}};
   if(N.StartsWith(TEXT("RecipeTolerance")))Compare(N.Replace(TEXT("Tolerance"),TEXT("Target")),true);
   if(N==TEXT("RecipeDelay"))Compare(TEXT("RecipeMixSeconds"),false);
   F->Refresh(Applied,Known,Cross);

@@ -16,6 +16,7 @@ public:
     EPassage Passage(int32 Id) const { return Tracks.IsValidIndex(Id) ? Tracks[Id].State : EPassage::Unverified; }
     struct FClosingForecast {
         bool Valid=false;
+        TArray<int32> Ids;
         double Kg=0;
         int32 Count=0, FirstId=INDEX_NONE;
         double ArrivalSeconds=0, WindowSeconds=0;

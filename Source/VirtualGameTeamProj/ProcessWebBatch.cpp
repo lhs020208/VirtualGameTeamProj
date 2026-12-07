@@ -1,5 +1,6 @@
 #include "ProcessOperatingReadout.h"
 #include "ProcessWebBatch.h"
+#include "ProcessPlantBinding.h"
 #include "ProcessWebCommands.h"
 #include "ProcessControlService.h"
 #include "PowderPlantTest.h"
@@ -29,7 +30,6 @@ FString FProcessWebBatch::Reason(const FString& K,UProcessControlService& S,doub
  if(K==TEXT("recipe_charge"))return S.NewChargeReason();
  if(K==TEXT("batch_start")){
   if(A.RecoveryPending)return TEXT("복구할 배치가 있습니다. 상태 확인 후 남은 양 재개 또는 배치 포기를 선택하세요.");
-  if(S.RecipeRevision<=0)return TEXT("레시피 미적용 · 레시피 설정에서 전체 적용하세요.");
   return S.AutoRun.CanStart(M,Now);
  }
  if(K==TEXT("batch_check")||K==TEXT("batch_resume")){
@@ -60,7 +60,7 @@ void FProcessWebBatch::Execute(const ProcessWebCommands::FCommand& C,UProcessCon
   if(OK&&(Before.IsEmpty()||Before!=Store.FileVersion(*File))){OK=false;Rec.Message=TEXT("불러오는 동안 파일 변경 · 다시 불러오세요.");}
   if(OK){R.Data->SetStringField(TEXT("recipe_json"),ProcessRecipe::Encode(Recipe));R.Data->SetStringField(TEXT("file_version"),Before);R.Data->SetStringField(TEXT("file_id"),C.FileId);}
  }else if(C.Kind==TEXT("recipe_apply")||C.Kind==TEXT("recipe_save")){
-  FProcessRecipe Recipe;if(!ProcessRecipe::Decode(C.RecipeJson,Recipe,Rec.Message))return;
+  FProcessRecipe Recipe;if(!ProcessRecipe::Decode(C.RecipeJson,Recipe,Rec.Message,C.Kind==TEXT("recipe_apply")))return;
   if(C.Kind==TEXT("recipe_apply")){OK=S.ApplyRecipe(Recipe,Rec.Message);if(OK){R.Data->SetStringField(TEXT("recipe_revision"),LexToString(S.RecipeRevision));R.Data->SetStringField(TEXT("recipe_fingerprint"),RecipeFingerprint(S));}}
   else {FString File;
    if(C.FileId.IsEmpty())OK=Store.SaveNew(Recipe,File,Rec.Message);
@@ -107,6 +107,17 @@ TSharedPtr<FJsonObject> FProcessWebBatch::Describe(UProcessControlService& S,dou
  TArray<TSharedPtr<FJsonValue>> Rows;
  for(int32 I=0;I<6;++I)Rows.Add(MakeShared<FJsonValueString>(S.ChargeComparison(I,Now)));
  O->SetArrayField(TEXT("charge_comparison"),Rows);
+ auto Pressures=Obj();
+ auto AddPressure=[&](const FString& Id){
+  Pressures->SetStringField(Id,ProcessOperatingReadout::HopperPressures(Id,S.State,A,S.AutoSettings,Now));
+ };
+ for(int32 I=0;I<6;++I)AddPressure(ProcessPlantBinding::SupplierId(I));
+ AddPressure(TEXT("weigher"));AddPressure(TEXT("receiver"));
+ O->SetObjectField(TEXT("hopper_pressure_routes"),Pressures);
+ FString StartInput;
+ const FString StartReason=S.AutoRun.CanStart(S.State,Now,&StartInput);
+ O->SetStringField(TEXT("start_input"),StartInput);
+ O->SetStringField(TEXT("start_condition"),StartReason);
  TArray<TSharedPtr<FJsonValue>> Sizes;
  for(double Mm:S.LoadedDiametersMm())Sizes.Add(MakeShared<FJsonValueNumber>(Mm));
  O->SetArrayField(TEXT("supplier_diameters_mm"),Sizes);
@@ -131,10 +142,10 @@ TSharedPtr<FJsonObject> FProcessWebBatch::Describe(UProcessControlService& S,dou
   const auto* M=P.Recovery.Materials.FindByPredicate([I](const auto& X){return X.Supplier==I;});const bool Known=Proven&&M;double Passed=0,Transit=0,Remaining=0,Supply=0;
   if(Known){Passed=(M->SupplyConnector+M->Weighing+M->Pipe+M->Receiver+M->MixerConnector+M->Mixer)*P.SourceKg(M->Supplier);Transit=(M->SupplyConnector+M->Pipe+M->MixerConnector)*P.SourceKg(M->Supplier);
    const double Target=A.DoseFor(I,false);
-   const bool Final=!M->SelectedIds.IsEmpty();Supply=Final?0:A.BatchMode==EProcessBatchMode::Full?M->Source*P.SourceKg(M->Supplier):FMath::Max(0.,Target-Passed);
+   const bool Final=!M->SelectedIds.IsEmpty();Supply=Final?0:A.UsesFullStock(M->Supplier)?M->Source*P.SourceKg(M->Supplier):FMath::Max(0.,Target-Passed);
    Remaining=Final?FMath::Max(0,M->SelectedIds.Num()-M->Mixer)*P.SourceKg(M->Supplier):Passed-M->Mixer*P.SourceKg(M->Supplier);
   }
   Number(V,TEXT("already_passed_kg"),Passed,Known);Number(V,TEXT("transit_kg"),Transit,Known);Number(V,TEXT("additional_supply_kg"),Supply,Known);Number(V,TEXT("remaining_transfer_kg"),Remaining,Known);Number(V,TEXT("receiver_kg"),Known?M->Receiver*P.SourceKg(M->Supplier):0,Known);Number(V,TEXT("mixer_kg"),Known?M->Mixer*P.SourceKg(M->Supplier):0,Known);Materials.Add(MakeShared<FJsonValueObject>(V));
  }
- R->SetArrayField(TEXT("materials"),Materials);R->SetStringField(TEXT("movement_summary"),ProcessOperatingReadout::Movement(S.AutoRun,P,PlanConfirmed));O->SetObjectField(TEXT("recovery"),R);return O;
+ R->SetArrayField(TEXT("materials"),Materials);R->SetStringField(TEXT("movement_summary"),ProcessOperatingReadout::RecoveryGuidance(S.AutoRun,S.State,Now,PlanConfirmed,Why));O->SetObjectField(TEXT("recovery"),R);return O;
 }

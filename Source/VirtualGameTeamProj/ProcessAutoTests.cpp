@@ -374,11 +374,33 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSequentialProtocol,"ProcessUI.SequentialAB.Aut
 bool FSequentialProtocol::RunTest(const FString&){
  FAutoFixture F;auto& Settings=F.A.Settings;Settings.BatchMode=EProcessBatchMode::SequentialAB;
  Settings.TargetMassKg=.00041;Settings.WeighingToleranceKg=0;Settings.TargetMassBKg=.00082;Settings.WeighingToleranceBKg=0;
+ Settings.SupplierFeedPa={500,400,500,500,500,500};
+ FGuid FirstPressureStage;
  auto& Initial=F.M.Snapshot;Initial.SupplyBBrake.Supported=Initial.SupplyBBrake.Valid=true;Initial.SupplyBPurge.Supported=Initial.SupplyBPurge.Valid=true;
  Initial.SequentialBatch.B.InitialCount=Initial.SequentialBatch.B.SourceCount=3;
  TestTrue(TEXT("start freezes separate targets"),F.Start());
  for(int Material=0;Material<2;++Material){
   TestTrue(TEXT("acknowledged feeding"),F.Until(EProcessAutoStage::Feeding));TestEqual(TEXT("correct material active"),F.A.State.ActiveSupplier,Material);
+  if(Material==0){
+   FirstPressureStage=F.A.State.PressureStageToken;
+   auto& Snapshot=F.M.Snapshot;
+   const auto Request=F.A.RequestStagePressure(FGuid::NewGuid(),Snapshot.Epoch,0,600,F.M,F.Now,F.Transport,TEXT("supply-a"));
+   if(!TestTrue(TEXT("A live pressure admitted within A's scope"),Request.IsPending()))return false;
+   Snapshot.ScopedPressureAppliedRevision=Request.Revision;
+   Snapshot.PressureAppliedSimulationSeconds=Snapshot.PhysicalSeconds;
+   F.Tick();
+   TestEqual(TEXT("A override acknowledged in A section"),F.A.State.ExpectedPressurePa.X,600.);
+   Snapshot.DoseCutoff.Triggered=true;Snapshot.DoseCutoff.BatchRevision=F.A.State.BatchRevision;Snapshot.DoseCutoff.Supplier=0;
+   const int Before=F.Sent.Num();
+   const auto Late=F.A.RequestStagePressure(FGuid::NewGuid(),Snapshot.Epoch,0,650,F.M,F.Now,F.Transport,TEXT("supply-a"));
+   TestEqual(TEXT("worker cutoff beats late adjustment"),Late.Status,EProcessCommandStatus::Rejected);
+   TestEqual(TEXT("cutoff rejection has no transport side effect"),F.Sent.Num(),Before);
+  }else{
+   TestTrue(TEXT("new feed segment invalidates A's pressure scope"),FirstPressureStage.IsValid()&&F.A.State.PressureStageToken!=FirstPressureStage);
+   TestEqual(TEXT("B starts at locked B pressure"),F.M.Snapshot.SupplierPressure(1,true),400.);
+   TestEqual(TEXT("B never inherits live A override"),F.A.State.ExpectedPressurePa.X,400.);
+   TestFalse(TEXT("A cannot be adjusted in B segment"),F.A.PressureUnavailable(F.M,F.Now,TEXT("supply-a")).IsEmpty());
+  }
   auto& S=F.M.Snapshot;const int Count=Material+1;S.SupplyABatch.SourceCount=3-Count;S.SupplyABatch.InventorySourceCount=3-Count;S.SupplyABatch.ConnectorCount=Count;
   auto& Q=Material==1?S.SupplyBPurge:S.SupplyAPurge;Q.ResidualCount=Count;Q.ResidualKg=Count*S.ModelParticleMassKg;
   TestTrue(TEXT("close then correct purge"),F.Until(EProcessAutoStage::Clearing));
@@ -533,7 +555,11 @@ bool FAutoLiveReceiverPressure::RunTest(const FString&){
  TestTrue(TEXT("different target waits"),Submit(FGuid::NewGuid(),-750,Transfer).Status==EProcessCommandStatus::Rejected);
  TestEqual(TEXT("no duplicate dispatch"),F.Sent.Num(),Calls+1);
  FString Why;TestTrue(TEXT("old applied during pending accepted"),F.A.ObserveReceiverPressure(F.M,Why));
- S.PressureAppliedSimulationSeconds=S.PhysicalSeconds+.01;F.Tick();
+ // The worker echoes the exact scoped upload independently of its general pressure revision.
+ F.Tick();
+ TestTrue(TEXT("aggregate pressure revision alone cannot acknowledge this request"),F.A.State.ReceiverPressurePending);
+ S.ScopedPressureAppliedRevision=R.Revision;
+ S.PressureAppliedSimulationSeconds=S.PhysicalSeconds;F.Tick();
  TestTrue(TEXT("automatic transfer continues"),F.A.State.Active&&F.A.State.Stage==EProcessAutoStage::Transferring);
  TestFalse(TEXT("fresh response confirms override"),F.A.State.ReceiverPressurePending);
  TestEqual(TEXT("actual acknowledged setting"),F.A.State.ReceiverPressureConfirmedPa,-1000.);

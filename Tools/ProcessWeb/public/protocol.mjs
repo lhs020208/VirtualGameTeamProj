@@ -63,6 +63,9 @@ export function validateEnvelope(e) {
   }
   const ids=new Set();
   for(const q of s.equipment) {if(!string(q.id,64)||ids.has(q.id)||!string(q.label,128)||!['supplier','weigher','receiver','mixer','inlet'].includes(q.kind)) throw Error('장비 ID·종류 오류');if(q.inlet_notice!==undefined&&!string(q.inlet_notice,128))throw Error('입구 상태 안내 형식 오류');if((q.valve_name!==undefined&&!string(q.valve_name,128))||(q.valve_caption!==undefined&&!string(q.valve_caption,128)))throw Error('밸브 표시 형식 오류');if(q.valve_position!==undefined && (q.kind==='mixer' || !valvePositions.has(q.valve_position)))throw Error('밸브 위치 상태 오류');ids.add(q.id);metrics(q.metrics);}
+  for(const m of s.batch.materials){
+    for(const key of ['weighing_line','weighing_detail'])if(m[key]!==undefined&&!string(m[key],4096))throw Error('WH-101 계량 기록 형식 오류');
+  }
   for(const q of [...s.regions,...s.batch.materials]) {if(!string(q.id,64)||!string(q.label,128))throw Error('구역·원료 ID 오류');metrics(q.metrics);}
   return e;
 }

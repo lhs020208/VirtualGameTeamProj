@@ -7,7 +7,7 @@
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
-#include "Components/ComboBoxString.h"
+#include "ProcessComboBox.h"
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
@@ -84,7 +84,7 @@ bool UProcessControlUI::Attach(UUserWidget* W,UProcessControlService* S)
             Panel->AddChildToVerticalBox(R)->SetPadding(FMargin(6,3));
             for(const TCHAR* N:{Left,Right})if(auto* C=Controls.FindRef(N)){auto* CS=R->AddChildToHorizontalBox(C);CS->SetSize(FSlateChildSize(ESlateSizeRule::Fill));CS->SetPadding(FMargin(2,0));}
         };
-        auto* Choices=W->WidgetTree->ConstructWidget<UComboBoxString>(UComboBoxString::StaticClass(),TEXT("ManualValveChoices"));
+        auto* Choices=W->WidgetTree->ConstructWidget<UComboBoxString>(UProcessComboBox::StaticClass(),TEXT("ManualValveChoices"));
         Panel->AddChildToVerticalBox(Choices)->SetPadding(FMargin(6,3));
         Choices->OnSelectionChanged.AddDynamic(this,&UProcessControlUI::ValveSelectionChanged);
         auto* ValveStatus=W->WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(),TEXT("ManualValveStatus"));
@@ -116,7 +116,7 @@ void UProcessControlUI::Detach()
         if(auto* B=Cast<UButton>(W->GetWidgetFromName(Name)))B->OnClicked.RemoveAll(this);
     for(auto Field:NumericFields)if(Field)Field->Detach();NumericFields.Empty();
     for(auto Field:ParticleCountFields)if(Field)Field->Detach();
-    ParticleSettingsPanel=nullptr;ParticleCountFields.Empty();for(auto Field:ParticleDiameterFields)if(Field)Field->Detach();ParticleDiameterFields.Empty();ParticleSettingsOpen=false;OperatorLayoutBuilt=false;OperatorDetailsOpen=false;IndividualSettingsOpen=false;OperatorDetails=nullptr;
+    ParticleSettingsPanel=nullptr;ParticleCountFields.Empty();for(auto Field:ParticleDiameterFields)if(Field)Field->Detach();ParticleDiameterFields.Empty();ParticleSettingsOpen=false;OperatorLayoutBuilt=false;ReviewingStart=false;OperatorDetailsOpen=false;IndividualSettingsOpen=false;OperatorDetails=nullptr;
     ResponsiveRecipeRows.Empty();
     OriginalRecipeValid=false;OriginalRecipeText.Empty();LastCompactText.Empty();OriginalDisplayText.Empty();
     if(RecipePanel)RecipePanel->RemoveFromParent();RecipePanel=nullptr;RecipeFiles.Empty();RecipeOpen=false;RecipeMessage.Empty();
@@ -137,6 +137,28 @@ bool UProcessControlUI::Is3D() const
     auto* W=Widget.Get();auto* P=W?FindFProperty<FBoolProperty>(W->GetClass(),TEXT("Is3D")):nullptr;
     return P&&P->GetPropertyValue_InContainer(W);
 }
+bool UProcessControlUI::IsObservingScene() const
+{
+    return Is3D() && !ParticleSettingsOpen && !RecipeOpen && !OperatorDetailsOpen;
+}
+
+void UProcessControlUI::CloseViewPanels()
+{
+    ParticleSettingsOpen = false;
+    RecipeOpen = false;
+    OperatorDetailsOpen = false;
+}
+
+void UProcessControlUI::EnterSettingsView()
+{
+    // Use the diagram's existing UI-only input mode and release camera capture.
+    if (Is3D())
+    {
+        auto* W = Widget.Get();
+        W->ProcessEvent(W->FindFunctionChecked(TEXT("Show2D")), nullptr);
+    }
+}
+
 void UProcessControlUI::Send(EProcessCommand C,double V,bool Global)
 {
     if(Is3D()&&C!=EProcessCommand::StopAll)return; // Full stop remains reachable during automatic observation.
@@ -290,7 +312,9 @@ void UProcessControlUI::Refresh()
     if(Latest)Message=FProcessControlMachine::StatusText(Latest->Status)+TEXT(" · ")+Latest->Message+TEXT("\n")+Message;
     Label(W,TEXT("Disconnected"),S->LocalOperatorReason().IsEmpty()?Message:S->LocalOperatorReason()+TEXT("\n")+Message);
     FString GlobalMessage=TEXT("조회·화면 전환은 운전을 변경하지 않습니다. 정지 확인 후 계산 재개를 선택하세요.");
-    if(State.TimeoutPolicy==EProcessTimeoutPolicy::Unspecified)GlobalMessage=TEXT("닫힘 실패 시 처리 정책을 확인한 뒤 수동 조작을 활성화할 수 있습니다.");
+    if(State.InStartupStandby())GlobalMessage=TEXT("초기 장입을 적용하거나 수동 운전 시작 또는 자동 배치 시작을 선택하세요.");
+    else if(State.ManualGranted&&State.StopStage==EProcessStopStage::None)GlobalMessage=TEXT("밸브·압력·혼합기를 개별 조작할 수 있습니다.");
+    else if(State.TimeoutPolicy==EProcessTimeoutPolicy::Unspecified)GlobalMessage=TEXT("닫힘 실패 시 처리 정책을 확인한 뒤 수동 조작을 활성화할 수 있습니다.");
     else if(State.IsStopping())GlobalMessage=TEXT("미확인: ")+State.UnconfirmedEquipment();
     else if(State.StopStage==EProcessStopStage::Failed)
         GlobalMessage=TEXT("미확인: ")+(State.StopFailureEquipment.IsEmpty()?State.UnconfirmedEquipment():State.StopFailureEquipment);
@@ -298,7 +322,7 @@ void UProcessControlUI::Refresh()
         GlobalMessage=TEXT("개방·혼합 시작 전 ‘계산 재개’를 선택하세요. 닫기 요청은 전체 정지를 확인합니다.");
     Label(W,TEXT("Help"),State.StopDescription()+TEXT("\n")+GlobalMessage);
     Label(W,TEXT("DiagramNote"),ProcessPlantBinding::IsLowPoly(State.Snapshot.SourceActorPath)?
-        TEXT("전체 정지는 압력 설정 0·모든 제어 밸브의 실제 닫힘·계산 적용 RPM 0·작업자 정지를 확인합니다.\nA 단독 전량·목표량 또는 레시피에서 선택한 공급호퍼를 순서대로 계량합니다. 계량량은 시뮬레이션 모델 기준입니다."):
+        TEXT("전체 정지는 압력 설정 0·모든 제어 밸브의 실제 닫힘·계산 적용 RPM 0·작업자 정지를 확인합니다.\n레시피에서 선택한 공급호퍼를 표시된 순서대로 전량 또는 목표량 계량합니다. 계량량은 시뮬레이션 모델 기준입니다."):
         TEXT("전체 정지는 제어 가능한 밸브·혼합·계산 정지를 확인합니다.\n독립 압력 차단·자동 이송은 미지원입니다. 수동 이송 판정은 모델 질량·시험 기준입니다."));
     if(auto* Help=W->GetWidgetFromName(TEXT("Help")))Help->SetToolTipText(FText::FromString(FString::Printf(
         TEXT("A 자동 실행 중 수동 명령은 차단되며 전체 정지는 즉시 요청할 수 있습니다. 닫기 요청은 모델의 공급·이송 유량 요청을 0으로 만듭니다. 압력 지원 레벨에서는 모든 압력 목표 0의 적용도 확인합니다. 외부 장비 정지·실제 감압·분진 안전 판정은 제공하지 않습니다.\n수동 일시정지와 일시정지 중 닫기는 전체 정지 절차입니다. 시간 초과 시 계산 동결 응답까지 확인하며 실패 후 명시적 재시도가 필요합니다.\n시험용 제한: 명령·동결 응답 %.1f초 / 전체 정지 %.1f초 (실제 경과 시간)\n%s"),State.CommandTimeoutSeconds,State.StopTimeoutSeconds,*State.UnconfirmedEquipment())));

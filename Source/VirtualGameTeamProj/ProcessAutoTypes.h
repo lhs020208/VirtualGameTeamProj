@@ -20,6 +20,7 @@ struct FProcessFeedEntry
  UPROPERTY(EditAnywhere) int32 Supplier=INDEX_NONE;
  UPROPERTY(EditAnywhere) bool Enabled=true;
  UPROPERTY(EditAnywhere) bool Additive=false;
+ UPROPERTY(EditAnywhere) bool FullStock=false;
  UPROPERTY(EditAnywhere) FString DisplayName;
  UPROPERTY(EditAnywhere) double TargetKg=0;
  UPROPERTY(EditAnywhere) double ToleranceKg=0;
@@ -63,10 +64,16 @@ struct FProcessAutoSnapshot
 {
  GENERATED_BODY()
  UPROPERTY(BlueprintReadOnly) TArray<FProcessFeedEntry> Entries;
+ TArray<int32> LockedTargetCounts;
  UPROPERTY(BlueprintReadOnly) TArray<double> FinalBySupplierKg;
  const FProcessFeedEntry* EntryFor(int32 Supplier) const
  {
   return Entries.FindByPredicate([Supplier](const FProcessFeedEntry& E){return E.Enabled&&E.Supplier==Supplier;});
+ }
+ bool UsesFullStock(int32 Supplier) const
+ {
+  const auto* E=EntryFor(Supplier);
+  return E?E->FullStock:BatchMode==EProcessBatchMode::Full;
  }
  bool UsesSupplier(int32 Supplier) const
  {

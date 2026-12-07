@@ -46,6 +46,14 @@ struct FProcessCommandRecord
 };
 
 // A single mailbox message. The worker takes one coherent copy under its mutex.
+struct FPlantInletDoseTarget
+{
+    int64 Capture=0;
+    int32 Supplier=INDEX_NONE, Count=0;
+    double Kg=0, ToleranceKg=0;
+    bool FullStock=false, ResumeIsolated=false;
+};
+
 struct FPlantControlTargets
 {
     int64 Revision = 0;
@@ -66,6 +74,7 @@ struct FPlantControlTargets
     bool BatchAdditive=false, AdditiveScheduled=false;
     double AdditiveDelaySeconds=0;
     double BatchTransitionDeadline=0;
+    bool DoseFullStock=false;
     double DoseTargetKg=0, DoseToleranceKg=0, DoseDeadline=0;
 
     // Single-use downstream admission, cancelled by the same stop/reset/disconnect mailbox.
@@ -76,6 +85,7 @@ struct FPlantControlTargets
     uint32 Suppliers = 0, ProcessInletTargets = 0;
     bool WeighingOpen = false, ReceiverOpen = false, MixerEnabled = false;
     // Immutable opening token across unrelated mailbox revisions. Clearing it revokes a waiting opening.
+    FPlantInletDoseTarget InletDose;
     int64 WeighingOpenRevision = 0;
     double WeighingOpenDeadline = 0, WeighingOpenLeaseUntil = 0;
     // Explicit service-owned purge token. Reset/stop/release clear it; lease renewal never changes Revision.
@@ -90,6 +100,7 @@ struct FPlantControlTargets
     int64 TransferPressureId=0, TransferPressureRevision=0;
     double TransferPressureDeadline=0;
     TArray<double> SupplierPa; // Empty is the legacy common boundary.
+    bool PressureAtFeedInlet=false;
     int32 PressureSource=INDEX_NONE, PressureAxis=2;
     int64 PressureCapture=0, GaugePressureRevision=0;
     FVector GaugePressurePa = FVector::ZeroVector; // supply common / weighing / receiver; reset and stop never restore a profile
@@ -117,6 +128,7 @@ public:
     bool AutomationActive = false, AutomationDispatch = false;
     int64 DispatchMixRun=0;
     bool StagePressureDispatch=false;
+    FGuid ConcurrentPressureOpening;
     int64 Connection = 0;
     FGuid DispatchRequestId;
     double DispatchDeadline = 0; // The exact accepted deadline, forwarded to the worker with the opening revision.
@@ -134,6 +146,11 @@ public:
     bool WorkerConfirms(const FProcessCommandRecord& R) const {
         return R.Connection==Connection && R.Epoch==Snapshot.Epoch && Snapshot.Sequence>R.BaselineSequence &&
                Snapshot.ProcessedControlRevision>=R.Revision && Matches(R);
+    }
+    bool InStartupStandby() const {
+        return Connected && Snapshot.AwaitingOperationStart && Snapshot.Validity==EPlantValueValidity::Valid &&
+               Snapshot.Execution==EPlantExecutionState::Paused && !Snapshot.RequestedRunning &&
+               StopStage==EProcessStopStage::None && !AutomationActive;
     }
     bool ConfirmedStop() const { return StopStage==EProcessStopStage::Complete && Snapshot.Execution==EPlantExecutionState::Paused && !Snapshot.RequestedRunning && AllClosed(); }
     bool Fresh(double Now) const;

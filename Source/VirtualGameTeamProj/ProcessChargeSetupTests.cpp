@@ -18,6 +18,7 @@
 #include "Misc/ScopeExit.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/CommandLine.h"
 #include "HAL/FileManager.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChargeSetupTest,"ProcessUI.ChargeSetup.OperatorParity",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
@@ -38,6 +39,7 @@ bool FChargeSetupTest::RunTest(const FString&)
  // Bind without finishing the deferred spawn or starting the actor/worker.
  auto* Actor=World->SpawnActorDeferred<APowderPlantTest>(APowderPlantTest::StaticClass(),FTransform::Identity);
  if(!TestTrue(TEXT("inert actor bound"),Service->Attach(Actor)))return false;
+ Actor->SnapshotEpoch=1;Actor->Running=false;S.RequestedRunning=false; // Paused actor and service observation represent the same initialization.
  M.Connected=M.ManualGranted=true;M.Connection=1;M.StopStage=EProcessStopStage::Complete;
  S.Epoch=S.Sequence=1;S.Execution=EPlantExecutionState::Paused;S.Validity=EPlantValueValidity::Valid;S.PublishedWallSeconds=FPlatformTime::Seconds();
  S.SourceActorPath=ProcessPlantBinding::SourcePath(ProcessPlantBinding::LowPolyMap);S.GPUDevice=TEXT("CPU fixture");
@@ -60,7 +62,7 @@ bool FChargeSetupTest::RunTest(const FString&)
  UI->ToggleParticleSettings();
  auto Text=[&](const TCHAR* Id){return CastChecked<UTextBlock>(W->GetWidgetFromName(Id))->GetText().ToString();};
  ProcessWebCommands::FBridge Bridge;
- const auto Dir=FPaths::ProjectSavedDir()/TEXT("ChargeSetupValidation/frames");
+ FString Dir;if(!FParse::Value(FCommandLine::Get(),TEXT("ChargeSetupExport="),Dir))Dir=FPaths::ProjectSavedDir()/TEXT("ChargeSetupValidation/frames");
  IFileManager::Get().MakeDirectory(*Dir,true);
  auto Frame=[&](const TCHAR* Name,double Age=0.){
   const double Now=FPlatformTime::Seconds();++S.Sequence;S.PublishedWallSeconds=Now-Age;UI->Refresh();

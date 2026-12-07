@@ -44,6 +44,7 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
   auto V=S->Validity;if(V==EPlantValueValidity::Valid&&(S->PublishedWallSeconds<=0||Age>2.))V=EPlantValueValidity::Stale;
   const FString Status=Validity(V);auto Snap=Obj();Text(Snap,TEXT("epoch"),LexToString(S->Epoch));Text(Snap,TEXT("sequence"),LexToString(S->Sequence));
   if(V==EPlantValueValidity::Valid||V==EPlantValueValidity::Stale)Num(Snap,TEXT("simulation_seconds"),S->PhysicalSeconds);else Snap->SetField(TEXT("simulation_seconds"),MakeShared<FJsonValueNull>());Num(Snap,TEXT("age_ms"),Age*1000.);Text(Snap,TEXT("validity"),Status);Text(Snap,TEXT("execution"),Execution(S->Execution));Text(Snap,TEXT("error"),S->Error);Text(Snap,TEXT("actual_actor_path"),C.ActualActorPath);
+  Snap->SetBoolField(TEXT("awaiting_operation_start"),S->AwaitingOperationStart && S->Execution==EPlantExecutionState::Paused && !S->RequestedRunning);
   Text(Snap,TEXT("updated_utc"),S->UpdatedUtc.ToIso8601());Text(Snap,TEXT("controller_observed_sequence"),LexToString(S->Sequence));
   auto Revisions=Obj();Text(Revisions,TEXT("requested"),LexToString(S->RequestedControlRevision));Text(Revisions,TEXT("processed"),LexToString(S->ProcessedControlRevision));Text(Revisions,TEXT("pressure_applied"),LexToString(S->PressureAppliedRevision));Text(Revisions,TEXT("rpm_applied"),LexToString(S->AppliedRPMRevision));Child(Snap,TEXT("control_revisions"),Revisions);
   TArray<TSharedPtr<FJsonValue>> Equipment;
@@ -83,7 +84,11 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
    if(Supply)
    {
     if(Material){
-     Child(M,TEXT("target"),Metric(Material->TargetKg,TEXT("kg"),Status));
+     if(Material->FullStock&&!HasBatch){
+      const bool Known=S->SequentialBatch.Materials.IsValidIndex(I)&&S->SupplyABatch.Valid&&S->SourceKg(I)>0;
+      const double Stock=Known?S->SequentialBatch.Materials[I].SourceCount*S->SourceKg(I):0.;
+      Child(M,TEXT("target"),Metric(Stock,TEXT("kg"),Known?Status:TEXT("unknown"),TEXT("전량 · 시작 시 해당 호퍼 재고로 확정")));
+     }else Child(M,TEXT("target"),Metric(Material->TargetKg,TEXT("kg"),Status));
      const auto* D=HasBatch&&S->SequentialBatch.Materials.IsValidIndex(I)?&S->SequentialBatch.Materials[I]:nullptr;
      Child(M,TEXT("final"),Metric(D?D->FinalKg:0,TEXT("kg"),D&&D->FinalSimulationSeconds>=0?Status:TEXT("unknown")));
     }
@@ -160,7 +165,13 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
    Child(M,TEXT("target"),Metric(Plan?Plan->TargetKg:B.TargetKg,TEXT("kg"),(Plan||B.TargetKg>0)?Status:TEXT("unknown")));Child(M,TEXT("final"),Metric(B.FinalKg,TEXT("kg"),Final));
    Child(M,TEXT("receiver"),Metric(S->MixerFeed.ReceiverKg,TEXT("kg"),B.InitialCount>0&&S->ModelParticleMassKg>0?Status:TEXT("unknown")));
    Child(M,TEXT("mixer"),Metric(S->MixerFeed.MixerKg,TEXT("kg"),B.InitialCount>0&&S->ModelParticleMassKg>0?Status:TEXT("unknown")));
-   Materials.Add(Val(Entry(FString::Printf(TEXT("supply-%c"),TCHAR('a'+I)),Plan?Plan->DisplayName:FString::Printf(TEXT("원료 %c"),TCHAR('A'+I)),M)));}
+   auto Material=Entry(FString::Printf(TEXT("supply-%c"),TCHAR('a'+I)),Plan?Plan->DisplayName:FString::Printf(TEXT("원료 %c"),TCHAR('A'+I)),M);
+   if(AutoValid&&V==EPlantValueValidity::Valid){
+    const auto Row=ProcessOperatingReadout::WeighingResult(*S,*A,I);
+    Text(Material,TEXT("weighing_line"),Row.Status);
+    Text(Material,TEXT("weighing_detail"),Row.Detail);
+   }
+   Materials.Add(Val(Material));}
   Batch->SetArrayField(TEXT("materials"),Materials);Child(Snap,TEXT("batch"),Batch);Child(Root,TEXT("snapshot"),Snap);
  }
  FString Out;FJsonSerializer::Serialize(Root.ToSharedRef(),TJsonWriterFactory<TCHAR,TCondensedJsonPrintPolicy<TCHAR>>::Create(&Out));return Out;

@@ -26,6 +26,10 @@ bool FPlantSupplyABatch::AdmitRecovery(const std::vector<powder::Grain>& P,doubl
   }
  }
  Recovery.AcceptedRevision=Recovery.Ticket=Revision;Recovery.AcceptedSeconds=Time;Recovery.Reason=TEXT("작업자 배치 이력·현재 위치 대조 확인 · 새 요청만 허용");
+ if(!State.DoseFinalized&&WeighingReport().Rejected){
+  auto& Report=WeighingReport();
+  Report.Rejected=false;Report.ArrivedCount=INDEX_NONE;Report.AwaitingStability=false;Report.LoadSeconds=-1;
+ }
  // Reopening a partially dosed source requires fresh closure observations.
  if(!State.DoseFinalized&&!PoweredValves)ResetSupplyClosure();
  UE_LOG(LogTemp,Display,TEXT("BATCH_RECOVERY_ADMITTED revision=%lld batch=%lld sim=%.9f source=%d connector=%d wh=%d pipe=%d rh=%d mixer=%d mix_elapsed=%.9f"),
