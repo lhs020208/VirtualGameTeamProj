@@ -7,75 +7,82 @@ FString Ids(const TArray<int32>& Values)
     return FString::JoinBy(Values,TEXT(","),[](int32 Id){return FString::FromInt(Id);});
 }
 
-// Conservative local forecast. The witness is below the entire swept disc. Only a
-// descending grain in the straight inlet bore is eligible. Test both walls of the
-// available gap throughout its projected trip; give no credit for forward purge
-// thrust once closure starts. Reverse flow still opposes the particle.
-bool ClearsClosingDisc(const FVector3d& P,const FVector3d& V,double R,double Disc,double Bore,double Half,
-    const powder::PlantActuatorState& Motor,const powder::PlantActuatorSettings& Drive,
-    double Flow,double AvailablePa,double Density,double Delay)
-{
-    if(V.Z>=0||P.Z>2*Bore+R||Motor.power_fraction<=0||Motor.tripped||Drive.travel_seconds<=0)return false;
-    const double Distance=P.Z+FMath::Sqrt(Disc*Disc+Half*Half)+R;
-    if(Distance<=0)return false;
-    const double Air=Flow/(UE_DOUBLE_PI*Bore*Bore);
-    if(!FMath::IsFinite(Air)||!FMath::IsFinite(AvailablePa)||Flow*AvailablePa<0)return false;
-    const double Relative=V.Length()+FMath::Abs(Air);
-    const double Re=1.2*(2*R)*Relative/1.81e-5;
-    const double CdRe=Re<1000?24*(1+.15*FMath::Pow(Re,.687)):.44*Re;
-    const double Beta=3*1.81e-5*CdRe/(16*Density*R*R);
-    // Linear drag bound with the current maximum slip, no gravity assistance.
-    // Positive carrier velocity is discarded; reverse carrier acceleration is
-    // conservatively held over the crossing. Iterate only out to the closing stroke.
-    const double Speed=UE_DOUBLE_HALF_PI/Drive.travel_seconds;
-    const double Limit=Motor.angle_rad/Speed;
-    if(!(Limit>0)||!(Beta>0))return false;
-    auto Travel=[&](double T){
-        return (-V.Z)*(-std::expm1(-Beta*T))/Beta+FMath::Min(0.,Air)*T;
-    };
-    // Travel is monotone up to the instant when opposing drag arrests the grain.
-    double Hi=Limit;
-    if(Air<0){if(-V.Z<=-Air)return false;Hi=FMath::Min(Hi,std::log((-V.Z)/(-Air))/Beta);}
-    if(Travel(Hi)<Distance)return false;
-    double Lo=0;
-    for(int I=0;I<16;++I){const double Mid=.5*(Lo+Hi);if(Travel(Mid)>=Distance)Hi=Mid;else Lo=Mid;}
-    // Fastest nominal closing motion is the conservative (smallest) available opening.
-    const double Angle=FMath::Clamp(double(Motor.angle_rad)+FMath::Min(0.,double(Motor.omega_rad_s))*Delay-
-        FMath::Max(Speed,-double(Motor.omega_rad_s))*Hi,0.,UE_DOUBLE_HALF_PI);
-    const FVector3d End=P+Hi*V;
-    if(P.Y*End.Y<=0||FMath::Max(FMath::Square(P.X)+FMath::Square(P.Y),
-        FMath::Square(End.X)+FMath::Square(End.Y))>FMath::Square(Bore-R)||Bore<=R)return false;
-    const double MinX=P.X*End.X<=0?0.:FMath::Min(FMath::Abs(P.X),FMath::Abs(End.X));
-    // Expand the finite cylinder for the grain; both sides use the solver's shaft coordinates.
-    const double X=FMath::Max(0.,MinX-R);
-    const double Chord=FMath::Sqrt(FMath::Max(0.,Disc*Disc-X*X));
-    return FMath::Min(FMath::Abs(P.Y),FMath::Abs(End.Y))>Chord*FMath::Cos(Angle)+Half+R;
-}
 }
 
-void FPlantInletDose::Sync(const FPlantInletDoseTarget& Target,int64 Connection,int64 RecoveryTicket)
+FPlantInletAperture FPlantInletAperture::ForSupplier(const powder::GranularConfig& C,int32 Supplier,int32 InletGate)
+{
+    FPlantInletAperture Result;
+    // The charge loader records the nominal material radius per source, independently of foreign objects.
+    const double Diameter=2.*C.plant_supplier_radii.at(Supplier);
+    const double Disc=C.plant_data.at(InletGate).w;
+    const auto& Dimensions=C.plant_data.at(int(C.plant_data[5].x)+2*int(C.plant_data[5].y)+Supplier);
+    const double HalfThickness=Dimensions.x, Bore=Dimensions.y;
+    const double MaxAngle=FMath::DegreesToRadians(MaxDegrees);
+    // Along the open side of a butterfly disc, a vertical sphere needs one whole diameter of gap.
+    const double MaxGap=Bore-Disc*std::cos(MaxAngle)-HalfThickness*std::sin(MaxAngle);
+    Result.DiameterMm=Diameter*1000.;
+    Result.MaxGapMm=MaxGap*1000.;
+    if(!(Diameter>0 && Disc>0 && HalfThickness>0 && Bore>0 && MaxGap>Diameter+.00005))return Result;
+
+    const double Sweep=std::hypot(Disc,HalfThickness);
+    const double Tilt=std::atan2(HalfThickness,Disc);
+    auto AngleForGap=[&](double Gap){
+        const double Angle=Tilt+std::acos(FMath::Clamp((Bore-Gap)/Sweep,-1.,1.));
+        return FMath::Clamp(FMath::RadiansToDegrees(Angle),0.,MaxDegrees);
+    };
+    // Leave extra width for approach away from the widest line. Near the bore limit
+    // use a fraction of the available clearance, keeping both strokes attainable.
+    const double Spare=MaxGap-Diameter;
+    // A grain can roll around a tilted rim even when its vertical projection appears closed.
+    // At the disc mid-plane its centre must clear Disc+r yet fit inside Bore-r.
+    // Block that path even for a sphere 10% smaller, allowing for contact penetration.
+    const double GuardRadius=.45*Diameter;
+    Result.HoldDegrees=FMath::RadiansToDegrees(std::acos(FMath::Clamp((Bore-GuardRadius)/(Disc+GuardRadius),0.,1.)));
+    Result.MinimumDegrees=FMath::Max(12.,AngleForGap(Diameter+FMath::Min(.12*Diameter,.5*Spare)));
+    Result.BulkDegrees=FMath::Max(42.,AngleForGap(Diameter+FMath::Min(.40*Diameter,.85*Spare)));
+    return Result;
+}
+
+double FPlantInletAperture::TrimLimit(double RemainingGrains) const
+{
+    return FMath::Min(BulkDegrees,MinimumDegrees+FMath::Clamp(.1*RemainingGrains,.25,3.));
+}
+
+void FPlantInletDose::Sync(const FPlantInletDoseTarget& Target,int64 Connection,int64 RecoveryTicket,
+    const FPlantInletAperture& NewAperture,double TargetGrains,int32 InitialCount)
 {
     if(Scope.Capture==Target.Capture&&Scope.Supplier==Target.Supplier&&ConnectionId==Connection&&Ticket==RecoveryTicket)return;
     *this=FPlantInletDose();Scope=Target;ConnectionId=Connection;Ticket=RecoveryTicket;
+    if(Target.Capture<=0)return;
+    Aperture=NewAperture;
+    if(Aperture.MinimumDegrees<=0){
+        Fault=true;Closing=true;
+        Reason=FString::Printf(TEXT("V102%c 통과 여유 부족 · 장입 지름 %.2f mm / 최대 통로 폭 %.2f mm · 공급 중단"),
+            TCHAR('A'+Target.Supplier),Aperture.DiameterMm,Aperture.MaxGapMm);
+        return;
+    }
+    BulkDegrees=Aperture.BulkDegrees;
+    if(!Target.FullStock&&TargetGrains>0&&TargetGrains<=32.&&TargetGrains<InitialCount-.5)
+        BulkDegrees=Aperture.TrimLimit(TargetGrains);
+    OpeningDegrees=BulkDegrees;
 }
 
-void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,double Q,const powder::PlantPressureState& Pressure,
+void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
     const powder::PlantActuatorState& Supply,const powder::PlantActuatorState& Inlet,const powder::PlantWeighingLoad& Load,
     double Now,FPlantSupplyABatch& Batch,const FPlantTransferTelemetry& Mass,const FPlantFeedPreparation& Prep,
     const FPlantTransferSettings& Criteria,const std::vector<powder::Grain>& Points,
-    const std::vector<powder::Grain>& V,bool MayClose,bool TraceSupplyClose)
+    bool MayClose,bool TraceSupplyClose)
 {
     const auto& B=Batch.Snapshot();const int32 I=Scope.Supplier;
-    LoadReady=false;
     if(Fault||!Current(B.CaptureRevision,Batch.ActiveSupplier()))return;
     auto& Report=Batch.WeighingReport();
     if(!B.DoseFinalized&&!Report.Rejected)Report.AwaitingStability=false;
     if(!B.Valid||B.UnknownCount||B.ForeignCount||!Batch.Recovery.ForeignIds.IsEmpty()||
-        !Batch.Recovery.Materials.IsValidIndex(I)||Points.size()!=C.count||V.size()!=Points.size()){
-        Reason=TEXT("V102 입자 위치·공급원 미확인");StableSince=-1;return;
+        !Batch.Recovery.Materials.IsValidIndex(I)||Points.size()!=C.count){
+        Fault=true;LoadReady=false;Reason=TEXT("V102 입자 위치·공급원 미확인 · 계량 중단");return;
     }
     if(!Load.supported||Inlet.tripped||Supply.tripped){
-        Fault=true;
+        Fault=true;LoadReady=false;
         Reason=!Load.supported?TEXT("WH-101 가상 로드셀 미지원 · 자동 확정 보류"):TEXT("공급 출구 또는 WH-101 입구 과부하 · 실제 끝 위치 미확인");
         return;
     }
@@ -83,52 +90,47 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,double Q,
     const auto& G=C.plant_data[Gate];const auto& D=C.plant_data[int(C.plant_data[5].x)+2*int(C.plant_data[5].y)+I];
     const double Yaw=C.plant_data[Gate+1].w, Co=FMath::Cos(Yaw), Si=FMath::Sin(Yaw);
     const auto Local=[&](double X,double Y,double Z){return FVector3d(Co*X+Si*Y,-Si*X+Co*Y,Z);};
-    const double SupplyPa=Pressure.applied.source(I), WHPa=Pressure.applied.weighing;
-    const double DrivingPa=Pressure.purge.enabled&&Pressure.purge.supplier==unsigned(I)?Pressure.purge.gauge_pa:SupplyPa;
     const auto& Sent=Batch.Recovery.Materials[I].PassedIds;
-    TArray<int32> Passed,Settled,Falling,Expected;
-    double SettledKg=0,FallingKg=0,ExpectedKg=0,BodyKg=0;
+    TArray<int32> Passed,Body,Falling;
+    double FallingKg=0,BodyKg=0;
     int32 BodyCount=0,PreviousIndex=0;
+    bool InFlightAtDisc=false;
+    const double SinAngle=std::sin(Inlet.angle_rad),CosAngle=std::cos(Inlet.angle_rad);
     for(int32 Id:Sent){
         if(Id<0||size_t(Id)>=Points.size()){Fault=true;Reason=TEXT("V101 통과 ID 범위 오류");return;}
-        const auto& P=Points[Id];const auto& Vel=V[Id];const double Kg=Mass.ForId(Id);
+        const auto& P=Points[Id];const double Kg=Mass.ForId(Id);
         const double R=C.plant_particle_radii.empty()?C.radius:C.plant_particle_radii[Id];
-        const FVector3d Pos(P.x,P.y,P.z),Offset=Local(double(P.x)-G.x,double(P.y)-G.y,double(P.z)-G.z);
-        const FVector3d Speed=Local(Vel.x,Vel.y,Vel.z);
-        if(Offset.ContainsNaN()||Speed.ContainsNaN()||!(Kg>0)||!(R>0)){Fault=true;Reason=TEXT("V102 입자 좌표·속도·질량 미확인");return;}
+        const FVector3d Offset=Local(double(P.x)-G.x,double(P.y)-G.y,double(P.z)-G.z);
+        if(Offset.ContainsNaN()||!(Kg>0)||!(R>0)){Fault=true;Reason=TEXT("V102 입자 좌표·속도·질량 미확인");return;}
         const bool Inside=Mass.Classify(P)==EPlantMassRegion::Weighing;
         // V102 discharges vertically into its own downstream neck. Only accept
         // this source's connected tube or a WH resident with prior V101 proof.
         const bool InBranch=!Inside&&Prep.SupplyPath(P,Id)==I;
-        const double LowerFace=Inlet.closed()?double(D.x):std::hypot(double(G.w),double(D.x));
+        const double LowerFace=std::hypot(double(G.w),double(D.x));
         while(PreviousIndex<PreviousPassed.Num()&&PreviousPassed[PreviousIndex]<Id)++PreviousIndex;
         const bool Crossed=PreviousIndex<PreviousPassed.Num()&&PreviousPassed[PreviousIndex]==Id;
         // A downstream tube may turn outside the vertical footprint. Require the
         // footprint for new crossings, then follow the ID through the connected tube.
         const bool Below=Offset.Z < -LowerFace-R&&InBranch&&
             (Crossed||Offset.X*Offset.X+Offset.Y*Offset.Y<=FMath::Square(double(D.y)+R));
+        // A moving grain can already be below the tilted disc, still inside its swept volume.
+        // Stock resting on the feed side remains in the open connector ledger while holding.
+        if(Holding&&InBranch&&std::abs(Offset.Z)<=LowerFace+R&&
+           Offset.X*Offset.X+Offset.Y*Offset.Y<=FMath::Square(double(D.y)+R)&&
+           Offset.Z*CosAngle-Offset.Y*SinAngle < -double(D.x))
+            InFlightAtDisc=true;
         if(Inside||Below){
             Passed.Add(Id);
             if(Inside){
                 ++BodyCount;BodyKg+=Kg;
-                auto* Rest=Residence.Find(Id);
-                if(!Rest||FVector3d::DistSquared(Rest->Anchor,Pos)>R*R){
-                    Residence.Add(Id,FResidence{Pos,Now});Rest=Residence.Find(Id);
-                }
-                if(Now-Rest->Since>=Criteria.StableSimulationSeconds&&Speed.Length()*Criteria.StableSimulationSeconds<=R){
-                    Settled.Add(Id);SettledKg+=Kg;continue;
-                }
-            }else Residence.Remove(Id);
+                Body.Add(Id);continue;
+            }
             Falling.Add(Id);FallingKg+=Kg;
-        }else{
-            Residence.Remove(Id);
-            if(InBranch&&ClearsClosingDisc(Offset,Speed,R,G.w,D.y,D.x,Inlet,C.wh_inlet_valve,
-                Q,DrivingPa-WHPa,C.plant_data[1].w,16.*C.dt)){Expected.Add(Id);ExpectedKg+=Kg;}
         }
     }
     if(TraceSupplyClose){
-        UE_LOG(LogTemp,Display,TEXT("V101_INLET_INVENTORY capture=%lld source=%d sim=%.9f supported_ids=[%s] supported_kg=%.12g falling_ids=[%s] falling_kg=%.12g v102_passed_ids=[%s]"),
-            Scope.Capture,I,Now,*Ids(Settled),SettledKg,*Ids(Falling),FallingKg,*Ids(Passed));
+        UE_LOG(LogTemp,Display,TEXT("V101_INLET_INVENTORY capture=%lld source=%d sim=%.9f wh_ids=[%s] wh_kg=%.12g falling_ids=[%s] falling_kg=%.12g v102_passed_ids=[%s]"),
+            Scope.Capture,I,Now,*Ids(Body),BodyKg,*Ids(Falling),FallingKg,*Ids(Passed));
     }
     // Both lists follow the source ledger's sorted ID order.
     int32 Cursor=0;
@@ -146,60 +148,181 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,double Q,
             Scope.Capture,I,Now,*Ids(Extra),Kg,Sent.Num()-Passed.Num(),BodyCount,BodyKg);
         Report.Inlet.Closed(Now,Extra.Num(),Kg);
         LoggedSeat=true;
-        if(Passed.Num()!=Sent.Num()){
-            Fault=true;Reason=FString::Printf(TEXT("V102%c 실제 닫힘 · 입구 상류 %d개 잔류 · 정지 후 위치 확인"),TCHAR('A'+I),Sent.Num()-Passed.Num());return;
-        }
     }
-    const bool Paired=Load.supported&&Load.valid&&Load.sample_seconds==Now&&Load.window_seconds>0;
-    if(Paired&&!B.DoseFinalized&&!Report.Rejected){Report.LoadSeconds=Now;Report.LoadKg=Load.kg;}
-    const bool Consistent=Paired&&FMath::Abs(Load.kg-SettledKg)<=Criteria.MassErrorKg;
-    const bool Isolated=Supply.closed()&&!Supply.tripped&&(B.SupplyClosedSeconds>=ArmedSeconds||Scope.ResumeIsolated);
-    const bool AllArrived=BodyCount==Sent.Num()&&BodyCount>0&&B.WeighingCount==BodyCount&&!B.ConnectorCount;
-    const bool MatchesTarget=Scope.FullStock?BodyCount==B.InitialCount:
-        Scope.Count>0?BodyCount==Scope.Count:FMath::Abs(BodyKg-Scope.Kg)<=Scope.ToleranceKg+1.e-12;
-    if(Isolated&&BodyCount==Sent.Num()&&!B.ConnectorCount&&!MatchesTarget){
-        Fault=true;Reason=FString::Printf(TEXT("실제 WH-101 계량 목표 이탈 · %d개 / %.9f g · 목표 %d개 / %.9f g"),
-            BodyCount,BodyKg*1000,Scope.FullStock?B.InitialCount:Scope.Count,(Scope.FullStock?B.InitialKg:Scope.Kg)*1000);
-        Report.Rejected=true;Report.Capture=Scope.Capture;Report.Seconds=Now;Report.ArrivedCount=BodyCount;Report.ArrivedKg=BodyKg;
-        UE_LOG(LogTemp,Warning,TEXT("V102_TARGET_MISS capture=%lld source=%d sim=%.9f ids=[%s] %s"),Scope.Capture,I,Now,*Ids(Passed),*Reason);
+    const bool Paired=Load.supported&&Load.valid&&Load.sample_seconds==Now&&Load.window_seconds>0&&FMath::IsFinite(Load.kg);
+    const double GrainKg=Mass.ForSource(I);
+    const double Goal=Scope.FullStock?B.InitialKg:Scope.Count>0?Scope.Count*GrainKg:Scope.Kg;
+    const double Tolerance=Scope.FullStock||Scope.Count>0?0.:Scope.ToleranceKg;
+    const double Band=.45*GrainKg; // Scale agreement must resolve less than half a grain.
+    const bool AtTarget=Scope.FullStock?BodyCount==B.InitialCount:Scope.Count>0?BodyCount==Scope.Count:
+        FMath::Abs(BodyKg-Goal)<=Tolerance+1.e-12;
+    const bool TooMuch=Scope.FullStock?BodyCount>B.InitialCount:Scope.Count>0?BodyCount>Scope.Count:BodyKg>Goal+Tolerance+1.e-12;
+    const bool AllBelowArrived=Falling.IsEmpty()&&!InFlightAtDisc&&BodyCount==B.WeighingCount&&
+        (Holding||B.ConnectorCount==0);
+    const bool Isolated=Supply.closed()&&!Supply.tripped&&(B.SupplyClosedRevision>0||Scope.ResumeIsolated);
+    const double Angle=FMath::RadiansToDegrees(double(Inlet.angle_rad));
+    auto StopFlow=[&](bool FullSeat,double RunOnKg=0.){
+        if(Closing||(!FullSeat&&Holding))return;
+        Holding=!FullSeat;Closing=FullSeat;
+        OpeningDegrees=FullSeat?0.:FMath::Clamp(Angle,0.,Aperture.HoldDegrees);
+        if(Holding)HoldStartKg=Load.kg;
+        SeatStableSince=-1;PreviousMean=-1;LoadReady=false;
+        if(FullSeat){
+            AtRequest=Passed;LoggedSeat=false;
+            Report.Inlet.Requested(Now,Angle,FMath::CeilToInt(RunOnKg/GrainKg),RunOnKg);
+        }
+        UE_LOG(LogTemp,Display,TEXT("V102_METER_%s capture=%lld source=%d sim=%.4f angle=%.2f command=%.2f load_g=%.6f peak_g_s=%.6f target_g=%.6f trim=%d"),
+            FullSeat?TEXT("CLOSE"):TEXT("HOLD"),Scope.Capture,I,Now,Angle,OpeningDegrees,1000*Load.kg,1000*PeakRate,1000*Goal,HasTrim);
+    };
+    if(!Paired){
+        // Between valid 50 ms integrations keep the previous command. A stale scale must fail closed.
+        if(MayClose&&Now-(PairedTime>=0?PairedTime:ArmedSeconds)>.25){
+            StopFlow(true);LoadReady=false;Fault=true;Reason=TEXT("WH-101 로드셀 표본 만료 · 계량 중단");
+        }
         return;
     }
-    if(!Load.valid||!FMath::IsFinite(Load.kg))StableSince=-1;
-    if(Paired){
-        // Require consecutive reaction windows on the same uninterrupted solver clock.
-        if(PairedTime>=0&&FMath::Abs((Now-Load.window_seconds)-PairedTime)>double(C.dt)*.5)StableSince=-1;
-        const bool Stable=Consistent&&Isolated&&AllArrived&&Inlet.closed()&&!Inlet.tripped&&Falling.IsEmpty()&&MatchesTarget;
-        if(!Stable||StableSet!=B.WeighingSetRevision||FMath::Abs(Load.kg-LastLoad)>Criteria.MassErrorKg)StableSince=-1;
-        if(Stable&&StableSince<0)StableSince=Now;
-        StableSet=B.WeighingSetRevision;LastLoad=Load.kg;PairedTime=Now;
+    if(!B.DoseFinalized&&!Report.Rejected){Report.LoadSeconds=Now;Report.LoadKg=Load.kg;}
+    const bool Continuous=PairedTime>=0&&FMath::Abs((Now-Load.window_seconds)-PairedTime)<=double(C.dt)*.5;
+    const double Rate=Continuous?FMath::Max(0.,(Load.kg-PreviousSensorKg)/Load.window_seconds):0.;
+    // A falling grain produces a short load-cell impact. Preserve the fast path near target,
+    // but use a short signed load trend as well during replenishment with ample headroom.
+    constexpr double FilterSeconds=.20;
+    const double FilterGain=1.-std::exp(-Load.window_seconds/FilterSeconds);
+    const double FilteredKg=Continuous?FilteredSensorKg+FilterGain*(Load.kg-FilteredSensorKg):Load.kg;
+    const double FilteredRate=Continuous?FMath::Max(0.,(FilteredKg-FilteredSensorKg)/Load.window_seconds):0.;
+    PairedTime=Now;PreviousSensorKg=Load.kg;FilteredSensorKg=FilteredKg;
+    if(Scope.ResumeIsolated&&Isolated&&AtTarget)StopFlow(true);
+    if(!Closing&&!Holding&&MayClose){
+        const double RemainingGrains=(Goal-Tolerance-PulseStartKg)/GrainKg;
+        const bool LongTrim=HasTrim&&RemainingGrains>32.;
+        const double ForecastRate=LongTrim?FMath::Max(FilteredRate,.5*Rate):Rate;
+        PeakRate=FMath::Max(ForecastRate,PeakRate*FMath::Exp(-Load.window_seconds));
+        // The first cutoff uses only the WH reaction scale, its timestamps and shaft encoder.
+        // For a large bulk dose, passage stops at the hold angle. Reserve that stroke,
+        // the scale windows, flight time, and any larger run-on already measured for this batch.
+        // For a short final pulse or small charge retain the full stroke and raw impact peak.
+        const double StopAngle=RemainingGrains>32.?Aperture.HoldDegrees:0.;
+        const double Lead=FMath::Max(0.,Angle-StopAngle)/90.*C.wh_inlet_valve.travel_seconds
+            +2*Load.window_seconds+.35+(LongTrim?FilterSeconds:0.);
+        const double Reserve=HasTrim?PeakRate*Lead:FMath::Max(PeakRate*Lead,1.25*LargestBulkRunOnKg);
+        const double Base=PulseStartKg;
+        const double Budget=FMath::Max(GrainKg*.5,(Goal-Tolerance-Base)*(HasTrim?.35:.65));
+        const bool SensorCut=Load.kg>Base+Band&&(Load.kg+Reserve>=Goal-Tolerance-Band||
+            Load.kg-Base>=Budget);
+        // A lone grain can settle in the upstream bend at the normal metering aperture.
+        // Only widen for a charge that cannot exceed the recipe even if all of it arrives.
+        const bool WholeCharge=Scope.FullStock||(Scope.Count>0&&Scope.Count==B.InitialCount)||
+            (Scope.Count==0&&B.InitialKg<=Goal+Tolerance);
+        const bool DryBulk=!HasTrim&&Supply.open()&&Load.kg<Band&&
+            FMath::Abs(FMath::RadiansToDegrees(Inlet.angle_rad)-OpeningDegrees)<.15;
+        if(!DryBulk)DryBulkSince=-1;
+        else if(DryBulkSince<0)DryBulkSince=Now;
+        else if(Now-DryBulkSince>=6.){
+            if(!WholeCharge)StopFlow(false);
+            else{
+                const double DryLimit=FMath::Min(FPlantInletAperture::MaxDegrees,FMath::Max(74.,Aperture.BulkDegrees+12.));
+                BulkDegrees=OpeningDegrees=FMath::Min(DryLimit,OpeningDegrees+8.);
+            }
+            DryBulkSince=-1;
+        }
+        if(HasTrim&&PulseOpened<0&&FMath::RadiansToDegrees(Inlet.angle_rad)>=TrimDegrees-.15)PulseOpened=Now;
+        const double Hold=RemainingGrains>96.?1.5:RemainingGrains>32.?.75:.12;
+        const bool ReachedReversal=HasTrim&&TrimReversalDegrees>0.&&Angle>=TrimReversalDegrees;
+        if(SensorCut||ReachedReversal||(HasTrim&&PulseOpened>=0&&Now-PulseOpened>=Hold))StopFlow(false,Reserve);
     }
-    LoadReady=StableSince>=0&&AllArrived&&MatchesTarget&&StableSet==B.WeighingSetRevision&&
-        PairedTime-StableSince>=Criteria.StableSimulationSeconds&&Falling.IsEmpty()&&Inlet.closed()&&!Inlet.tripped&&Isolated;
-    if(!B.DoseFinalized&&!Report.Rejected)Report.AwaitingStability=AllArrived&&MatchesTarget&&!LoadReady;
-    if(Paired||PairedTime<0){
-        Reason=!Paired?TEXT("로드셀·입자 동일 해석 시각 표본 대기"):!Consistent?TEXT("접촉 하중과 WH-101 안정 입자 질량 대조 중"):
-            !AllArrived?TEXT("V102 하류 통과·WH-101 도착 대기"):TEXT("WH-101 로드셀 안정 확인 중");
+    if((Holding||Closing)&&TooMuch){
+        StopFlow(true);
+        Fault=true;Delivered=false;Report.Rejected=true;Report.ArrivedCount=BodyCount;Report.ArrivedKg=BodyKg;
+        Reason=FString::Printf(TEXT("V102 실제 목표 초과 · %d개 / %.6f g · 자동 투입 중단"),BodyCount,BodyKg*1000);return;
     }
-    if(Paired&&(!LastSupplyPa.IsSet()||SupplyPa!=LastSupplyPa.GetValue()||WHPa!=LastWHPa||DrivingPa!=LastDrivingPa)){
-        UE_LOG(LogTemp,Display,TEXT("V102_BOUNDARY capture=%lld source=%d sim=%.9f supply_pa=%.9g wh_pa=%.9g drive_pa=%.9g q=%.12g supported_kg=%.12g falling_ids=[%s] predicted_ids=[%s] predicted_kg=%.12g"),
-            Scope.Capture,I,Now,SupplyPa,WHPa,DrivingPa,Q,Load.kg,*Ids(Falling),*Ids(Expected),ExpectedKg);
-        LastSupplyPa=SupplyPa;LastWHPa=WHPa;LastDrivingPa=DrivingPa;
+    const bool HoldReached=Holding&&FMath::Abs(Angle-OpeningDegrees)<.15&&
+        FMath::Abs(FMath::RadiansToDegrees(double(Inlet.target_rad))-OpeningDegrees)<.01;
+    if(!HoldReached&&!(Closing&&Inlet.closed())){
+        SeatStableSince=-1;PreviousMean=-1;LoadReady=false;
+        if(Holding)Reason=TEXT("V102 계량 대기 각도로 이동 중");
+        else if(Closing)Reason=TEXT("V102 최종 닫힘 · 실제 착좌 대기");
+        else if(HasTrim)Reason=TEXT("V102 미세 투입 중");
+        else Reason=PulseStartKg>0.?TEXT("V102 대량 보충 · 로드셀 증가율 관찰 중"):TEXT("V102 부분 개방 · 로드셀 증가율 관찰 중");
+        return;
     }
-    const int32 CommitCount=Passed.Num()+Expected.Num();
-    const bool ForecastMatches=Scope.FullStock?Passed.Num()==B.InitialCount:Scope.Count>0?CommitCount==Scope.Count:
-        // Only credit supported mass once its actual IDs agree with the tared reading.
-        FMath::Abs(SettledKg+FallingKg+ExpectedKg-Scope.Kg)<=Scope.ToleranceKg+1.e-12;
-    // When every committed ID is already physically below the inlet, seating the
-    // motor cannot trap a target. Vent and wait for a fresh stable load before sealing the dose.
-    const bool AllBelow=Sent.Num()>0&&Passed.Num()==Sent.Num();
-    if(!Closing&&MayClose&&Isolated&&Inlet.open()&&!Inlet.tripped&&Inlet.normal_n==0&&
-        (Consistent||AllBelow)&&Sent.Num()>0&&CommitCount==Sent.Num()&&ForecastMatches){
-        Closing=true;AtRequest=Passed;
-        Report.Inlet.Requested(Now,FMath::RadiansToDegrees(Inlet.angle_rad),Expected.Num(),ExpectedKg);
-        UE_LOG(LogTemp,Display,TEXT("V102_CLOSE capture=%lld source=%d sim=%.9f v101_deg=%.6f v102_deg=%.6f load_kg=%.12g load_s=%.9f load_paired=%d load_agrees=%d all_below=%d supported_ids=[%s] falling_ids=[%s] falling_kg=%.12g passed_ids=[%s] expected_extra_ids=[%s] expected_extra_kg=%.12g supply_pa=%.9g wh_pa=%.9g drive_pa=%.9g q=%.12g"),
-            Scope.Capture,I,Now,FMath::RadiansToDegrees(Supply.angle_rad),FMath::RadiansToDegrees(Inlet.angle_rad),Load.kg,Load.sample_seconds,Paired,Consistent,AllBelow,
-            *Ids(Settled),*Ids(Falling),FallingKg,*Ids(Passed),*Ids(Expected),ExpectedKg,SupplyPa,WHPa,DrivingPa,Q);
+    Reason=Holding?TEXT("V102 부분 닫힘 유지 · 잔여 낙하 및 로드셀 안정 대기"):TEXT("V102 착좌 · 로드셀 안정 대기");
+    // Weigh at a stationary hold angle. The final proof still requires a seated V102 and
+    // complete connector inventory. Any grains falling during that last stroke are rechecked.
+    if(!Continuous||!AllBelowArrived||SeatSet!=B.WeighingSetRevision){
+        SeatStableSince=-1;PreviousMean=-1;LoadReady=false;
+    }
+    SeatSet=B.WeighingSetRevision;
+    if(!AllBelowArrived)return;
+    if(SeatStableSince<0){SeatStableSince=Now;SeatWindow=0;SeatIntegral=0;}
+    SeatIntegral+=Load.kg*Load.window_seconds;SeatWindow+=Load.window_seconds;
+    if(SeatWindow<Criteria.StableSimulationSeconds)return;
+    const double Mean=SeatIntegral/SeatWindow;
+    const bool Stable=PreviousMean>=0&&FMath::Abs(Mean-PreviousMean)<=Band&&FMath::Abs(Mean-BodyKg)<=Band;
+    PreviousMean=Mean;SeatIntegral=0;SeatWindow=0;
+    if(!Stable){LoadReady=false;return;}
+    if(AtTarget){
+        if(Holding){StopFlow(true);Reason=TEXT("계량 목표 도달 · V102 최종 닫힘");return;}
+        Delivered=true;LoadReady=Isolated;
+        Report.AwaitingStability=!LoadReady;
+        Reason=LoadReady?TEXT("칭량 완료 · V101/V102 착좌 확인"):TEXT("칭량 완료 · V101 닫힘 대기");
+    }else if(Holding&&MayClose&&Mean+Band<Goal-Tolerance){
+        // Restart the flow forecast at the verified stationary load. A previous stroke's
+        // delayed impact must not be carried over as inflow in the newly opened stroke.
+        FilteredSensorKg=Mean;
+        const double Headroom=Goal-Tolerance-Mean;
+        if(!HasTrim){
+            LargestBulkRunOnKg=FMath::Max(LargestBulkRunOnKg,Mean-HoldStartKg);
+            // A first conservative hold is a measurement, not a commitment to short trim pulses.
+            // Allow another bulk stroke only with room for the observed run-on and a new dose.
+            const double BulkMargin=FMath::Max3(64.*GrainKg,.25*Goal,1.5*LargestBulkRunOnKg+8.*GrainKg);
+            if(Headroom>BulkMargin&&Mean-PulseStartKg>Band){
+                Holding=false;OpeningDegrees=BulkDegrees;PulseStartKg=Mean;
+                PeakRate=0;SeatStableSince=-1;
+                Reason=TEXT("V102 대량 보충 · 로드셀 증가율 관찰 중");
+                UE_LOG(LogTemp,Display,TEXT("V102_BULK_REFILL capture=%lld source=%d sim=%.4f stable_g=%.6f goal_g=%.6f runon_g=%.6f angle=%.1f"),
+                    Scope.Capture,I,Now,1000*Mean,1000*Goal,1000*LargestBulkRunOnKg,BulkDegrees);
+                return;
+            }
+        }
+        const double Remaining=(Goal-Mean)/GrainKg;
+        const double Limit=Remaining<=32.?FMath::Min(BulkDegrees,Aperture.TrimLimit(Remaining)):BulkDegrees;
+        const double LastPulseGain=Mean-PulseStartKg;
+        if(HasTrim){
+            if(LastPulseGain<GrainKg*.5){
+                const double Increment=FMath::Clamp((Goal-Mean)/GrainKg*.1,.25,3.);
+                // Repeated empty pulses at the safe limit can precede a slug. Hold the seat
+                // instead of opening wider with surplus stock and no upstream mass-flow sensor.
+                const bool AtLimit=TrimDegrees>=Limit-.01&&(TrimReversalDegrees<=0.||TrimReversalDegrees>=Limit-.01);
+                if(AtLimit&&++EmptyLimitPulses>=3){
+                    StopFlow(true);Fault=true;Reason=TEXT("V102 안전 개도에서 연속 3회 보충량 없음 · 부족분 확인 후 공급 정지");return;
+                }
+                TrimDegrees=FMath::Min(Limit,TrimDegrees+Increment);
+            }else{
+                EmptyLimitPulses=0;
+                if(LastPulseGain>(Goal-Mean)*.5)TrimDegrees=FMath::Max(Aperture.MinimumDegrees,TrimDegrees-3.);
+                TrimDegrees=FMath::Min(TrimDegrees,Limit);
+            }
+        }else{
+            TrimDegrees=Aperture.MinimumDegrees;
+        }
+        // At the final few grains the flight time can exceed an entire small stroke.
+        // Reverse on encoder travel as well as load. Widen gradually only after a dry,
+        // settled pulse; a multi-grain arrival shortens the following stroke.
+        if(Headroom<=8.*GrainKg+Band){
+            const double Span=Aperture.MinimumDegrees-Aperture.HoldDegrees;
+            if(TrimReversalDegrees<=0.)
+                TrimReversalDegrees=Aperture.HoldDegrees+.20*FMath::Max(0.,Span);
+            else if(LastPulseGain<.5*GrainKg)
+                TrimReversalDegrees+=.35;
+            else if(LastPulseGain>1.5*GrainKg)
+                TrimReversalDegrees-=.7;
+            TrimReversalDegrees=FMath::Clamp(TrimReversalDegrees,FMath::Min(Aperture.HoldDegrees+.15,TrimDegrees),TrimDegrees);
+        }
+        HasTrim=true;Holding=false;OpeningDegrees=TrimDegrees;PulseStartKg=Mean;PulseOpened=-1;
+        PeakRate=0;SeatStableSince=-1;LoggedSeat=false;
+        UE_LOG(LogTemp,Display,TEXT("V102_TRIM capture=%lld source=%d sim=%.4f stable_g=%.6f goal_g=%.6f angle=%.1f reversal=%.2f"),
+            Scope.Capture,I,Now,1000*Mean,1000*Goal,OpeningDegrees,TrimReversalDegrees);
     }
     if(Paired&&LoadReady&&LastReport<0){LastReport=Now;UE_LOG(LogTemp,Display,TEXT("V102_STABLE capture=%lld source=%d sim=%.9f load_kg=%.12g wh_ids=[%s] wh_kg=%.12g"),
-        Scope.Capture,I,Now,Load.kg,*Ids(Settled),BodyKg);}
+        Scope.Capture,I,Now,Load.kg,*Ids(Body),BodyKg);}
 }

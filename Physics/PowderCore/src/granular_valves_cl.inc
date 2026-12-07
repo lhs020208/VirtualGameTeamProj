@@ -110,7 +110,7 @@ __kernel void valve_drive(__global float4* d,int n,float dt,__global int* error
  for(int stride=64;stride>0;stride/=2){if(lane<stride){loads[lane].xy+=loads[lane+stride].xy;loads[lane].z=fmax(loads[lane].z,loads[lane+stride].z);}barrier(CLK_LOCAL_MEM_FENCE);}
  if(lane)return;if(error[0])return;
  float4 cfg=d[k],s=d[k+1],e=d[k+2],fault=d[k+3],contact=d[k+4],detail=d[k+5];
- float target=d[(int)d[5].x+2*j+1].y>0?1.57079632679f:0.f;
+ float target=d[(int)d[5].x+2*j+1].y*1.57079632679f;
  if(target!=s.z||s.w==0){fault.x=0;fault.y=0;}s.z=target;
  float load=loads[0].x+detail.x,err=target-s.x;float cap=cfg.x*s.w;
  int powered=s.w>0&&fault.y==0&&fabs(err)>.00001f;

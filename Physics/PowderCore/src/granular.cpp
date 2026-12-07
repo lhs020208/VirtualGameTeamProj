@@ -692,7 +692,7 @@ void GranularGPU::update_plant_controls(const std::vector<Grain>& data){
  auto& old=p->c.plant_data;const size_t first=size_t(old[0].z),count=size_t(old[0].w),gate=size_t(old[5].x),gates=size_t(old[5].y);
  require(data[4].x>=0&&data[4].x<=2&&data[4].y==1&&std::isfinite(data[4].z)&&std::isfinite(data[4].w),"invalid pressure control header");
  for(size_t i=0;i<count;++i)require(std::isfinite(data[first+3*i+2].x),"invalid flow control");
- for(size_t i=0;i<gates;++i){auto v=data[gate+2*i+1];require((v.y==0||v.y==1)&&v.z==1,"invalid actuator target");}
+ for(size_t i=0;i<gates;++i){auto v=data[gate+2*i+1];require(valid_plant_valve_target(old[gate+2*i+1].x,v.y)&&v.z==1,"invalid actuator target");}
  p->drain_read();old[4]=data[4];for(size_t i=0;i<count;++i)old[first+3*i+2].x=data[first+3*i+2].x;
  for(size_t i=0;i<gates;++i){old[gate+2*i+1].y=data[gate+2*i+1].y;old[gate+2*i+1].z=1;}
  check(p->api.clEnqueueWriteBuffer(p->queue,p->buffers[15],CL_TRUE,4*sizeof(Grain),sizeof(Grain),&old[4],0,nullptr,nullptr),"pressure header");

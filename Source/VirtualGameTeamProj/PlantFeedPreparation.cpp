@@ -15,6 +15,7 @@ FPlantFeedPreparation::FPlantFeedPreparation(const powder::GranularConfig& C,con
     const auto Gates=powder::plant_supplier_gates(C.plant_data);
     if(Gates.size()!=6||!FMath::IsFinite(Required)||Required<=0||Mass.ParticleMassKg<=0)
     {GeometryError=TEXT("공급 준비 구역 또는 안정 시간 설정을 확인할 수 없습니다.");return;}
+    const auto Inlets=powder::plant_process_inlets(C.plant_data);
     int32 Index=0;
     for(const auto& Route:Routes)if(Route.phase==0)
     {
@@ -47,9 +48,46 @@ FPlantFeedPreparation::FPlantFeedPreparation(const powder::GranularConfig& C,con
             Supply.Bounds+=V-Margin;Supply.Bounds+=V+Margin;Supply.Bounds+=W-Margin;Supply.Bounds+=W+Margin;
         }
         if(!Downstream||Supply.Cells.IsEmpty())GeometryError=TEXT("공급 밸브 아래 연결부를 찾을 수 없습니다.");
+        if(size_t(Index)<=Inlets.size() && !Supply.Cells.IsEmpty()){
+            const auto& G=C.plant_data[Inlets[Index-1]];
+            Supply.InletStation=RouteStation(Supply,FVector3d(G.x,G.y,G.z));
+            double At=0;
+            for(const auto& Cell:Supply.Cells){
+                At+=(Cell.B-Cell.A).Length();
+                if(At+Radius<Supply.InletStation)continue;
+                const FVector3d Margin(2*FMath::Max(Cell.RA,Cell.RB)+2*Radius);
+                Supply.InletAndOutletBounds+=Cell.A-Margin;Supply.InletAndOutletBounds+=Cell.A+Margin;
+                Supply.InletAndOutletBounds+=Cell.B-Margin;Supply.InletAndOutletBounds+=Cell.B+Margin;
+            }
+        }
         Supplies.Add(MoveTemp(Supply));
     }
     if(Index!=6)GeometryError=TEXT("LowPoly 공급 6개 연결부를 모두 확인해야 합니다.");
+}
+
+// Arc length along this branch distinguishes the two sides even on a U-shaped line.
+double FPlantFeedPreparation::RouteStation(const FSupply& Supply,const FVector3d& P)
+{
+    double Distance=0,Best=TNumericLimits<double>::Max(),Station=0;
+    for(const FCell& Cell:Supply.Cells){
+        const FVector3d Axis=Cell.B-Cell.A;
+        const double Length=Axis.Length();
+        const double T=FMath::Clamp(FVector3d::DotProduct(P-Cell.A,Axis)/(Length*Length),0.,1.);
+        const double D=(P-Cell.A-T*Axis).SquaredLength();
+        if(D<Best){Best=D;Station=Distance+T*Length;}
+        Distance+=Length;
+    }
+    return Station;
+}
+
+bool FPlantFeedPreparation::HeldBeforeInlet(int32 Path,const powder::Grain& P,int32 Id)const
+{
+    if(!Supplies.IsValidIndex(Path)||!Supplies[Path].InletClosed||!Tracks.IsValidIndex(Id)||
+       Tracks[Id].Source!=Path||!Tracks[Id].Passed)return false;
+    const double R=ParticleRadii.empty()?Radius:ParticleRadii[Id];
+    const FVector3d Position(P.x,P.y,P.z);
+    const auto& S=Supplies[Path];
+    return S.InletStation>=0&&(!S.InletAndOutletBounds.IsInsideOrOn(Position)||RouteStation(S,Position)+R<=S.InletStation);
 }
 
 bool FPlantFeedPreparation::InSupplier(int32 Supplier,const powder::Grain& P) const
@@ -201,6 +239,10 @@ void FPlantFeedPreparation::TrackPoweredGates(const std::vector<powder::Grain>& 
         (!ParticleRadii.empty() && ParticleRadii.size()!=Count)) return;
     const bool First = TrackTime < 0;
     TrackTime = Time;
+    for(int32 I=0;I<Supplies.Num();++I){
+        const size_t Drive=Supplies.Num()+2+I;
+        Supplies[I].InletClosed=Drive<Valves.size()&&Valves[Drive].closed()&&!Valves[Drive].tripped;
+    }
     Tracks.SetNum(Sources.Num());
     for (int32 Id=0; Id<Sources.Num(); ++Id) {
         FTrack& Track=Tracks[Id];
@@ -349,7 +391,7 @@ bool FPlantFeedPreparation::Evaluate(const std::vector<powder::Grain>& P,double 
     {
         const auto Region=Mass.Classify(P[I]);if(Region==EPlantMassRegion::Invalid)return Fail(TEXT("입자 좌표가 유효하지 않습니다."));
         if(Region==EPlantMassRegion::Weighing){Ids.Add(I);State.WeighingKg+=Mass.ForId(I);}
-        else if(const int32 Path=SupplyPath(P[I],I);Path!=INDEX_NONE){State.SupplyResidualKg+=Mass.ForId(I);++State.SupplyResidualCount;++State.SupplyResidualByPath[Path];}
+        else if(const int32 Path=SupplyPath(P[I],I);Path!=INDEX_NONE&&!HeldBeforeInlet(Path,P[I],I)){State.SupplyResidualKg+=Mass.ForId(I);++State.SupplyResidualCount;++State.SupplyResidualByPath[Path];}
     }
     for (const auto& Track:Tracks) {
         if (Track.State==EPassage::Returned || Track.State==EPassage::Unverified)
@@ -402,7 +444,7 @@ void FPlantFeedPreparation::CountSupplyConnectors(const std::vector<powder::Grai
         const auto& P=Positions[Id];
         if(Mass.Classify(P)==EPlantMassRegion::Invalid)return;
         const int32 Source=SupplyPath(P,int32(Id));
-        if(Source>=0&&Source<6){++CountsAtSource[Source];Weights[Source]+=Mass.ForId(Id);}
+        if(Source>=0&&Source<6&&!HeldBeforeInlet(Source,P,int32(Id))){++CountsAtSource[Source];Weights[Source]+=Mass.ForId(Id);}
     }
     for(int I=0;I<6;++I){Counts[I]=CountsAtSource[I];if(MassKg)MassKg[I]=Weights[I];}
 }

@@ -65,6 +65,7 @@ void FPlantSupplyABatch::Observe(const std::vector<powder::Grain>& P,double Time
                 TCHAR('A'+Label),I,Time);
             return;
         }
+        const bool Held=Preparation.HeldBeforeInlet(Path,P[I],I);
         const bool AtGate=PoweredValves && !Preparation.HasPassageHistory(I) && Preparation.AtSupplyGate(I);
         const bool AtSource=Path==INDEX_NONE&&Region==EPlantMassRegion::Outside&&Downstream==EPlantMixerRegion::Outside&&(AtGate||((!PoweredValves||!Preparation.HasPassageHistory(I))&&Preparation.InSupplier(Label,P[I])));
         if(Sequential.Materials.IsValidIndex(Label)){
@@ -102,7 +103,7 @@ void FPlantSupplyABatch::Observe(const std::vector<powder::Grain>& P,double Time
         }
         if(!IsA[I]||(State.DoseFinalized&&!SelectedDose[I])){
             const bool WasMixer=ExistingMixer.IsValidIndex(I)&&ExistingMixer[I];
-            const bool Process=Path!=INDEX_NONE||Region==EPlantMassRegion::Weighing||Region==EPlantMassRegion::Pipe||Region==EPlantMassRegion::Receiver||Downstream==EPlantMixerRegion::Connector;
+            const bool Process=(Path!=INDEX_NONE&&!Held)||Region==EPlantMassRegion::Weighing||Region==EPlantMassRegion::Pipe||Region==EPlantMassRegion::Receiver||Downstream==EPlantMixerRegion::Connector;
             const bool NewMixer=Downstream==EPlantMixerRegion::Mixer&&!WasMixer&&State.CaptureRevision>0;
             const bool EscapedMixer=WasMixer&&Downstream!=EPlantMixerRegion::Mixer;
             if(Process||NewMixer||EscapedMixer){++State.ForeignCount;
@@ -117,6 +118,7 @@ void FPlantSupplyABatch::Observe(const std::vector<powder::Grain>& P,double Time
         else if(Region==EPlantMassRegion::Receiver){++State.ReceiverCount;Feed.ReceiverKg+=Mass.ForId(I);}
         else if(Downstream==EPlantMixerRegion::Mixer){++State.MixerCount;Feed.MixerKg+=Mass.ForId(I);}
         else if(Downstream==EPlantMixerRegion::Connector){++State.MixerConnectorCount;Feed.ConnectorKg+=Mass.ForId(I);}
+        else if(Held)++State.SourceCount;
         else if(Path==Sequential.ActiveSupplier)++State.ConnectorCount;
         else if(AtSource)++State.SourceCount;
         else ++State.UnknownCount;
@@ -317,8 +319,14 @@ bool FPlantSupplyABatch::FinalizeDose(const std::vector<powder::Grain>& P,double
   if (Preparation.Passage(Id)==FPlantFeedPreparation::EPassage::Observing) {
    RejectDose(Revision,TEXT("공급 밸브 통과 여부 관찰 중 · 최종 계량 보류"));return false;
   }
+ TArray<int32> Admitted;
+ for(int32 Id:ClosedPassedIds){
+  if(Id<0||size_t(Id)>=P.size()){RejectDose(Revision,TEXT("계량 입자 위치 미확인"));return false;}
+  const auto& Pos=P[Id];
+  if(!Preparation.HeldBeforeInlet(Preparation.SupplyPath(Pos,Id),Pos,Id))Admitted.Add(Id);
+ }
  if(!State.Valid||CaptureRevision<=0||State.CaptureRevision!=CaptureRevision||Revision<=0||State.DoseFinalized||State.UnknownCount||
-    (PoweredValves&&(State.SupplyClosedRevision<=0||WeighingIds!=ClosedPassedIds))||
+    (PoweredValves&&(State.SupplyClosedRevision<=0||WeighingIds!=Admitted))||
     State.ConnectorCount||State.PipeCount||State.ReceiverCount||State.MixerCount||State.MixerConnectorCount||State.WeighingCount<=0||
     State.SourceCount+State.WeighingCount!=State.TotalCount||State.WeighingStableSeconds<Criteria.StableSimulationSeconds||!Why.IsEmpty()){
   RejectDose(Revision,TEXT("최종 계량의 배치·공급 잔류·동일 입자 안정 조건 미확인: ")+Why);return false;}

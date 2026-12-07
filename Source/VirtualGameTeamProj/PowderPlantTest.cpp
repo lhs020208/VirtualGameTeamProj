@@ -148,6 +148,9 @@ struct FPlantRuntime {
     int HopperGate=powder::plant_weighing_gate(C.plant_data),ReceiverGate=powder::plant_receiver_gate(C.plant_data);bool OpenHopper=false,PreviousHopper=false,OpenReceiver=false,PreviousReceiver=false;
     const auto Inlets=powder::plant_process_inlets(C.plant_data);
     if(!Inlets.empty()&&(!Regulated||!C.plant_powered_valves))throw std::invalid_argument("V102 requires regulated flow and powered valve feedback");
+    FPlantInletAperture Apertures[6];
+    for(int32 I=0;I<6&&size_t(I)<Inlets.size();++I)
+     Apertures[I]=FPlantInletAperture::ForSupplier(C,I,Inlets[I]);
     uint32 AppliedInletTargets=0;
     uint32 ClosureGuardMask=0;
     uint32 Open=0,PreviousRequest=0,All=Gates.size()==32?~uint32(0):(uint32(1)<<Gates.size())-1;
@@ -248,7 +251,7 @@ struct FPlantRuntime {
          Mailbox.RecoveryRevision==Control.RecoveryRevision&&InletDose.Current(Mailbox.InletDose.Capture,Mailbox.InletDose.Supplier);
      Published.InletDoseCapture=CurrentInlet?Control.InletDose.Capture:0;
      Published.InletDoseSupplier=CurrentInlet?Control.InletDose.Supplier:INDEX_NONE;
-     Published.InletCloseRequested=CurrentInlet&&InletDose.Closing;Published.InletLoadReady=CurrentInlet&&InletDose.LoadReady;
+     Published.InletCloseRequested=CurrentInlet&&(InletDose.Closing||InletDose.Fault);Published.InletLoadReady=CurrentInlet&&InletDose.LoadReady;
      Published.InletDoseFault=CurrentInlet&&InletDose.Fault;Published.InletDoseReason=CurrentInlet?InletDose.Reason:FString();
      Published.Recovery=Batch.Recovery;
      Published.MixerMassKg=0;
@@ -277,7 +280,7 @@ struct FPlantRuntime {
      Published.RequestedInlets=AppliedInletTargets;
      Published.ClosureGuardMask=ClosureGuardMask;
      Published.ValveActuators.Empty();
-     for(const auto& V:ValveStates){FPlantValveActuatorSnapshot A;A.AngleDegrees=FMath::RadiansToDegrees(V.angle_rad);A.AngularSpeedDegrees=FMath::RadiansToDegrees(V.omega_rad_s);A.MotorTorqueNm=V.motor_nm;A.ContactTorqueNm=V.contact_nm;A.NormalLoadN=V.normal_n;A.ElectricalWatts=V.electrical_w;A.EnergyJoules=V.energy_j;A.Voltage=V.voltage;A.Closed=V.closed();A.Open=V.open();A.Tripped=V.tripped;Published.ValveActuators.Add(A);}
+     for(const auto& V:ValveStates){FPlantValveActuatorSnapshot A;A.TargetAngleDegrees=FMath::RadiansToDegrees(V.target_rad);A.AngleDegrees=FMath::RadiansToDegrees(V.angle_rad);A.AngularSpeedDegrees=FMath::RadiansToDegrees(V.omega_rad_s);A.MotorTorqueNm=V.motor_nm;A.ContactTorqueNm=V.contact_nm;A.NormalLoadN=V.normal_n;A.ElectricalWatts=V.electrical_w;A.EnergyJoules=V.energy_j;A.Voltage=V.voltage;A.Closed=V.closed();A.Open=V.open();A.Tripped=V.tripped;Published.ValveActuators.Add(A);}
      if(C.plant_powered_valves){Published.AppliedSupplierMask=0;for(size_t I=0;I<Gates.size();++I)if(!ValveStates[I].closed())Published.AppliedSupplierMask|=1<<I;Published.AppliedHopperOpen=!ValveStates[Gates.size()].closed();Published.AppliedReceiverOpen=!ValveStates[Gates.size()+1].closed();}
 
      Published.MixRun=Control.AutomaticMixClock&&Control.MixerEnabled?AuthorizedMixerRevision:0;
@@ -310,14 +313,26 @@ struct FPlantRuntime {
     while(!Quit){
      {std::lock_guard<std::mutex>L(Mutex);Control=Mailbox;}
      UseConfirmedSpeed();
-     InletDose.Sync(Control.InletDose,Control.ObservationConnection,Control.RecoveryRevision);
+     const auto& MeterTarget=Control.InletDose;
+     const bool HasMeter=MeterTarget.Capture>0&&MeterTarget.Supplier>=0&&MeterTarget.Supplier<6;
+     const double GrainKg=HasMeter?Telemetry.ForSource(MeterTarget.Supplier):0.;
+     const double TargetGrains=MeterTarget.Count>0?MeterTarget.Count:GrainKg>0?MeterTarget.Kg/GrainKg:0.;
+     InletDose.Sync(MeterTarget,Control.ObservationConnection,Control.RecoveryRevision,
+         HasMeter?Apertures[MeterTarget.Supplier]:FPlantInletAperture{},TargetGrains,Batch.Snapshot().InitialCount);
      const auto EffectiveInlets=[&](const FPlantControlTargets& Targets){
       uint32 Bits=Targets.ProcessInletTargets;
-      if(!Batch.Snapshot().DoseFinalized&&InletDose.Closing&&InletDose.Current(Targets.InletDose.Capture,Targets.InletDose.Supplier))
+      if(!Batch.Snapshot().DoseFinalized&&(InletDose.Closing||InletDose.Fault)&&InletDose.Current(Targets.InletDose.Capture,Targets.InletDose.Supplier))
        Bits&=~(1u<<Targets.InletDose.Supplier);
       return Bits;
      };
+     const uint32 RequestedInlets=Control.ProcessInletTargets;
      Control.ProcessInletTargets=EffectiveInlets(Control);
+     const auto InletFraction=[&](int32 I)->float{
+      if(!(Control.ProcessInletTargets&(1u<<I)))return 0.f;
+      return InletDose.Current(Control.InletDose.Capture,I)?float(InletDose.OpeningDegrees/90.):1.f;
+     };
+     bool InletStrokeChanged=false;
+     for(size_t I=0;I<Inlets.size();++I)InletStrokeChanged|=C.plant_data[Inlets[I]+1].y!=InletFraction(int32(I));
      if(Control.RecoveryRevision==0)Batch.RecoveryRevoked();
      if(Control.RecoveryRevision>0&&Control.RecoveryRevision>FMath::Max(Batch.Recovery.AcceptedRevision,Batch.Recovery.RejectedRevision)){
       auto Current=ReadParticles();std::lock_guard<std::mutex>L(Mutex);
@@ -473,7 +488,7 @@ struct FPlantRuntime {
       const size_t Drive=Gates.size()+2+size_t(FMath::Max(0,Inlet));
       const bool InletReady=!HasControlledInlet||(Inlet>=0&&size_t(Inlet)<Inlets.size()&&Drive<ValveStates.size()&&
        (Control.ProcessInletTargets&(1u<<Inlet))&&(AppliedInletTargets&(1u<<Inlet))&&
-       (FeedInlet?OpeningOrOpen(Drive):ValveStates[Drive].open()&&!ValveStates[Drive].tripped));
+       (FeedInlet?OpeningOrOpen(Drive):!ValveStates[Drive].tripped&&(ValveStates[Drive].open()||(Feeding&&InletDose.Current(Control.InletDose.Capture,Inlet)&&ValveStates[Drive].target_rad>0&&std::abs(ValveStates[Drive].angle_rad-ValveStates[Drive].target_rad)<.0026f))));
       const bool Admit=Control.TransferPressureRevision>RejectedTransferPressure&&Control.Running&&BatchMatches&&Healthy&&InletReady&&!OpenReceiver&&!Control.ReceiverOpen&&!PhysicalReceiverOpen()&&
        (!Feeding||!PhysicalHopperOpen())&&
        !DesiredPurge.enabled&&FPlatformTime::Seconds()<=Control.TransferPressureDeadline&&(Feeding?(Control.PressureAtFeedInlet?FeedInlet:FeedOpen):Transferring);
@@ -494,7 +509,7 @@ struct FPlantRuntime {
       }
       UE_LOG(LogTemp,Display,TEXT("A_CLOSE_REQUEST_WORKER revision=%lld time=%.9f weighing_kg=%.12g connector_kg=%.12g passed_kg=%.12g"),Control.Revision,GPU.time(),B.CloseRequestedWeighingKg,B.CloseRequestedConnectorKg,B.CloseRequestedPassedKg);
      }
-     if(RefreshReceiverAir||Control.ProcessInletTargets!=AppliedInletTargets||PurgeChanged||PressureChanged||Request!=PreviousRequest||(!Preparing&&WantHopper!=PreviousHopper)||(Preparing&&Control.WeighingOpenRevision!=LastPreparationRevision)||WantReceiver!=PreviousReceiver||((Preparing||Open!=Request||OpenHopper!=WantHopper||OpenReceiver!=WantReceiver)&&std::chrono::duration<double>(Begin-LastControl).count()>.1)){
+     if(InletStrokeChanged||RefreshReceiverAir||Control.ProcessInletTargets!=AppliedInletTargets||PurgeChanged||PressureChanged||Request!=PreviousRequest||(!Preparing&&WantHopper!=PreviousHopper)||(Preparing&&Control.WeighingOpenRevision!=LastPreparationRevision)||WantReceiver!=PreviousReceiver||((Preparing||Open!=Request||OpenHopper!=WantHopper||OpenReceiver!=WantReceiver)&&std::chrono::duration<double>(Begin-LastControl).count()>.1)){
       std::vector<powder::Grain> BeforePreparedOpen;
       bool ResumingStroke=false;
       double CapturedBaselineTime=GPU.time();
@@ -565,8 +580,8 @@ struct FPlantRuntime {
        if(Clear)NextOpen&=~(uint32(1)<<i);
       }}
       if(C.plant_powered_valves){NextOpen=Request;NextHopper=WantHopper;NextReceiver=WantReceiver;}
-      if(RefreshReceiverAir||Control.ProcessInletTargets!=AppliedInletTargets||PurgeChanged||NextOpen!=Open||Request!=PreviousRequest||PressureChanged||NextHopper!=OpenHopper||WantHopper!=PreviousHopper||NextReceiver!=OpenReceiver||WantReceiver!=PreviousReceiver){
-       if((InletDose.Closing&&Control.ProcessInletTargets!=AppliedInletTargets)||(Control.ProcessInletTargets&~AppliedInletTargets)||(NextOpen&~Open)||(!OpenHopper&&NextHopper)||(!OpenReceiver&&NextReceiver)){
+      if(InletStrokeChanged||RefreshReceiverAir||Control.ProcessInletTargets!=AppliedInletTargets||PurgeChanged||NextOpen!=Open||Request!=PreviousRequest||PressureChanged||NextHopper!=OpenHopper||WantHopper!=PreviousHopper||NextReceiver!=OpenReceiver||WantReceiver!=PreviousReceiver){
+       if((InletStrokeChanged&&Control.Running)||(InletDose.Closing&&Control.Running&&Control.ProcessInletTargets!=AppliedInletTargets)||(Control.ProcessInletTargets&~AppliedInletTargets)||(NextOpen&~Open)||(!OpenHopper&&NextHopper)||(!OpenReceiver&&NextReceiver)){
         if(!OpeningCommit.owns_lock())OpeningCommit.lock();
         if(Quit||!Mailbox.Running||Mailbox.Revision!=Control.Revision||EffectiveInlets(Mailbox)!=Control.ProcessInletTargets||
            Mailbox.ObservationConnection!=Control.ObservationConnection)continue;
@@ -605,7 +620,7 @@ struct FPlantRuntime {
        }
        else {powder::plant_set_manual_valves(C.plant_data,Routes,D,NextOpen,Request,NextHopper,WantHopper);powder::plant_set_receiver_valve(C.plant_data,NextReceiver);}
        for(size_t I=0;I<Inlets.size();++I){
-        auto& Target=C.plant_data[Inlets[I]+1];Target.y=(Control.ProcessInletTargets&(1u<<I))?1.f:0.f;Target.z=1;
+        auto& Target=C.plant_data[Inlets[I]+1];Target.y=InletFraction(int32(I));Target.z=1;
        }
        if(C.plant_powered_valves)GPU.update_plant_controls(C.plant_data);else GPU.update_plant_field(C.plant_data);
        if(InletDose.Closing&&Control.InletDose.Supplier>=0&&
@@ -734,8 +749,8 @@ struct FPlantRuntime {
       FPlantFeedPreparation::FClosingForecast Forecast;
       if(C.plant_powered_valves){
        const int32 Supplier=DoseCutoff.State.Supplier;
-       const auto& Drive=C.plant_data[Gates[Supplier]].w>.06f?C.large_valve:C.small_valve;
-       Forecast=Preparation.ForecastClosing(Supplier,DoseVelocity,ValveStates[Supplier],Drive,C.dt);
+       const auto& Drive=C.valve_drive_at(Gates[Supplier]);
+       if(!InletDose.Current(Batch.Snapshot().CaptureRevision,Supplier))Forecast=Preparation.ForecastClosing(Supplier,DoseVelocity,ValveStates[Supplier],Drive,C.dt);
       }else ObserveBrake(DosePoints,DoseVelocity,GPU.time(),DoseCutoff.State.Supplier);
       // Linearize the one-shot decision against stop/reset/detach mailbox updates. No actor/UI calls here.
       std::lock_guard<std::mutex> Commit(Mutex);
@@ -746,19 +761,20 @@ struct FPlantRuntime {
         const int32 I=Batch.ActiveSupplier();
         const auto& Valve=ValveStates[I];
         if(Valve.tripped)DoseCutoff.Fault(TEXT("공급 전동 밸브 과부하 · 닫힘 미확인"));
-        else if(!Forecast.Valid)DoseCutoff.Fault(TEXT("공급 밸브 닫기 예측의 위치·속도·구동 상태 미확인"));
+        else if(!InletDose.Current(B.CaptureRevision,I)&&!Forecast.Valid)DoseCutoff.Fault(TEXT("공급 밸브 닫기 예측의 위치·속도·구동 상태 미확인"));
         else if(!B.Valid||B.UnknownCount||B.ForeignCount||!Batch.Recovery.ForeignIds.IsEmpty()||
                 !ValveStates[Gates.size()].closed()||ValveStates[Gates.size()].tripped)
          DoseCutoff.Fault(TEXT("공급원·통과 입자 또는 칭량 출구 닫힘 미확인"));
         else {
          const auto& PassedIds=Batch.Recovery.Materials[I].PassedIds;
          const int32 Passed=PassedIds.Num();double PassedKg=0;
-         for(int32 Id:PassedIds)PassedKg+=Telemetry.ForId(Id);
          TOptional<bool> CountCutoff;
          if(InletDose.Current(B.CaptureRevision,I)){
-          const int32 Goal=Control.InletDose.FullStock?B.InitialCount:Control.InletDose.Count;
-          if(Goal>0)CountCutoff=Goal==B.InitialCount?Passed>=Goal:Passed+Forecast.Count>=Goal;
-         }
+          CountCutoff=InletDose.Delivered;
+          PassedKg=B.WeighingCount*Telemetry.ForSource(I);
+          Forecast={}; // V101 is transport isolation. Only WH delivery releases it.
+          if(InletDose.Fault)DoseCutoff.Fault(*InletDose.Reason);
+         }else for(int32 Id:PassedIds)PassedKg+=Telemetry.ForId(Id);
          DoseTriggered=DoseCutoff.ObserveMotor(PassedKg,Forecast.Kg,B.InventorySourceCount,GPU.time(),FPlatformTime::Seconds(),Published.Sequence+1,CountCutoff);
          if(DoseTriggered)Batch.WeighingReport().Outlet.Requested(GPU.time(),FMath::RadiansToDegrees(Valve.angle_rad),Forecast.Count,Forecast.Kg);
          if(DoseTriggered)UE_LOG(LogTemp,Display,TEXT("V101_CLOSE capture=%lld source=%d sim=%.9f v101_deg=%.6f v102_deg=%.6f load_kg=%.12g load_s=%.9f passed_ids=[%s] passed_kg=%.12g expected_extra_kg=%.12g expected_count=%d predicted_ids=[%s] wh_count=%d connector_count=%d supply_pa=%.9g wh_pa=%.9g"),
@@ -783,19 +799,17 @@ struct FPlantRuntime {
      const auto& Target=Control.InletDose;
      if(PurgeSupported&&C.plant_powered_valves&&C.count&&Target.Capture>0&&Target.Supplier>=0&&size_t(Target.Supplier)<Inlets.size()&&
         Target.Supplier<6&&InletDose.Current(Batch.Snapshot().CaptureRevision,Batch.ActiveSupplier())&&!Batch.Snapshot().DoseFinalized&&
-        (DoseObserved||Batch.Snapshot().SupplyCloseRequestedRevision>0||InletDose.Closing||Control.RecoveryRevision>0)){
+        (DoseObserved||Batch.Snapshot().SupplyCloseRequestedRevision>0||InletDose.Holding||InletDose.Closing||Control.RecoveryRevision>0)){
       const int I=Target.Supplier;
       if(!DoseObserved){DosePoints=ReadParticles();DoseVelocity=GPU.velocity_snapshot();Batch.Observe(DosePoints,GPU.time());DoseObserved=true;}
-      const auto& Path=PurgePaths[I];
-      const int Cell=Routes[Path.route].cells[Path.first_cell];
-      const bool Before=InletDose.Closing,Failed=InletDose.Fault;
+      const double Before=InletDose.OpeningDegrees;const bool Failed=InletDose.Fault,WasClosing=InletDose.Closing;
       const bool Safe=Control.Running&&!Control.WeighingOpen&&ValveStates[Gates.size()].closed()&&
-          !ValveStates[Gates.size()].tripped&&(AppliedInletTargets&(1u<<I))&&!(Open&(1u<<I));
-      InletDose.Observe(C,Inlets[I],C.plant_data[Cell+2].x,PressureState,ValveStates[I],ValveStates[Gates.size()+2+I],
-          LoadCell,GPU.time(),Batch,Telemetry,Preparation,TransferSettings,DosePoints,DoseVelocity,Safe,DoseTriggered);
+          !ValveStates[Gates.size()].tripped&&(RequestedInlets&(1u<<I))&&(Open&(1u<<I));
+      InletDose.Observe(C,Inlets[I],ValveStates[I],ValveStates[Gates.size()+2+I],
+          LoadCell,GPU.time(),Batch,Telemetry,Preparation,TransferSettings,DosePoints,Safe,DoseTriggered);
       // Only the effective target on the next mailbox read can apply this decision.
       // Stop, disconnect and explicit recovery invalidate its scope before the upload.
-      DoseTriggered|=Before!=InletDose.Closing||Failed!=InletDose.Fault;
+      DoseTriggered|=Before!=InletDose.OpeningDegrees||Failed!=InletDose.Fault||WasClosing!=InletDose.Closing;
      }
      // Equipment-only mode advances real drive dynamics at wall-clock 1x; never dispatch particles.
      if(C.count==0){EmptyDeadline+=std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(16*double(C.dt)));std::this_thread::sleep_until(EmptyDeadline);}
@@ -888,6 +902,8 @@ void APowderPlantTest::ResetSimulation(){if(DemoRealtime){ResetDemoSimulation();
   double Diameter=Mesh->GetBounds().BoxExtent.GetMax()*2;for(size_t Id=0;Id<P.size();++Id){const auto& A=P[Id];Groups[int(A.w)]->AddInstance(FTransform(FQuat::Identity,FVector(A.x,-A.y,A.z)*100,FVector((200.*LoadedRadiiM[Id])/Diameter)));}
   Stage=FString::Printf(TEXT("Initial charge: %d particles"),ParticleCount);if(HasActorBegunPlay()){powder::GranularConfig C;C.backend=static_cast<powder::GranularBackend>(ComputeBackend);C.cuda_ptx_file=TCHAR_TO_UTF8(*FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("SourceAssets/PowderCUDA/plant_sm89.ptx")));C.plant=true;C.plant_threaded=true;C.kernel_optimize=true;C.plant_data=powder::read_plant_data(TCHAR_TO_UTF8(*(Root/TEXT("runtime.plant"))));RotorPivotCm=FVector(C.plant_data[1].x,-C.plant_data[1].y,C.plant_data[1].z)*100;C.plant_wall_mode=(C.plant_data[10].x==2&&C.plant_data[13].z>0&&C.plant_data[13].w>0)?(P.size()>=3000?5u:3u):0u;if(int(C.plant_data[11].x)!=SectionTest)throw std::runtime_error("section mode/data mismatch");if(C.backend!=powder::GranularBackend::OpenCL&&C.plant_wall_mode==3)C.plant_wall_mode=5;C.plant_powered_mixer=PoweredMixer;C.mixer_drive.input_w=MixerInputPowerW;C.mixer_drive.torque_nm=MixerMaxTorqueNm;C.mixer_drive.inertia_kg_m2=MixerInertiaKgM2;C.mixer_drive.efficiency=MixerDriveEfficiency;C.mixer_drive.supply_fraction=MixerPowerFraction;C.mixer_drive.ramp_seconds=MixerRampSeconds;C.mixer_drive.brake_nm=MixerBrakeTorqueNm;C.mixer_drive.trip_seconds=MixerTripSeconds;C.plant_powered_valves=PoweredValves&&C.backend==powder::GranularBackend::OpenCL;C.small_valve.torque_nm=SmallValveTorqueNm;C.small_valve.holding_nm=SmallValveTorqueNm;C.large_valve.torque_nm=LargeValveTorqueNm;C.large_valve.holding_nm=LargeValveTorqueNm;C.small_valve.electrical_w=SmallValveElectricalW;C.large_valve.electrical_w=LargeValveElectricalW;C.small_valve.travel_seconds=SmallValveTravelSeconds;C.large_valve.travel_seconds=LargeValveTravelSeconds;C.small_valve.supply_fraction=C.large_valve.supply_fraction=ValvePowerFraction;
   ConfigureFixedMixerObstacles(GetWorld(),C);
+  C.dedicated_supply_drive=true; C.supply_drive=C.small_valve;
+  C.supply_drive.electrical_w*=2; C.supply_drive.travel_seconds*=.5f;
   C.wh_inlet_valve.torque_nm=C.wh_inlet_valve.holding_nm=WHInletTorqueNm;
   C.wh_inlet_valve.travel_seconds=WHInletTravelSeconds;
   C.wh_inlet_valve.supply_fraction=C.rh_inlet_valve.supply_fraction=ValvePowerFraction;
@@ -1186,7 +1202,7 @@ bool APowderPlantTest::SetProcessInlet(int32 Index,bool Open,int64 Epoch,int64& 
 {
  if(!ValidateControl(Epoch,Reason))return false;
  if(!GetSimulationSnapshot().HasInlet(Index)){Reason=TEXT("선택한 입구 구동기 위치 미확인");return false;}
- if(Open&&Meter.Capture>0&&Meter.Supplier==Index)ControlTargets.InletDose=Meter;
+ if(Open&&Index<6&&(Meter.Capture==0||Meter.Supplier==Index))ControlTargets.InletDose=Meter;
  const uint32 Bit=uint32(1)<<Index;
  if(Open)ControlTargets.ProcessInletTargets|=Bit;
  else ControlTargets.ProcessInletTargets&=~Bit;
@@ -1203,7 +1219,7 @@ bool APowderPlantTest::SetSupplierValve(int32 Index,bool Open,int64 Epoch,int64&
  const bool Dose=Open&&BatchRevision>0;
  if(Dose){
   const auto S=GetSimulationSnapshot();
-  if(S.InletCount&&(!S.HasInlet(Index)||!S.ValveActuators[S.RequestedSuppliers.Num()+2+Index].Open||
+  if(S.InletCount&&(!S.HasInlet(Index)||!S.IsInletOpen(Index)||
       S.ValveActuators[S.RequestedSuppliers.Num()+2+Index].Tripped||!(ControlTargets.ProcessInletTargets&(1u<<Index)))){
    Reason=TEXT("선택한 WH-101 입구의 실제 열림 확인 필요");return false;
   }

@@ -369,6 +369,7 @@ USTRUCT(BlueprintType)
 struct FPlantValveActuatorSnapshot {
  GENERATED_BODY()
  UPROPERTY(BlueprintReadOnly) double AngleDegrees=0;
+ UPROPERTY(BlueprintReadOnly) double TargetAngleDegrees=0;
  UPROPERTY(BlueprintReadOnly) double AngularSpeedDegrees=0;
  UPROPERTY(BlueprintReadOnly) double MotorTorqueNm=0;
  UPROPERTY(BlueprintReadOnly) double ContactTorqueNm=0;
@@ -435,7 +436,9 @@ struct FPlantSimulationSnapshot
     {
         if(!HasInlet(Index)||!(RequestedInlets&(1u<<Index)))return false;
         const auto& Valve=ValveActuators[RequestedSuppliers.Num()+2+Index];
-        return Valve.Open&&!Valve.Tripped;
+        const bool Metered=Index<6 && InletDoseCapture>0 && InletDoseCapture==SupplyABatch.CaptureRevision && InletDoseSupplier==Index;
+        return !Valve.Tripped && (Valve.Open || (Metered && Valve.TargetAngleDegrees>0 &&
+            FMath::Abs(Valve.AngleDegrees-Valve.TargetAngleDegrees)<0.15));
     }
     bool HasInlet(int32 Index)const{return Index>=0&&Index<InletCount&&ValveActuators.IsValidIndex(RequestedSuppliers.Num()+2+Index);}
     UPROPERTY(BlueprintReadOnly) int32 AppliedSupplierMask = 0;
@@ -607,4 +610,7 @@ inline bool PlantMeteredClosing(const FPlantSimulationSnapshot& S,int32 I)
  return I>=0&&I<6&&S.ValveActuators.IsValidIndex(I)&&Cut.Valid&&Cut.Triggered&&!Cut.Cancelled&&Cut.Epoch==S.Epoch&&Cut.Supplier==I&&
         !S.ValveActuators[I].Closed&&!S.ValveActuators[I].Tripped&&S.ValveActuators[I].AngularSpeedDegrees<0;
 }
-inline FString PlantValveStatus(const FPlantValveActuatorSnapshot& A){return A.Tripped?TEXT("과부하 정지"):A.Closed?TEXT("닫힘"):A.Open?TEXT("열림"):FString::Printf(TEXT("회전 중 %.1f°"),A.AngleDegrees);}
+inline bool PlantValveAtPartialTarget(const FPlantValveActuatorSnapshot& V){
+ return !V.Tripped&&V.TargetAngleDegrees>0&&V.TargetAngleDegrees<89.9&&FMath::Abs(V.AngleDegrees-V.TargetAngleDegrees)<.15;
+}
+inline FString PlantValveStatus(const FPlantValveActuatorSnapshot& A){return A.Tripped?TEXT("과부하 정지"):A.Closed?TEXT("닫힘"):A.Open?TEXT("열림"):PlantValveAtPartialTarget(A)?FString::Printf(TEXT("부분 개방 %.1f°"),A.AngleDegrees):FString::Printf(TEXT("회전 중 %.1f°"),A.AngleDegrees);}

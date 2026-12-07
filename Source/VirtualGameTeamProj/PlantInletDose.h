@@ -3,29 +3,45 @@
 #include "PlantSupplyABatch.h"
 #include "powder/plant_pressure.hpp"
 
-// Observer owned by the solver thread. Only the returned close decision can change a drive target.
+struct FPlantInletAperture
+{
+    static constexpr double MaxDegrees=89.8;
+    double DiameterMm=0, MaxGapMm=0;
+    double HoldDegrees=0, MinimumDegrees=0, BulkDegrees=0;
+    static FPlantInletAperture ForSupplier(const powder::GranularConfig& Config, int32 Supplier, int32 InletGate);
+    double TrimLimit(double RemainingGrains) const;
+};
+
+// Solver-thread controller for the inlet drive. The separate V101 cutoff consumes Delivered.
 class FPlantInletDose
 {
 public:
-    void Sync(const FPlantInletDoseTarget& Target, int64 Connection, int64 RecoveryTicket);
-    void Observe(const powder::GranularConfig& Config, int Gate, double Flow,
-        const powder::PlantPressureState& Pressure, const powder::PlantActuatorState& Supply,
+    void Sync(const FPlantInletDoseTarget& Target, int64 Connection, int64 RecoveryTicket,
+        const FPlantInletAperture& Aperture, double TargetGrains, int32 InitialCount);
+    void Observe(const powder::GranularConfig& Config, int Gate,
+        const powder::PlantActuatorState& Supply,
         const powder::PlantActuatorState& Inlet, const powder::PlantWeighingLoad& Load, double Time,
         FPlantSupplyABatch& Batch, const FPlantTransferTelemetry& Mass,
         const FPlantFeedPreparation& Preparation, const FPlantTransferSettings& Criteria,
-        const std::vector<powder::Grain>& Points, const std::vector<powder::Grain>& Velocities, bool MayClose, bool TraceSupplyClose=false);
+        const std::vector<powder::Grain>& Points, bool MayClose, bool TraceSupplyClose=false);
     bool Current(int64 Capture,int32 Supplier) const {return Capture>0&&Scope.Capture==Capture&&Scope.Supplier==Supplier;}
-    bool Closing=false, Fault=false, LoadReady=false;
+    double BulkDegrees=0;
+    double OpeningDegrees=BulkDegrees;
+    bool Holding=false, Closing=false, Fault=false, Delivered=false, LoadReady=false;
     double PairedTime=-1;
     FString Reason;
 private:
-    struct FResidence { FVector3d Anchor; double Since; };
-    TMap<int32,FResidence> Residence;
     TArray<int32> AtRequest, PreviousPassed;
     FPlantInletDoseTarget Scope;
-    int64 ConnectionId=0, Ticket=0, StableSet=-1;
-    double ArmedSeconds=-1, StableSince=-1, LastLoad=0, LastReport=-1;
-    TOptional<double> LastSupplyPa;
-    double LastWHPa=0,LastDrivingPa=0;
-    bool LoggedSeat=false;
+    FPlantInletAperture Aperture;
+    int64 ConnectionId=0, Ticket=0;
+    double ArmedSeconds=-1, LastReport=-1;
+    bool LoggedSeat=false, HasTrim=false;
+    double HoldStartKg=0, LargestBulkRunOnKg=0;
+    double TrimReversalDegrees=0;
+    int32 EmptyLimitPulses=0;
+    double PreviousSensorKg=0, FilteredSensorKg=0, PeakRate=0, SeatStableSince=-1, SeatIntegral=0, SeatWindow=0, PreviousMean=-1;
+    int64 SeatSet=-1;
+    double DryBulkSince=-1;
+    double PulseStartKg=0, PulseOpened=-1, TrimDegrees=18;
 };

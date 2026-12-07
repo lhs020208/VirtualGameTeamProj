@@ -9,7 +9,7 @@ namespace powder {
 class EmptyPlantDrive {
  GranularConfig config;
  std::vector<int> gate_records;
- std::vector<bool> targets;
+ std::vector<float> targets;
  double reference=0;
 public:
  std::vector<PlantActuatorState> valves;
@@ -30,11 +30,11 @@ public:
   for(size_t i=0;i<valves.size();++i){auto c=config.valve_drive_at(gate_records[i]-1);valves[i].power_fraction=c.supply_fraction;valves[i].voltage=c.voltage;}
   std::fill(targets.begin(),targets.end(),false);
  }
- void controls(const std::vector<Grain>& d){for(size_t i=0;i<targets.size();++i)targets[i]=d.at(gate_records[i]).y>0;}
+ void controls(const std::vector<Grain>& d){for(size_t i=0;i<targets.size();++i)targets[i]=d.at(gate_records[i]).y;}
  void advance(double dt,double rpm){
   constexpr double halfpi=1.5707963267948966;
   for(size_t j=0;j<valves.size();++j){auto& s=valves[j];const auto c=config.valve_drive_at(gate_records[j]-1);
-   const double target=targets[j]?halfpi:0;
+   const double target=targets[j]*halfpi;
    if(std::abs(target-s.target_rad)>1.e-6||s.power_fraction==0){s.stalled_seconds=0;s.tripped=false;}s.target_rad=float(target);
    double err=target-s.angle_rad,rate=halfpi/c.travel_seconds,load=c.external_torque_nm,cap=c.torque_nm*s.power_fraction;
    bool powered=s.power_fraction>0&&!s.tripped&&std::abs(err)>.00001;

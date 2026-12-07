@@ -130,7 +130,7 @@ FString ValveCaption(const FProcessEquipmentSnapshot& S)
     if (!S.HasValveActuator)
         return S.ValveAppliedOpen.Validity!=EPlantValueValidity::Valid?TEXT("미확인"):S.ValveAppliedOpen.Value!=0?TEXT("열림"):TEXT("닫힘");
     const auto& V=S.ValveActuator;
-    if (V.Tripped || V.Open || V.Closed) return PlantValveStatus(V);
+    if (V.Tripped || V.Open || V.Closed || PlantValveAtPartialTarget(V)) return PlantValveStatus(V);
     const TCHAR* Motion=V.AngularSpeedDegrees<0?(S.MeteredClosing?TEXT("계량을 위해 닫는 중"):TEXT("닫는 중")):
         V.AngularSpeedDegrees>0?TEXT("여는 중"):TEXT("중간 위치");
     return FString::Printf(TEXT("%s %.1f°"),Motion,V.AngleDegrees);

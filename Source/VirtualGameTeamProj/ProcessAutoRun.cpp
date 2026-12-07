@@ -445,7 +445,7 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
  case EProcessAutoStage::OpenPurgeInlet:Go(EProcessCommand::Valve,*InletId,1,EProcessAutoStage::PurgeStart);break;
  case EProcessAutoStage::CloseFeedInlet:Go(EProcessCommand::Valve,*InletId,0,EProcessAutoStage::WeighingStable);break;
  case EProcessAutoStage::OpenA:
-  if(S.InletCount&&!S.IsInletOpen(State.ActiveSupplier)&&!WorkerClosing){
+  if(S.InletCount&&!S.IsInletOpen(State.ActiveSupplier)&&!WorkerClosing&&!(ActiveInlet&&State.PendingRequest.IsValid()&&S.DoseCutoff.Armed)){
    Fail(TEXT("공급 전 WH-101 입구의 열림 끝 위치 미확인"),M,Now,Send);break;
   }
   // The inlet stroke can accept a trim immediately before reaching its end switch.
@@ -464,7 +464,16 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
    if(!D.Armed||S.AppliedSupplierMask!=(1<<State.ActiveSupplier)||!S.AppliedPressureValid||!ObserveReceiverPressure(M,Why)){
     Fail(TEXT("작업자 계량 공급·압력 조건 변경"),M,Now,Send);break;
    }
-   if(!WatchProgress(S,Settings.FeedSimulationSeconds,Why))Fail(Why,M,Now,Send);break;
+   if(ActiveInlet){
+    State.Reason=S.InletDoseReason;
+    // Pulses include travel in both directions and a settled scale measurement.
+    // Only material movement renews this watchdog, not a repeated empty pulse.
+    const FString Key=FString::Printf(TEXT("%d/%d"),B.InventorySourceCount,B.WeighingCount);
+    if(Key!=ProgressKey){ProgressKey=Key;ProgressSim=S.PhysicalSeconds;}
+    if(S.PhysicalSeconds-ProgressSim>FMath::Max(120.,Settings.StagnationSimulationSeconds))
+     Fail(TEXT("V102 미세 계량 중 입자 이동 정체 · 공급 정지"),M,Now,Send);
+   }else if(!WatchProgress(S,Settings.FeedSimulationSeconds,Why))Fail(Why,M,Now,Send);
+   break;
   }
   if(S.AppliedSupplierMask!=(1<<State.ActiveSupplier)||!S.AppliedPressureValid||!ObserveReceiverPressure(M,Why)){Fail(TEXT("현재 공급 밸브·검증 압력의 적용 상태가 바뀌었습니다."),M,Now,Send);break;}
   State.Reason=FString::Printf(TEXT("현재 공급호퍼 잔량 %d / %d개 · 작업자 좌표로 출구 통과 확인 중"),B.SourceCount,State.BatchCount);

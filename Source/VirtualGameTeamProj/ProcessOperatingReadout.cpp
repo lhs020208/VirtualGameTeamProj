@@ -105,6 +105,7 @@ FString ProcessOperatingReadout::Valve(const FPlantSimulationSnapshot& S,int32 I
   if(V.Open)return Request?TEXT("열림 확인"):TEXT("닫기 요청 · 현재 열림");
   if(!FMath::IsFinite(V.AngleDegrees))return TEXT("각도 미확인");
 
+  if(PlantValveAtPartialTarget(V))return PlantValveStatus(V);
   const bool Closing=V.AngularSpeedDegrees<0||(V.AngularSpeedDegrees==0&&!Request);
   return FString(PlantMeteredClosing(S,I)?TEXT("계량을 위해 닫는 중"):Closing?TEXT("닫는 중"):TEXT("여는 중"))+TEXT(" · ")+ProcessDisplay::Number(V.AngleDegrees)+TEXT("°");
  }

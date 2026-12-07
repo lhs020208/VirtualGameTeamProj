@@ -258,7 +258,9 @@ bool FProcessControlMachine::Matches(const FProcessCommandRecord& R) const
             const auto& D=Snapshot.DoseCutoff;
             const bool MeteredPass=Want&&IsSupplier(R.EquipmentId)&&D.Valid&&D.Triggered&&!D.Cancelled&&D.OpenedSeconds>=0&&D.Supplier==VI&&
                 D.Epoch==R.Epoch&&D.RequestId==R.RequestId&&D.ArmRevision==R.Revision;
-            if(!(Want?V.Open:V.Closed)&&!MeteredPass)return false;}
+            const int32 InletIndex=ProcessPlantBinding::InletIndex(R.EquipmentId);
+            const bool InletAtTarget=Want&&InletIndex>=0&&Snapshot.IsInletOpen(InletIndex);
+            if(!(Want?V.Open:V.Closed)&&!MeteredPass&&!InletAtTarget)return false;}
         if (IsSupplier(R.EquipmentId))
         {
             const int32 I=R.EquipmentId[7]-TCHAR('a');
@@ -528,7 +530,7 @@ void FProcessControlMachine::Observe(const FPlantSimulationSnapshot& State, doub
                 const TCHAR* Motion=V.AngularSpeedDegrees<0?TEXT("닫는 중"):V.AngularSpeedDegrees>0?TEXT("여는 중"):
                     R.Value?TEXT("열기 요청"):TEXT("닫기 요청");
                 R.Message=FString::Printf(TEXT("%s · %s %.1f° · %s 끝 위치 확인 중"),
-                    *ProcessPlantBinding::ValveLabel(R.EquipmentId),Motion,V.AngleDegrees,R.Value?TEXT("열림"):TEXT("닫힘"));
+                    *ProcessPlantBinding::ValveLabel(R.EquipmentId),Motion,V.AngleDegrees,R.Value&&V.TargetAngleDegrees>0&&V.TargetAngleDegrees<89.9?TEXT("부분 개방"):R.Value?TEXT("열림"):TEXT("닫힘"));
             }
         }
         if(State.Sequence>R.BaselineSequence && (R.SpeedRun>0||State.ProcessedControlRevision>=R.Revision) && Matches(R))

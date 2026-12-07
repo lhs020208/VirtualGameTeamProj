@@ -8,6 +8,9 @@
 #include <set>
 namespace powder {
 // Packed source-mesh BVHs, route cells and valve locations. SI, Blender XYZ.
+inline bool valid_plant_valve_target(float phase,float value){
+ return phase==3 ? (value>=0&&value<=1) : (value==0||value==1);
+}
 inline void validate_plant_data(const std::vector<Grain>& d){
  auto need=[](bool ok){if(!ok)throw std::invalid_argument("invalid plant geometry/flow data");};
  need(d.size()>=16&&d.size()<4000000);
@@ -61,7 +64,7 @@ inline void validate_plant_data(const std::vector<Grain>& d){
  for(float root:{d[0].x,d[0].y})if(root!=-1)walk(index(root),0);
  int start=index(d[0].z),count=int(d[0].w);need(count>=0&&count==d[0].w&&start+3*count<=d.size());
  for(int j=0;j<count;++j){auto a=d[start+3*j],b=d[start+3*j+1],q=d[start+3*j+2];need(a.w>.001&&b.w>.001&&a.w<2&&b.w<2);need(std::hypot(std::hypot(b.x-a.x,b.y-a.y),b.z-a.z)>1e-7);need(q.w>=0&&q.w<=2&&std::floor(q.w)==q.w);need(std::abs(q.x)/(3.141592653589793*std::pow(std::min(a.w,b.w),2))<=80);}
- int gates=index(d[5].x),n=int(d[5].y);need(n>=0&&n==d[5].y&&gates+2*n<=d.size());for(int i=0;i<n;++i){need(d[gates+2*i].w>0);float phase=d[gates+2*i+1].x;need(phase>=0&&phase<=4&&std::floor(phase)==phase);auto control=d[gates+2*i+1];need((control.y==0||control.y==1)&&(control.z==0||control.z==1));}
+ int gates=index(d[5].x),n=int(d[5].y);need(n>=0&&n==d[5].y&&gates+2*n<=d.size());for(int i=0;i<n;++i){need(d[gates+2*i].w>0);float phase=d[gates+2*i+1].x;need(phase>=0&&phase<=4&&std::floor(phase)==phase);auto control=d[gates+2*i+1];need(valid_plant_valve_target(phase,control.y)&&(control.z==0||control.z==1));}
  int grid=index(d[6].x),size=1;for(float v:{d[6].y,d[6].z,d[6].w}){need(v>=1&&v<=256&&std::floor(v)==v);size*=int(v);}need(size<=1000000&&grid+size<=d.size()&&d[7].w>0);
  for(int i=grid;i<grid+size;++i){int entries=int(d[i].y);need(entries>=0&&entries==d[i].y);if(!entries)continue;int at=index(d[i].x);need(at+entries<=d.size());for(int j=0;j<entries;++j){int cell=index(d[at+j].x);need(cell>=start&&cell<start+3*int(d[0].w)&&(cell-start)%3==0);}}
 }
