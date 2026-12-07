@@ -66,6 +66,8 @@ public:
     UFUNCTION() void SetRPM();
     UFUNCTION() void ApplyPressure();
     UFUNCTION() void EditHopperPressure(const FText& Text);
+    UFUNCTION() void StartReceiverAir();
+    UFUNCTION() void StopReceiverAir();
     UFUNCTION() void ApplyPurgePressure();
     UFUNCTION() void StartPurge();
     UFUNCTION() void StopPurge();

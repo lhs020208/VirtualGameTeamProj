@@ -121,11 +121,16 @@ function appendValve(root,id){
 function buildDetail(){const root=$('manual-detail');const env=packet?.envelope,mix=selected==='mixer'&&env?.snapshot?.batch?.active?env.control?.mix_rpm:null;
  const context=pressureContext(env);
  if(env?.snapshot&&context!==draftContext){pressureDrafts.clear();draftContext=context;}
- const identity=JSON.stringify([selected,context,env?.run_id,env?.snapshot?.epoch,env?.snapshot?.equipment.filter(q=>q.kind==="inlet").map(q=>q.id),env?.snapshot?.equipment.find(q=>q.id===selected)?.inlet_notice,mix?.batch_id,mix?.mix_run]);
+ const identity=JSON.stringify([selected,context,env?.run_id,env?.snapshot?.epoch,env?.snapshot?.equipment.filter(q=>q.kind==="inlet").map(q=>q.id),env?.snapshot?.equipment.find(q=>q.id===selected)?.inlet_notice,!!env?.snapshot?.equipment.find(q=>q.id==='receiver')?.metrics?.discharge_air,mix?.batch_id,mix?.mix_run]);
  if(!root||built===identity)return;built=identity;root.replaceChildren();controls.length=0;const e=packet?.envelope?.snapshot?.equipment.find(d=>d.id===selected);if(!e){root.append(make('p','장비 연결 후 지원 조작이 표시됩니다.'));built='';return;}
  root.append(make('h3','선택 장비 수동 조작'));
  if(['supplier','weigher','receiver'].includes(e.kind)&&!env.snapshot.batch.active){
   root.append(number(e.id,'pressure',e.id==='receiver'?'RH-201 수취호퍼 흡입 압력':e.label+' · 호퍼 압력','kPa(g)',.1,-1,e.id==='receiver'?0:1));
+ }
+ if(e.kind==='receiver'&&e.metrics?.discharge_air){
+  root.append(make('h4','수취호퍼 → 믹서 배출 공압'));
+  add('배출 공압 시작','receiver_discharge_air',1,'bool');
+  add('배출 공압 정지','receiver_discharge_air',0,'bool');
  }
  if(e.inlet_notice)root.append(make('p',e.inlet_notice));
  function add(text,k,v,u){const c=button(text,e.id,k,v,u);controls.push(c);root.append(c.wrap);}

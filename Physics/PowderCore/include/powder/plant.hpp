@@ -98,7 +98,7 @@ inline void solve_plant_pressure(std::vector<Grain>&d,const std::vector<PlantRou
  if(!std::isfinite(drop)||drop<0||drop>3000)throw std::invalid_argument("test pressure drop must be 0..3000 Pa");
  for(const auto&r:routes){double hi=1;auto loss=[&](double q){double sum=0;for(int i:r.cells){if(i<int(d[0].z)||i+2>=d.size()||(i-int(d[0].z))%3||d[i+2].w!=r.phase)throw std::invalid_argument("route index mismatch");auto a=d[i],b=d[i+1];double l=std::hypot(std::hypot(b.x-a.x,b.y-a.y),b.z-a.z),rad=std::min(a.w,b.w);if(d[i+2].z==1)sum+=plant_cell_loss(q,l,2*a.w*b.w/(a.w+b.w),d[i+2].y,4*a.w*b.w);else sum+=plant_cell_loss(q,l,rad,d[i+2].y);}return sum;};double lo=0;
   for(int k=0;k<80;++k){double q=(lo+hi)/2;if(loss(q)>drop)hi=q;else lo=q;}
-  double q=(lo+hi)/2;for(int i:r.cells)d[i+2].x=float(q);
+  double q=r.phase==2?0.:(lo+hi)/2;for(int i:r.cells)d[i+2].x=float(q);
  }validate_plant_data(d);
 }
 inline std::vector<int> plant_supplier_gates(const std::vector<Grain>& d){
@@ -163,7 +163,7 @@ inline void plant_set_manual_valves(std::vector<Grain>& d,const std::vector<Plan
  int section=int(d[11].x);
  if(section>=1&&section<=4){
   solve_plant_pressure(d,routes,drop);auto gates=plant_supplier_gates(d);size_t supplier=0;
-  for(const auto&r:routes){bool enabled=false;if(r.phase==0){enabled=section==1&&(suppliers&supplier_air&(std::uint32_t(1)<<supplier));++supplier;}else enabled=section==2&&hopper&&hopper_air;
+  for(const auto&r:routes){bool enabled=false;if(r.phase==0){enabled=section==1&&(suppliers&supplier_air&(std::uint32_t(1)<<supplier));++supplier;}else enabled=r.phase==1&&section==2&&hopper&&hopper_air;
    if(!enabled)for(int at:r.cells)d[at+2].x=0;
   }
   for(size_t i=0;i<gates.size();++i){d[gates[i]+1].y=section==1&&(suppliers&(std::uint32_t(1)<<i))?1.f:0.f;d[gates[i]+1].z=1;}
@@ -172,7 +172,7 @@ inline void plant_set_manual_valves(std::vector<Grain>& d,const std::vector<Plan
  }
 
  auto gates=plant_supplier_gates(d);std::vector<const PlantRoute*> inputs;const PlantRoute* output=nullptr;
- for(const auto&r:routes){if(r.phase==0)inputs.push_back(&r);else if(r.phase==1){if(output)throw std::invalid_argument("multiple receiver routes");output=&r;}else throw std::invalid_argument("unsupported network route");}
+ for(const auto&r:routes){if(r.phase==0)inputs.push_back(&r);else if(r.phase==1){if(output)throw std::invalid_argument("multiple receiver routes");output=&r;}else if(r.phase==2){for(int at:r.cells){if(at<int(d[0].z)||at+2>=int(d.size())||d[at+2].w!=2)throw std::invalid_argument("invalid discharge route");d[at+2].x=0;}}else throw std::invalid_argument("unsupported network route");}
  if(inputs.size()!=gates.size()||!output)throw std::invalid_argument("network route mismatch");
  auto loss=[&](const PlantRoute&r,double q){double sum=0;for(int at:r.cells){if(at<int(d[0].z)||at+2>=int(d.size())||(at-int(d[0].z))%3||d[at+2].w!=r.phase)throw std::invalid_argument("network cell mismatch");auto a=d[at],b=d[at+1],v=d[at+2];double len=std::hypot(std::hypot(b.x-a.x,b.y-a.y),b.z-a.z);sum+=v.z==1?plant_cell_loss(q,len,2*a.w*b.w/(a.w+b.w),v.y,4*a.w*b.w):plant_cell_loss(q,len,std::min(a.w,b.w),v.y);}return sum;};
  auto flow=[&](const PlantRoute&r,double dp){if(dp<=0)return 0.;double lo=0,hi=1;for(int n=0;n<55;++n){double q=(lo+hi)/2;if(loss(r,q)>dp)hi=q;else lo=q;}return (lo+hi)/2;};

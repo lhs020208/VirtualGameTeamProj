@@ -1,5 +1,5 @@
 import {isBatch,readKinds,validateBatchCommand} from './recipes.mjs';
-export const commandLabels={particle_charge:'초기 장입 적용·초기화',scale_zero:'빈 호퍼 0 g 확인',scale_load:'가상 표준 추 100 g 올리기',scale_remove:'기준값 비교 · 추 제거',scale_finish:'0 g 복귀 확인',scale_cancel:'계량 확인 취소',recipe_list:'레시피 목록',recipe_load:'레시피 불러오기',recipe_save:'레시피 저장',recipe_apply:'레시피 적용',batch_start:'자동 배치 시작',batch_check:'배치 상태 확인',batch_resume:'남은 양 이어서 투입',batch_abandon:'배치 포기',mix_rpm:'이번 혼합 RPM',transfer_pressure:'현재 구간 호퍼 압력',stop_all:'전체 정지',resume:'계산만 재개',pause:'계산 일시정지',valve:'밸브',pressure:'호퍼 압력',purge_pressure:'하류 연결부 공기 압력',purge_enabled:'하류 연결부 공기',rpm:'목표 RPM',mixer_enabled:'혼합기'};
+export const commandLabels={particle_charge:'초기 장입 적용·초기화',scale_zero:'빈 호퍼 0 g 확인',scale_load:'가상 표준 추 100 g 올리기',scale_remove:'기준값 비교 · 추 제거',scale_finish:'0 g 복귀 확인',scale_cancel:'계량 확인 취소',recipe_list:'레시피 목록',recipe_load:'레시피 불러오기',recipe_save:'레시피 저장',recipe_apply:'레시피 적용',batch_start:'자동 배치 시작',batch_check:'배치 상태 확인',batch_resume:'남은 양 이어서 투입',batch_abandon:'배치 포기',mix_rpm:'이번 혼합 RPM',transfer_pressure:'현재 구간 호퍼 압력',stop_all:'전체 정지',resume:'계산만 재개',pause:'계산 일시정지',valve:'밸브',pressure:'호퍼 압력',purge_pressure:'하류 연결부 공기 압력',receiver_discharge_air:'수취호퍼 배출 공압',purge_enabled:'하류 연결부 공기',rpm:'목표 RPM',mixer_enabled:'혼합기'};
 export const statusLabels={queued:'요청 접수',accepted:'요청 접수',processing:'적용 확인 중',applied:'적용 완료',rejected:'거부',failed:'실패',unknown:'결과 확인 필요'};
 export const pending=s=>['queued','accepted','processing'].includes(s);
 const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s)&&!/^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(s);
@@ -11,6 +11,7 @@ export function validateCommand(c){
  if(['stop_all','resume','pause'].includes(k))valid=e==='plant'&&u==='none'&&v===0;
  else if(k==='valve')valid=(supply(e)||/^inlet-[a-f]$/.test(e)||['receiver-inlet','weigher','receiver'].includes(e))&&u==='bool'&&[0,1].includes(v);
  else if(k==='mixer_enabled')valid=e==='mixer'&&u==='bool'&&[0,1].includes(v);
+ else if(k==='receiver_discharge_air')valid=e==='receiver'&&u==='bool'&&[0,1].includes(v);
  else if(k==='purge_enabled')valid=purge(e)&&u==='bool'&&[0,1].includes(v);
  else if(k==='mix_rpm'){
   if(v===0)throw Error('정지하려면 전체 정지를 사용하세요.');
@@ -33,7 +34,7 @@ export function commandReason(packet,control,equipment,kind,value=0){
  const state=packet.envelope?.control;
  if(!state||state.web_read_only)return '조회 전용 연결 · 언리얼을 -ProcessWebControl 옵션으로 연결하세요.';
  if(kind!=='stop_all'&&!readKinds.includes(kind)&&!control?.owns)return control?.pending?'제어권 적용 확인 중 · 응답을 기다리세요.':'제어권 없음 · 제어권 가져오기를 선택하세요.';
- const a=state.actions?.find(x=>x.equipment===equipment&&x.kind===kind&&(!['valve','mixer_enabled','purge_enabled'].includes(kind)||x.value===value));
+ const a=state.actions?.find(x=>x.equipment===equipment&&x.kind===kind&&(!['valve','mixer_enabled','purge_enabled','receiver_discharge_air'].includes(kind)||x.value===value));
  return a?a.reason:'시뮬레이션 미지원 · 지원되는 장비를 선택하세요.';
 }
 

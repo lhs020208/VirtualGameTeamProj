@@ -33,7 +33,11 @@ assert post.get_editor_property('dynamic_global_illumination_method')==u.Dynamic
 assert post.get_editor_property('reflection_method')==u.ReflectionMethod.NONE
 for prop in ['bloom_intensity','motion_blur_amount','ambient_occlusion_intensity']:assert post.get_editor_property(prop)==0
 parts=list(control.parts);owned={p.actor.get_path_name() for p in parts}
-assert len(parts)==len(owned) and owned=={a.get_path_name() for a in visuals if not a.actor_has_tag('PlantBackgroundDisplayOnly')}
+retrofit=[a for a in actors if a.actor_has_tag('ReceiverDischargeAir')]
+
+manifest=json.loads((p/test.get_editor_property('data_directory')/'manifest.json').read_text(encoding='utf8'))
+assert len(retrofit)==(7 if manifest.get('receiver_discharge_air') else 0)
+assert len(parts)==len(owned) and owned=={a.get_path_name() for a in visuals+retrofit if not a.actor_has_tag('PlantBackgroundDisplayOnly')}
 checks=[];materialnames=set()
 for a in visuals:
  c=a.static_mesh_component;o=records[a.get_actor_label()]

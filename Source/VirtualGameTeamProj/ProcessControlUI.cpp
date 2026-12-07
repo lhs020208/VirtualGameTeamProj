@@ -256,7 +256,7 @@ void UProcessControlUI::Refresh()
     }
     Update(TEXT("ValveOpen"),EProcessCommand::Valve,1,!ValveName.IsEmpty(),ValveId);
     if(auto* B=Cast<UButton>(W->GetWidgetFromName(TEXT("ValveOpen"))))
-        ButtonLabel(B,ValveId==TEXT("weigher")&&State.Snapshot.FeedPreparation.Enabled&&!State.Snapshot.AppliedHopperOpen?TEXT("공급 완료 확인 후 열기"):TEXT("밸브 열기"));
+        ButtonLabel(B,TEXT("밸브 열기"));
     Update(TEXT("ValveClose"),EProcessCommand::Valve,0,!ValveName.IsEmpty(),ValveId);
     Update(TEXT("MixerStart"),EProcessCommand::MixerEnabled,1,Mixer,Id);
     Update(TEXT("MixerStop"),EProcessCommand::MixerEnabled,0,Mixer,Id);

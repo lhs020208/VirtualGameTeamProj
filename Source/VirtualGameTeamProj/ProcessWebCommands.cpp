@@ -69,10 +69,11 @@ bool ProcessWebCommands::Decode(const J& O,FCommand& R,FString& Error)
  if(R.Kind==TEXT("stop_all")||R.Kind==TEXT("resume")||R.Kind==TEXT("pause")){
   if(R.Equipment!=TEXT("plant")||R.Unit!=TEXT("none")||R.Value!=0)return false;
   R.Command=R.Kind==TEXT("stop_all")?EProcessCommand::StopAll:R.Kind==TEXT("resume")?EProcessCommand::Resume:EProcessCommand::Pause;
- }else if(R.Kind==TEXT("valve")||R.Kind==TEXT("mixer_enabled")||R.Kind==TEXT("purge_enabled")){
+ }else if(R.Kind==TEXT("valve")||R.Kind==TEXT("mixer_enabled")||R.Kind==TEXT("purge_enabled")||R.Kind==TEXT("receiver_discharge_air")){
   if(R.Unit!=TEXT("bool")||(R.Value!=0&&R.Value!=1))return false;
   if(R.Kind==TEXT("valve")){if(!Supplier&&ProcessPlantBinding::InletIndex(R.Equipment)==INDEX_NONE&&R.Equipment!=TEXT("weigher")&&R.Equipment!=TEXT("receiver"))return false;R.Command=EProcessCommand::Valve;}
   else if(R.Kind==TEXT("mixer_enabled")){if(R.Equipment!=TEXT("mixer"))return false;R.Command=EProcessCommand::MixerEnabled;}
+  else if(R.Kind==TEXT("receiver_discharge_air")){if(R.Equipment!=TEXT("receiver"))return false;R.Command=EProcessCommand::ReceiverDischargeAir;}
   else{if(ProcessPlantBinding::SupplierIndex(R.Equipment)<0)return false;R.Command=EProcessCommand::PurgeEnabled;}
  }else if(R.Kind==TEXT("rpm")){
   if(R.Unit!=TEXT("rpm")||R.Equipment!=TEXT("mixer")||R.Value<PlantControl::MinRPM||R.Value>PlantControl::MaxRPM)return false;R.Command=EProcessCommand::MixerRPM;
@@ -178,6 +179,8 @@ TSharedPtr<FJsonObject> ProcessWebCommands::FBridge::Describe(UProcessControlSer
   }
   Actions.Add(MakeShared<FJsonValueObject>(A));};
  Add(TEXT("plant"),TEXT("stop_all"),EProcessCommand::StopAll,0,TEXT("none"));Add(TEXT("plant"),TEXT("resume"),EProcessCommand::Resume,0,TEXT("none"));Add(TEXT("plant"),TEXT("pause"),EProcessCommand::Pause,0,TEXT("none"));
+ if(S&&S->State.Snapshot.ReceiverAssistFitted)
+  for(double V:{0.,1.})Add(TEXT("receiver"),TEXT("receiver_discharge_air"),EProcessCommand::ReceiverDischargeAir,V,TEXT("bool"));
  if(S)for(int32 I=0;I<S->State.Snapshot.InletCount;++I)
   for(double V:{0.,1.})Add(ProcessPlantBinding::InletId(I),TEXT("valve"),EProcessCommand::Valve,V,TEXT("bool"));
  for(int32 I=0;I<8;++I){const FString Id=I<6?FString::Printf(TEXT("supply-%c"),'a'+I):I==6?TEXT("weigher"):TEXT("receiver");for(double V:{0.,1.})Add(Id,TEXT("valve"),EProcessCommand::Valve,V,TEXT("bool"));Add(Id,TEXT("pressure"),EProcessCommand::Pressure,0,TEXT("kPa(g)"));if(I<6){Add(Id,TEXT("purge_pressure"),EProcessCommand::PurgePressure,0,TEXT("kPa(g)"));for(double V:{0.,1.})Add(Id,TEXT("purge_enabled"),EProcessCommand::PurgeEnabled,V,TEXT("bool"));}}

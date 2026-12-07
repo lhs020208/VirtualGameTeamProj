@@ -112,6 +112,8 @@ export function operatorText(text){
 export function displayMetric(m,{mass=false,key=''}={}) {
   const kg=mass&&Math.abs(m?.value)>=1;const unit=mass?(kg?'kg':'g'):m?.unit==='Pa(g)'?'kPa(g)':m?.unit==='Pa'?'kPa':m?.unit==='m3/s'?'m³/s':m?.unit==='particles'?'개':m?.unit==='rpm'?'RPM':m?.unit==='deg'?'°':m?.unit==='Nm'?'N·m':m?.unit==='s'?'초':m?.unit??'';
   if(!m || m.validity!=='valid' || m.value===null)return {text:({unknown:'미확인',initializing:'준비 중',stale:'오래된 값',source_missing:'미연결',unsupported:'미지원',error:'오류',not_computed:'미산출'})[m?.validity]??'미확인',unit};
+  if(m.unit==='bool' && key==='vacuum_active')return {text:m.value?'작동':'정지',unit:''};
+  if(m.unit==='bool' && key==='vacuum_isolated')return {text:m.value?'차단':'미차단',unit:''};
   if(m.unit==='bool' && key==='motor_trip')return {text:m.value?'과부하 정지':'정상',unit:''};
   if(m.unit==='bool')return {text:m.value?'열림':'닫힘',unit:''};
   const n=m.value*(mass?(kg?1:1000):(m.unit==='Pa(g)'||m.unit==='Pa')?.001:1);const digits=m.unit==='particles'?0:3;

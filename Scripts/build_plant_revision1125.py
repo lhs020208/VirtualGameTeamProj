@@ -17,7 +17,7 @@ args=parser.parse_args()
 if args.legacy_eight and args.moving_wh_inlets:parser.error('Choose one layout')
 if not args.legacy_eight and not (root/'Intermediate/ManualValveSource/geometry.json').exists():
     parser.error('Export measured discs with Scripts/export_manual_valve_geometry.py in Blender first')
-run('Scripts/build_plant_runtime.py','--source',raw,'--mixer-pivot',3,0,.9)
+run('Scripts/build_plant_runtime.py','--source',raw,'--receiver-discharge-air','--mixer-pivot',3,0,.9)
 shutil.copyfile(out/'test_charge.csv',raw/'test_charge.csv')
 run('Scripts/build_plant_hybrid.py','--source',raw,'--output',hybrid,
     '--weighing-load-cell','--retain-mesh','MX-301_Collision_Vessel','--retain-mesh','MX-301_Collision_Rotor')

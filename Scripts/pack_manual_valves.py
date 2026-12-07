@@ -57,7 +57,8 @@ for i, name in enumerate(discs):
         axis = np.array([0,0,1])
         radius = max(np.hypot((vertices-centre)[:,0],(vertices-centre)[:,2]))
         half = max(abs((vertices-centre)[:,1]))
-        cells = list(map(int,routes[-1].split()[2:]))
+        transfer_route, = (line for line in routes[1:] if line.split()[0] == "1")
+        cells = list(map(int, transfer_route.split()[2:]))
         cell = next(k for k in cells if data[k,0]<=centre[0]<=data[k+1,0] and
                     np.linalg.norm(data[k,1:3]-centre[1:3])<1e-4)
         bore = float(min(data[cell,3],data[cell+1,3]))

@@ -86,7 +86,7 @@ FProcessControlTransport UProcessControlService::Transport()
         case EProcessCommand::Valve:
             if(const int32 Inlet=ProcessPlantBinding::InletIndex(Id);Inlet!=INDEX_NONE)
                 return A->SetProcessInlet(Inlet,V!=0,Epoch,Revision,Error,Meter);
-            if(Id==TEXT("weigher"))return A->SetWeighingValve(V!=0,Epoch,Revision,Error,State.DispatchDeadline,State.AutomationDispatch?AutoRun.State.BatchRevision:0);
+            if(Id==TEXT("weigher"))return A->SetWeighingValve(V!=0,Epoch,Revision,Error,!State.AutomationDispatch,State.DispatchDeadline,State.AutomationDispatch?AutoRun.State.BatchRevision:0);
             if(Id==TEXT("receiver"))return A->SetReceiverValve(V!=0,Epoch,Revision,Error,State.AutomationDispatch?AutoRun.State.BatchRevision:0,State.DispatchDeadline);
             if(ProcessPlantBinding::SupplierIndex(Id)!=INDEX_NONE){
                 const bool Dose=State.AutomationDispatch&&V!=0&&(State.Snapshot.InletCount||!Run.UsesFullStock(ProcessPlantBinding::SupplierIndex(Id)));
@@ -110,6 +110,7 @@ FProcessControlTransport UProcessControlService::Transport()
         case EProcessCommand::RecoverBatch:return A->RecoverBatch(AutoRun.State.BatchRevision,Epoch,State.DispatchRequestId,Revision,Error,State.DispatchDeadline);
         case EProcessCommand::CaptureABatch:return A->CaptureInitialABatch(Epoch,Revision,Error,AutoRun.State.ActiveSupplier);
         case EProcessCommand::PurgePressure:return A->SetSupplyAPurge(true,V,Epoch,Revision,Error,ProcessPlantBinding::SupplierIndex(Id));
+        case EProcessCommand::ReceiverDischargeAir:return A->SetReceiverDischargeAir(V!=0,Epoch,Revision,Error);
         case EProcessCommand::PurgeEnabled:return A->SetSupplyAPurge(false,V,Epoch,Revision,Error,ProcessPlantBinding::SupplierIndex(Id));
         case EProcessCommand::StopAll:return A->RequestAllClosed(Epoch,Revision,Error);
         case EProcessCommand::Resume:return A->SetSimulationRunning(true,Epoch,Revision,Error,Meter);

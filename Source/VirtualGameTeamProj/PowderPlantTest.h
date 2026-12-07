@@ -146,9 +146,10 @@ private:
  bool SetProcessInlet(int32 Index,bool Open,int64 Epoch,int64& Revision,FString& Reason,FPlantInletDoseTarget Meter={});
  bool SetSupplierValve(int32 Index, bool Open, int64 Epoch, int64& Revision, FString& Reason, double TargetKg=-1, double ToleranceKg=0, int64 BatchRevision=0, FGuid RequestId=FGuid(), double Deadline=0);
  void RevokeDoseCutoff();
- bool SetWeighingValve(bool Open, int64 Epoch, int64& Revision, FString& Reason, double PreparationDeadline=0, int64 RequiredBatchRevision=0);
+ bool SetWeighingValve(bool Open, int64 Epoch, int64& Revision, FString& Reason, bool Manual, double PreparationDeadline=0, int64 RequiredBatchRevision=0);
  void MaintainPreparedOpening(int64 Revision, bool KeepAlive);
  void RevokePreparedOpening();
+ bool SetReceiverDischargeAir(bool Enabled, int64 Epoch, int64& Revision, FString& Reason);
  bool SetReceiverValve(bool Open, int64 Epoch, int64& Revision, FString& Reason, int64 RequiredBatchRevision=0, double Deadline=0);
  bool SetMixerEnabled(bool Enabled, int64 Epoch, int64& Revision, FString& Reason, int64 RequiredBatchRevision=0, double Deadline=0);
  bool SetLiveMixerRPM(double RPM,int64 Epoch,int64 MixRun,double EndSeconds,double Deadline,int64& Revision,FString& Reason);

@@ -129,6 +129,7 @@
 | valve | supply-a~supply-f, weigher, receiver | 0 또는 1 / bool |
 | pressure | supply-a~supply-f(선택한 공급원 1곳), weigher, receiver | −1~+1, 수취 −1~0 / kPa(g) |
 | purge_pressure | supply-a, supply-b, supply-c | 0~1 / kPa(g) |
+| receiver_discharge_air | receiver (배출 공압 장착 시) | 0 또는 1 / bool |
 | purge_enabled | supply-a, supply-b, supply-c | 0 또는 1 / bool |
 | rpm | mixer | 0~30 / rpm |
 | mixer_enabled | mixer | 0 또는 1 / bool |

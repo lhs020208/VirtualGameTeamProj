@@ -116,6 +116,11 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
    }
    if(Supply||Id==TEXT("weigher")||Id==TEXT("receiver"))
     Child(M,TEXT("flow"),Metric(E.HopperFlow.Value,TEXT("m3/s"),Validity(E.HopperFlow.Validity),E.HopperFlowRoute,TEXT("계산 이송 유량")));
+   if(Id==TEXT("receiver")&&S->ReceiverAssistFitted){
+    Child(M,TEXT("discharge_air"),Metric(S->ReceiverDischargeFlowM3s,TEXT("m3/s"),Status,FString(),TEXT("혼합기 배출 보조 공기")));
+    Child(M,TEXT("vacuum_isolated"),Metric(S->ReceiverVacuumIsolated?1.:0.,TEXT("bool"),Status,FString(),TEXT("상부 진공관 차단")));
+    Child(M,TEXT("vacuum_active"),Metric(S->ReceiverVacuumActive?1.:0.,TEXT("bool"),Status,FString(),TEXT("진공 이젝터 작동")));
+   }
    auto Q=Entry(Id,Label,M);
    if(E.HasValveActuator){
     Text(Q,TEXT("valve_name"),ProcessPlantBinding::ValveLabel(Id));

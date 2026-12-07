@@ -8,6 +8,20 @@ int32 PlantControl::PressureTarget(const FString& Id)
     if(Id==TEXT("receiver"))return 2;
     return INDEX_NONE;
 }
+FString PlantControl::ReceiverAirStartReason(const FPlantSimulationSnapshot& S)
+{
+    if(!S.ReceiverAssistFitted||!S.AppliedPressureValid)return TEXT("수취부 배출 공압의 적용 상태를 확인하세요.");
+    if(!S.RequestedRunning||S.Execution!=EPlantExecutionState::Running)return TEXT("수동 운전을 시작한 뒤 분사할 수 있습니다.");
+    if(S.RequestedGaugePressurePa.Z!=0||S.AppliedGaugePressurePa.Z!=0||S.ReceiverVacuumActive||!S.ReceiverVacuumIsolated)
+        return TEXT("수취 흡입 압력을 0 kPa(g)로 설정하고 상부 진공관 차단을 확인하세요.");
+    const int32 WH=S.RequestedSuppliers.Num(), RH=WH+1;
+    if(!S.ValveActuators.IsValidIndex(RH)||S.ValveActuators[RH].Tripped||!S.ValveActuators[RH].Open||!S.RequestedReceiverOpen||!S.AppliedReceiverOpen)
+        return TEXT("수취 출구 밸브를 완전히 여세요.");
+    if(S.ValveActuators[WH].Tripped||!S.ValveActuators[WH].Closed||S.RequestedHopperOpen||S.AppliedHopperOpen)
+        return TEXT("칭량호퍼 출구 밸브를 완전히 닫으세요.");
+    if(AnyPlantPurge(S,[](const auto& P){return P.RequestedEnabled||P.AppliedEnabled;}))return TEXT("공급 연결부 공기를 먼저 정지하세요.");
+    return {};
+}
 bool PlantControl::SamePressureTarget(const FString& A,const FString& B)
 {
     return A==B&&PressureTarget(A)!=INDEX_NONE;
@@ -30,7 +44,7 @@ bool OppositeValveRequest(const FProcessCommandRecord& Pending, const FString& I
     return Pending.IsPending() && !Pending.UsesStopSequence && Pending.Command == EProcessCommand::Valve &&
         Pending.EquipmentId == Id && Pending.Value != Value;
 }
-bool IsSafety(EProcessCommand C, double V) { return C == EProcessCommand::StopAll || ((C == EProcessCommand::Valve || C == EProcessCommand::MixerEnabled || C == EProcessCommand::PurgeEnabled) && V == 0); }
+bool IsSafety(EProcessCommand C, double V) { return C == EProcessCommand::StopAll || ((C == EProcessCommand::Valve || C == EProcessCommand::MixerEnabled || C == EProcessCommand::PurgeEnabled || C == EProcessCommand::ReceiverDischargeAir) && V == 0); }
 }
 
 void FProcessControlMachine::InvalidatePending(const FString& Reason, EProcessCommandStatus Status)
@@ -64,7 +78,7 @@ bool FProcessControlMachine::Fresh(double Now) const
 bool FProcessControlMachine::UsesStopSequence(EProcessCommand C, double V) const
 {
     return C == EProcessCommand::StopAll || (C == EProcessCommand::Pause && PausePolicy == EProcessPausePolicy::CloseThenPause) ||
-        (IsSafety(C,V) && Snapshot.Execution == EPlantExecutionState::Paused && PausedClosePolicy == EProcessPausedClosePolicy::StopAll);
+        (C!=EProcessCommand::ReceiverDischargeAir && IsSafety(C,V) && Snapshot.Execution == EPlantExecutionState::Paused && PausedClosePolicy == EProcessPausedClosePolicy::StopAll);
 }
 
 const FProcessCommandRecord* FProcessControlMachine::LatestManualPressure(const FString& Equipment) const
@@ -96,6 +110,10 @@ FString FProcessControlMachine::UnavailableReason(const FString& Id, EProcessCom
         return TEXT("이 해석 데이터에는 선택한 입구 구동기가 없습니다.");
     if(C==EProcessCommand::Valve&&V==1&&Id==TEXT("weigher")&&Snapshot.ReceiverInletUnrated)
         return TEXT("BV122 구동 사양 설정 후 WH-101 출구를 여세요.");
+    if(C==EProcessCommand::ReceiverDischargeAir){
+        if(Id!=TEXT("receiver")||!Snapshot.ReceiverAssistFitted||(V!=0&&V!=1))return TEXT("수취부의 배출 공압 시작·정지만 지원합니다.");
+        if(V!=0){auto Reason=PlantControl::ReceiverAirStartReason(Snapshot);if(!Reason.IsEmpty())return Reason;}
+    }
     if(C==EProcessCommand::PurgePressure||C==EProcessCommand::PurgeEnabled)
     {
         if(ProcessPlantBinding::SupplierIndex(Id)<0)return TEXT("공급호퍼를 선택하세요.");
@@ -109,10 +127,10 @@ FString FProcessControlMachine::UnavailableReason(const FString& Id, EProcessCom
             return TEXT("선택한 WH-101 입구의 열림 끝 위치를 확인한 뒤 연결부 공기를 시작하세요.");
         const double Pa=C==EProcessCommand::PurgePressure?V:Purge.RequestedGaugePa;
         bool SupplierRequested=false;for(bool Open:Snapshot.RequestedSuppliers)SupplierRequested|=Open;
-        if(Want&&(!Purge.Valid||SupplierRequested||Snapshot.AppliedSupplierMask||Snapshot.AppliedHopperOpen||Pa<=Snapshot.RequestedGaugePressurePa.Y))
+        if(Want&&(!Purge.Valid||SupplierRequested||Snapshot.AppliedSupplierMask||Snapshot.RequestedHopperOpen||Snapshot.AppliedHopperOpen||Pa<=Snapshot.RequestedGaugePressurePa.Y))
             return TEXT("공급 밸브·칭량 출구의 실제 닫힘과 칭량보다 높은 연결부 공기 압력을 확인하세요.");
     }
-    if(C==EProcessCommand::Valve&&V==1&&Id!=TEXT("weigher")&&(AnyPlantPurge(Snapshot,[](const auto& P){return P.RequestedEnabled||P.AppliedEnabled;})))
+    if(C==EProcessCommand::Valve&&V==1&&(Id!=TEXT("weigher")||!AutomationDispatch)&&(AnyPlantPurge(Snapshot,[](const auto& P){return P.RequestedEnabled||P.AppliedEnabled;})))
         return TEXT("연결부 공기 정지 확인 후 다른 밸브를 여세요.");
     if(C==EProcessCommand::Pressure&&Id==TEXT("weigher")&&(AnyPlantPurge(Snapshot,[V](const auto& P){return P.RequestedEnabled&&V>=P.RequestedGaugePa;})))
         return TEXT("연결부 공기 압력이 칭량 압력보다 높아야 합니다. 공기 정지 후 변경하세요.");
@@ -163,7 +181,7 @@ FString FProcessControlMachine::UnavailableReason(const FString& Id, EProcessCom
     // Manual pause has the same priority as full stop, including over pending openings/RPM changes.
     if (C == EProcessCommand::Pause && UsesStopSequence(C,V)) return FString();
     if(!FMath::IsFinite(CommandTimeoutSeconds)||CommandTimeoutSeconds<=0)return TEXT("명령 제한 시간은 유한한 양수여야 합니다.");
-    if(C==EProcessCommand::Valve&&Id==TEXT("weigher")&&V==1&&Snapshot.FeedPreparation.Enabled&&
+    if(AutomationDispatch&&C==EProcessCommand::Valve&&Id==TEXT("weigher")&&V==1&&Snapshot.FeedPreparation.Enabled&&
         (!FMath::IsFinite(TransferPreparationTimeoutSeconds)||TransferPreparationTimeoutSeconds<=0))
         return TEXT("공급 준비 제한 시간은 유한한 양수여야 합니다.");
     if (C == EProcessCommand::Pause && PausePolicy == EProcessPausePolicy::Unspecified) return TEXT("계산 일시정지 정책 설정이 필요합니다.");
@@ -202,6 +220,9 @@ FString FProcessControlMachine::UnavailableReason(const FString& Id, EProcessCom
 
 bool FProcessControlMachine::Matches(const FProcessCommandRecord& R) const
 {
+    if(R.Command==EProcessCommand::ReceiverDischargeAir)
+        return Snapshot.ReceiverAssistFitted&&Snapshot.RequestedReceiverDischargeAir==(R.Value!=0)&&
+            (R.Value!=0?Snapshot.ReceiverDischargeFlowM3s>0:Snapshot.ReceiverDischargeFlowM3s==0);
     if(R.Command==EProcessCommand::RecoverBatch)return R.Revision>0&&Snapshot.Recovery.Ticket==R.Revision&&Snapshot.Recovery.AcceptedRevision==R.Revision&&Snapshot.Recovery.RequestId==R.RequestId&&Snapshot.Recovery.Valid&&Snapshot.Recovery.ForeignIds.IsEmpty();
     if(R.Command==EProcessCommand::BeginB||R.Command==EProcessCommand::CombineAB||R.Command==EProcessCommand::BeginAdditive)return R.Revision>0&&Snapshot.SupplyABatch.Valid&&Snapshot.SequentialBatch.TransitionRevision==R.Revision&&Snapshot.SupplyABatch.CaptureRevision==R.Revision;
     if(R.Command==EProcessCommand::FinalizeADose)return R.Revision>0&&Snapshot.SupplyABatch.Valid&&Snapshot.SupplyABatch.DoseFinalized&&Snapshot.SupplyABatch.DoseFinalizeRevision==R.Revision;
@@ -273,6 +294,7 @@ bool FProcessControlMachine::Matches(const FProcessCommandRecord& R) const
 bool FProcessControlMachine::AllClosed() const
 {
     if(Snapshot.RequestedInlets||((Snapshot.InletCount||!Snapshot.ValveActuators.IsEmpty())&&Snapshot.ValveActuators.Num()!=Snapshot.ExpectedValveCount()))return false;
+    if(Snapshot.RequestedReceiverDischargeAir||Snapshot.ReceiverDischargeFlowM3s!=0)return false;
     for(const auto& V:Snapshot.ValveActuators)if(!V.Closed||V.Tripped)return false;
     if (!ProcessPlantBinding::SupportedCount(Snapshot.RequestedSuppliers.Num()) || Snapshot.AppliedSupplierMask!=0 || Snapshot.AppliedHopperOpen || Snapshot.AppliedReceiverOpen ||
         Snapshot.RequestedHopperOpen || Snapshot.RequestedReceiverOpen || Snapshot.RequestedMixerEnabled || Snapshot.WorkerMixerEnabled ||
@@ -298,7 +320,7 @@ FProcessCommandRecord FProcessControlMachine::Submit(FGuid Id, int64 Epoch, cons
     R.RequestId=Id; R.Epoch=Epoch; R.Connection=Connection; R.EquipmentId=Equipment; R.Command=Command; R.Value=Value;
     R.SpeedRun=DispatchMixRun;
     R.AcceptedAt=Now; R.MotionStartSeconds=Snapshot.PhysicalSeconds; R.Deadline=Now+FMath::Max(0.1,CommandTimeoutSeconds); R.BaselineSequence=Snapshot.Sequence;
-    R.PreparedOpening=Command==EProcessCommand::Valve&&Equipment==TEXT("weigher")&&Value==1&&Snapshot.FeedPreparation.Enabled&&(!Snapshot.AppliedHopperOpen||Snapshot.ValveActuators.IsValidIndex(ValveIndex(Snapshot,Equipment)));
+    R.PreparedOpening=AutomationDispatch&&Command==EProcessCommand::Valve&&Equipment==TEXT("weigher")&&Value==1&&Snapshot.FeedPreparation.Enabled&&(!Snapshot.AppliedHopperOpen||Snapshot.ValveActuators.IsValidIndex(ValveIndex(Snapshot,Equipment)));
     if(R.PreparedOpening)R.Deadline=Now+TransferPreparationTimeoutSeconds;
     // Mechanical protected closure includes upstream isolation and gravity clearing.
     // Bound it by the existing whole-stop closure budget, not the generic 10s mailbox budget.
@@ -375,7 +397,7 @@ FProcessCommandRecord FProcessControlMachine::Submit(FGuid Id, int64 Epoch, cons
             if (!Old.IsPending() || Old.UsesStopSequence || Old.EquipmentId!=Equipment) continue;
             if (Command==EProcessCommand::Valve && OppositeValveRequest(Old,Equipment,Value))
                 Old.Message=TEXT("반대 방향 명령을 접수하여 이전 밸브 이동을 중단했습니다.");
-            else if (IsSafety(Command,Value))
+            else if (IsSafety(Command,Value) && (Command!=EProcessCommand::ReceiverDischargeAir||Old.Command==Command))
                 Old.Message=TEXT("닫기·정지 요청이 우선 처리되어 이전 요청 결과는 미확인입니다.");
             else continue;
             Old.Status=EProcessCommandStatus::Unknown;
