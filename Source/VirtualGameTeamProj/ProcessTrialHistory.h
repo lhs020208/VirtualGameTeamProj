@@ -11,7 +11,7 @@ struct FProcessTrialHistory
  double Seconds=-1;
  FString Mode,Equipment,Headline,Details,Timeline,Proof,ComparisonNote;
  TArray<FString> Result,Normal;
- void Begin(const FProcessRecipe& Recipe,const FProcessAutoSnapshot& Run,const FPlantSimulationSnapshot& Start);
+ void Begin(const FProcessRecipe& Recipe,const FProcessAutoSnapshot& Run,const FPlantSimulationSnapshot& Start,EPlantForeignCharge Charge=EPlantForeignCharge::None);
  void Observe(const FPlantSimulationSnapshot& S,const FProcessAutoSnapshot& Run);
  void LinkWarning(const FGuid& Occurrence,const FString& Key,const FString& Observation,double FirstSeconds);
  static const TArray<FString>& RowLabels();

@@ -14,9 +14,12 @@ bool UProcessControlUI::ExceptionRunSelected() const
  auto* Modes=W?Cast<UComboBoxString>(W->GetWidgetFromName(TEXT("RecipeExecutionMode"))):nullptr;
  return Modes&&Modes->GetSelectedIndex()==1;
 }
-void UProcessControlUI::RecipeExecutionModeChanged(FString,ESelectInfo::Type)
+void UProcessControlUI::RecipeExecutionModeChanged(FString,ESelectInfo::Type SelectionType)
 {
- ExceptionStartFeedback.Reset();Refresh();
+ ExceptionStartFeedback.Reset();
+ if(SelectionType!=ESelectInfo::Direct && !ExceptionRunSelected())
+  if(auto* S=Service.Get();S&&S->SphereExceptionEnabled())S->SetSphereException(false,ExceptionStartFeedback);
+ Refresh();
 }
 void UProcessControlUI::StartAutomaticA()
 {

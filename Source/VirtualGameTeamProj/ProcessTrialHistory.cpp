@@ -47,10 +47,10 @@ bool ReadNormal(const FString& Key,int I,TArray<FString>& Rows,FString& Id){
 const TArray<FString>& FProcessTrialHistory::RowLabels(){
  static const TArray<FString> Labels={TEXT("계량 목표"),TEXT("WH-101 누적 도착"),TEXT("WH-101 잔량"),TEXT("계량 편차 · 해당 원료 잔량 − 목표"),TEXT("계량 판정"),TEXT("시작부터 판정·중단까지")};return Labels;
 }
-void FProcessTrialHistory::Begin(const FProcessRecipe& Recipe,const FProcessAutoSnapshot& Run,const FPlantSimulationSnapshot& S){
+void FProcessTrialHistory::Begin(const FProcessRecipe& Recipe,const FProcessAutoSnapshot& Run,const FPlantSimulationSnapshot& S,EPlantForeignCharge Charge){
  using namespace ProcessTrialPresentation;
  *this=FProcessTrialHistory();Batch=Run.RunId;Epoch=Run.Epoch;Mode=Run.ExecutionMode;Config=Recipe.Exception;
- if(Mode==TEXT("exception")&&Config.Kind.IsEmpty())ForeignTrial=ProcessRecipe::ForeignChargeDescription(Recipe.ForeignBodyCharge);
+ if(Mode==TEXT("exception"))ForeignTrial=ProcessRecipe::ForeignChargeDescription(Charge);
  StartRevision=S.RequestedControlRevision;
  for(const auto& M:S.SequentialBatch.Materials)Stock.Add(M.SourceCount);
  if(S.Validity!=EPlantValueValidity::Valid||S.PhysicalSeconds!=0||!S.InitialParticleLayout.Len()||S.InitialSupplierCounts.Num()!=6||Stock.Num()!=6||S.SupplierDiametersMm.Num()!=6){
@@ -75,11 +75,11 @@ void FProcessTrialHistory::Observe(const FPlantSimulationSnapshot& S,const FProc
  using namespace ProcessTrialPresentation;
  if(!Batch.IsValid()||Batch!=A.RunId||Epoch!=S.Epoch||A.Epoch!=Epoch||S.Sequence<Sequence||S.Validity!=EPlantValueValidity::Valid)return;
  Sequence=S.Sequence;Seconds=S.PhysicalSeconds;
- const bool Trial=Mode==TEXT("exception");Supplier=Trial&&ForeignTrial.IsEmpty()?Config.Supplier:A.ActiveSupplier;
+ const bool Trial=Mode==TEXT("exception");Supplier=Trial&&!Config.Kind.IsEmpty()?Config.Supplier:A.ActiveSupplier;
  if(Supplier<0||Supplier>=6)return;
  Equipment=Trial&&Config.Kind==TEXT("vt_open")?FString(TEXT("weigher")):FString(ProcessPlantBinding::SupplierId(Supplier));
  const FString Source=FString::Chr(TCHAR('A'+Supplier));
- const auto& Event=S.ExceptionTest;const bool EventOK=Trial&&ForeignTrial.IsEmpty()&&Event.BatchId==Batch&&Event.Epoch==Epoch&&Event.RecipeRevision==A.ExecutionRecipeRevision;
+ const auto& Event=S.ExceptionTest;const bool EventOK=Trial&&!Config.Kind.IsEmpty()&&Event.BatchId==Batch&&Event.Epoch==Epoch&&Event.RecipeRevision==A.ExecutionRecipeRevision;
  const auto GetReport=[&](int I)->const FPlantWeighingReport*{
   if(!S.SequentialBatch.Materials.IsValidIndex(I))return nullptr;
   const auto& R=S.SequentialBatch.Materials[I].Weighing;
@@ -147,7 +147,8 @@ void FProcessTrialHistory::Observe(const FPlantSimulationSnapshot& S,const FProc
   Drive->AngularSpeedDegrees<0?TEXT("닫는 중"):Drive->AngularSpeedDegrees>0?TEXT("여는 중"):TEXT("중간 위치");
   Position+=TEXT(" · ")+N(Drive->AngleDegrees)+TEXT("°");}
  const FString VTIntent=S.RequestedHopperOpen?TEXT("열림 요청"):TEXT("닫힘 요청");
- Details=!ForeignTrial.IsEmpty()?ForeignTrial:Trial?ProcessRecipe::ExceptionPreview(Config):FString(TEXT("정상 실행 · 고장 예약 없음"));
+ Details=Trial&&Config.Kind.IsEmpty()?ForeignTrial:Trial?ProcessRecipe::ExceptionPreview(Config):FString(TEXT("정상 실행 · 고장 예약 없음"));
+ if(!ForeignTrial.IsEmpty()&&!Config.Kind.IsEmpty())Details+=TEXT("\n")+ForeignTrial;
  if(VT){
   Details+=TEXT("\nWH-101 출구 VT · ")+VTIntent+TEXT(" · ")+Position;
   Details+=TEXT("\n현재 WH-101 입자 질량 · ")+ProcessDisplay::Mass(S.WeighingMass.Kg,S.WeighingMass.Validity==EPlantValueValidity::Valid);
@@ -163,7 +164,7 @@ void FProcessTrialHistory::Observe(const FPlantSimulationSnapshot& S,const FProc
  if(Fired)TriggerTime=Event.TriggerSeconds;
  if(Fired&&!VT)Details+=TEXT("\n발동 후 추가 도착 · ")+Count(Event.EverAtTrigger>=0&&Unique>=Event.EverAtTrigger?Unique-Event.EverAtTrigger:INDEX_NONE);
  Headline=Trial?TEXT("예외 시험 · 작업자 상태 확인 중"):TEXT("정상 실행 · 공급 ")+Source+TEXT(" · ")+Result[4];
- if(!ForeignTrial.IsEmpty())Headline=ForeignTrial+TEXT(" · ")+Result[4];
+ if(!ForeignTrial.IsEmpty()&&Config.Kind.IsEmpty())Headline=ForeignTrial+TEXT(" · ")+Result[4];
  if(EventOK){
   if(Event.Status==TEXT("waiting"))Headline=TEXT("예외 시험 대기 · ")+Source+TEXT(" 원료가 WH-101에 ")+Count(Config.Arrivals)+TEXT(" 이상 도착하면 ")+(VT?TEXT("VT 열림 고장"):TEXT("공급 압력 급락"))+TEXT(" · 현재 ")+Count(Event.ObservedArrivals);
   if(Event.Status==TEXT("active")){
@@ -191,7 +192,7 @@ void FProcessTrialHistory::Observe(const FPlantSimulationSnapshot& S,const FProc
  struct FLine{double Time;FString Label;};
  TArray<FLine> Events;Events.Add({A.StartedSimulationSeconds,TEXT("배치 시작")});
  if(!ForeignTrial.IsEmpty())Events.Add({A.StartedSimulationSeconds,ForeignTrial});
- else if(Trial){
+ if(Trial&&!Config.Kind.IsEmpty()){
   Events.Add({Fired?Event.TriggerSeconds:-1,TEXT("발생 조건 충족")});
   Events.Add({Fired?Event.TriggerSeconds:-1,TEXT("고장 발동")});
   Events.Add({Changed?Event.FirstChangeSeconds:-1,TEXT("최초 물리 변화 관측")+(Changed?FString(TEXT(" · "))+(VT?N(Event.FirstChangeValue)+TEXT("°"):Gauge(Event.FirstChangeValue)):FString())});

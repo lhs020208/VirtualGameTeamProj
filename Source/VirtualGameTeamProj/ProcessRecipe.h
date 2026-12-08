@@ -24,7 +24,6 @@ struct FProcessRecipe
  GENERATED_BODY()
  UPROPERTY(BlueprintReadOnly) TArray<FProcessFeedEntry> Entries;
  UPROPERTY() FProcessRecipeException Exception;
- UPROPERTY(BlueprintReadOnly) EPlantForeignCharge ForeignBodyCharge=EPlantForeignCharge::None;
  UPROPERTY(BlueprintReadOnly) FString Name;
  UPROPERTY(BlueprintReadOnly) EProcessBatchMode Mode=EProcessBatchMode::Full;
  UPROPERTY(BlueprintReadOnly) FString MaterialA=TEXT("원료 A");

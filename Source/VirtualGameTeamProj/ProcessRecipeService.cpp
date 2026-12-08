@@ -50,12 +50,32 @@ bool UProcessControlService::ApplyRecipe(const FProcessRecipe& R,FString& Reason
   }
  }
  AutoSettings=Next;AutoRun.Settings=Next;RecipeMetadata=R;++RecipeRevision;
- if(auto* actor=Source.Get()){
-  actor->RequestedForeignCharge=R.ForeignBodyCharge;
-  TryLoadInitialForeignCharge();
- }
  // Inventory and representable particle mass remain checked by the existing CanStart path.
  return true;
+}
+
+bool UProcessControlService::SphereExceptionEnabled() const
+{
+ const auto* Actor=Source.Get();
+ return Actor&&Actor->SimulationMode==EPlantSimulationMode::Simplified&&Actor->RequestedForeignCharge==EPlantForeignCharge::Spheres40mmAB;
+}
+
+FString UProcessControlService::SphereExceptionChangeReason() const
+{
+ const auto* Actor=Source.Get();
+ if(!Actor||Actor->SimulationMode!=EPlantSimulationMode::Simplified)return TEXT("40 mm 구는 간이 시뮬레이션에서 사용할 수 있습니다.");
+ return ParticleChargeReason();
+}
+
+bool UProcessControlService::SetSphereException(bool Enabled,FString& Reason)
+{
+ if(WebOwnsControl()&&!WebDispatch){Reason=LocalOperatorReason();return false;}
+ Reason=SphereExceptionChangeReason();if(!Reason.IsEmpty())return false;
+ auto* Actor=Source.Get();
+ Actor->RequestedForeignCharge=Enabled?EPlantForeignCharge::Spheres40mmAB:EPlantForeignCharge::None;
+ TryLoadInitialForeignCharge();
+ Reason=Actor->Error;
+ return Reason.IsEmpty();
 }
 
 bool UProcessControlService::TryLoadInitialForeignCharge()

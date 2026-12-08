@@ -234,15 +234,16 @@ FString UProcessControlService::RecipeStartReason(bool Exception,double Now,FStr
 {
  if(InputKey)InputKey->Reset();
  const auto* Actor=Source.Get();
- if(Actor&&Actor->SimulationMode==EPlantSimulationMode::Simplified&&Actor->LoadedForeignCharge!=RecipeMetadata.ForeignBodyCharge){
+ if(Actor&&Actor->SimulationMode==EPlantSimulationMode::Simplified&&Actor->LoadedForeignCharge!=Actor->RequestedForeignCharge){
   if(InputKey)*InputKey=TEXT("charge");
-  return TEXT("레시피와 실제 이물질 장입이 다릅니다. ① 초기 장입에서 ‘초기 장입 적용·초기화’를 누르세요.");
+  return TEXT("변경한 이물질 시험 설정은 다음 초기 장입에서 적용됩니다. ① 초기 장입에서 ‘초기 장입 적용·초기화’를 누르세요.");
  }
  if(Actor&&Actor->SnapshotEpoch!=State.Snapshot.Epoch)return TEXT("새 장입을 확인 중입니다.");
+ if(!Exception&&SphereExceptionEnabled())return TEXT("정상 실행을 하려면 예외 상황 시험에서 40 mm 구를 끄세요.");
  if(!Exception)return AutoRun.CanStart(State,Now,InputKey);
  const auto Recipe=GetAppliedRecipe();
  if(Recipe.Exception.Kind.IsEmpty()){
-  if(Recipe.ForeignBodyCharge==EPlantForeignCharge::None)return TEXT("예외 상황을 설정하고 레시피 전체 검증·적용을 누르세요.");
+  if(!SphereExceptionEnabled())return TEXT("예외 상황 시험에서 40 mm 구를 켜거나 밸브·압력 고장 조건을 설정해 적용하세요.");
   if(!Actor||Actor->SimulationMode!=EPlantSimulationMode::Simplified){
    if(InputKey)*InputKey=TEXT("charge");
    return TEXT("이물질 장입 시험은 ① 초기 장입에서 간이 시뮬레이션을 선택해 적용하세요.");
@@ -289,7 +290,7 @@ bool UProcessControlService::StartRecipeExecution(const FString& Mode,int64 Appl
   AutoRun.State.RecipeName=R.Name;
   AutoRun.State.RecipeMaterialA=R.MaterialA;AutoRun.State.RecipeMaterialB=R.MaterialB;AutoRun.State.RecipeMaterialC=R.MaterialC;
   AutoRun.State.LockedRecipeJson=ProcessRecipe::Encode(R);
-  TrialHistory.Begin(R,AutoRun.State,State.Snapshot);
+  TrialHistory.Begin(R,AutoRun.State,State.Snapshot,Actor?Actor->LoadedForeignCharge:EPlantForeignCharge::None);
  }else Reason=AutoRun.State.Reason;
  return Started;
 }

@@ -118,7 +118,10 @@ void UProcessControlUI::RefreshOperationGuidance()
  FString StartValues=FString::Join(Goals,TEXT(" → "))+TEXT(" · ")+ProcessDisplay::Number(R.TargetRPM)+TEXT(" RPM · 혼합 ")+ProcessDisplay::Number(R.MixingSeconds)+TEXT(" 해석초");
  if(R.AdditiveEnabled)StartValues+=R.Scheduled?TEXT(" · 첨가제 예약 ")+ProcessDisplay::Number(R.DelaySeconds)+TEXT("초"):FString(TEXT(" · 첨가제 초기 투입"));
  const bool ExceptionMode=ExceptionRunSelected();
- if(ExceptionMode)StartValues+=TEXT(" · ")+(R.Exception.Kind.IsEmpty()&&R.ForeignBodyCharge!=EPlantForeignCharge::None ? ProcessRecipe::ForeignChargeDescription(R.ForeignBodyCharge) : ProcessRecipe::ExceptionPreview(R.Exception));
+ if(ExceptionMode){
+  if(C->SphereExceptionEnabled())StartValues+=TEXT(" · ")+ProcessRecipe::ForeignChargeDescription(EPlantForeignCharge::Spheres40mmAB);
+  if(!R.Exception.Kind.IsEmpty()||!C->SphereExceptionEnabled())StartValues+=TEXT(" · ")+ProcessRecipe::ExceptionPreview(R.Exception);
+ }
  Caption(TEXT("AutoStartA"),ExceptionMode?TEXT("예외 상황 실행"):TEXT("자동 배치 시작"));
  Put(TEXT("OperatorAppliedRecipe"),AppliedTitle+TEXT(" · ")+StartValues);
  FString Hint;

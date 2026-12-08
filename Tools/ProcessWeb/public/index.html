@@ -43,7 +43,7 @@
  <div class="recipe-library"><button type="button" id="recipe-list">목록 새로고침</button><select id="recipe-files" aria-label="저장 레시피"><option value="">저장 레시피 선택(선택 사항)</option></select><button type="button" id="recipe-load" disabled>선택 레시피 불러오기</button><button type="button" id="recipe-copy">현재 적용값을 편집으로 복사</button></div>
  <p id="recipe-library-reason"></p><p id="recipe-dirty"></p><p id="recipe-feedback" role="status"></p><h3>자동 배치 시작에 사용할 설정</h3><p id="recipe-applied-summary"></p><p>저장 파일 없이 개별 목표를 입력할 수 있습니다. 변경한 값은 레시피 검증·적용 후 시작에 사용합니다. 저장·불러오기·적용은 장비를 움직이지 않습니다.</p>
  <p id="recipe-common-diameter"></p><div id="recipe-fields" class="recipe-grid"></div>
- <details><summary>예외 상황 시험 (선택)</summary><div id="exception-fields" class="recipe-grid"></div><p id="exception-preview" aria-live="polite"></p></details>
+ <details><summary>예외 상황 시험 (선택)</summary><label><input type="checkbox" id="sphere-exception"> 40 mm 구 장입 · 공급 A·B에 1개씩 (간이 시뮬레이션)</label><p id="sphere-status"></p><div id="exception-fields" class="recipe-grid"></div><p id="exception-preview" aria-live="polite"></p></details>
  <details id="recipe-other-pressures"><summary>이번 투입 순서에 없는 공급호퍼 기준값</summary><div id="recipe-unused-source-fields" class="recipe-grid"></div></details>
  <div id="recipe-feed-receiver"></div>
  <fieldset><legend>WH-101 칭량 → RH-201 수취</legend><div id="recipe-transfer-fields" class="recipe-grid"></div>

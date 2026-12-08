@@ -48,6 +48,7 @@ public:
     UFUNCTION() void OverwriteSelectedRecipe();
     UFUNCTION() void ApplyRecipeDraft();
     UFUNCTION() void ToggleRecipeException();
+    UFUNCTION() void SphereExceptionChanged(bool Enabled);
     UFUNCTION() void RecipeExecutionModeChanged(FString Selection,ESelectInfo::Type SelectionType);
     bool ExceptionRunSelected() const;
     FString ExceptionStartFeedback;

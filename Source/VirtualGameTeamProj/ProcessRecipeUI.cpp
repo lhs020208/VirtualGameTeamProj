@@ -89,6 +89,11 @@ void UProcessControlUI::BuildRecipeControls(UCanvasPanel* Root)
  P->AddChildToVerticalBox(FaultToggle);FaultToggle->OnClicked.AddDynamic(this,&UProcessControlUI::ToggleRecipeException);
  auto* Fault=W->WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),TEXT("ExceptionBody"));
  P->AddChildToVerticalBox(Fault);Fault->SetVisibility(ESlateVisibility::Collapsed);
+ auto* Spheres=W->WidgetTree->ConstructWidget<UCheckBox>(UCheckBox::StaticClass(),TEXT("FaultSpheres40mm"));
+ Spheres->AddChild(Text(TEXT(""),TEXT("40 mm 구 장입 · 공급 A·B에 1개씩 (간이 시뮬레이션)")));
+ Spheres->OnCheckStateChanged.AddDynamic(this,&UProcessControlUI::SphereExceptionChanged);
+ Fault->AddChildToVerticalBox(Spheres);
+ Fault->AddChildToVerticalBox(Text(TEXT("SphereStatus"),TEXT("")));
  auto Choice=[&](const TCHAR* Name,const TCHAR* Title,const TArray<FString>& Items){
   auto* Column=W->WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),FName(*(FString(Name)+TEXT("Column"))));
   Fault->AddChildToVerticalBox(Column);Column->AddChildToVerticalBox(Text(TEXT(""),Title));
@@ -99,7 +104,7 @@ void UProcessControlUI::BuildRecipeControls(UCanvasPanel* Root)
   Column->AddChildToVerticalBox(Text(*(FString(Name)+TEXT("Error")),TEXT("")));
  };
  const TArray<FString> Sources={TEXT("공급 A"),TEXT("공급 B"),TEXT("공급 C"),TEXT("공급 D"),TEXT("공급 E"),TEXT("공급 F")};
- Choice(TEXT("FaultKind"),TEXT("고장 종류"),{TEXT("예외 상황 없음"),TEXT("밸브가 예기치 않게 열림"),TEXT("공급 압력 급락")});
+ Choice(TEXT("FaultKind"),TEXT("밸브·압력 고장"),{TEXT("밸브·압력 고장 없음"),TEXT("밸브가 예기치 않게 열림"),TEXT("공급 압력 급락")});
  Choice(TEXT("FaultSource"),TEXT("발생 조건 · 이번에 계량하는 공급원"),Sources);
  Choice(TEXT("FaultTarget"),TEXT("고장 대상 공급호퍼"),Sources);
  Fault->AddChildToVerticalBox(Text(TEXT("FaultValveTarget"),TEXT("고장 대상 · WH-101 출구 VT")));
@@ -223,6 +228,16 @@ void UProcessControlUI::RefreshRecipeList(const FString& SelectedFile)
  for(const auto& F:RecipeFiles)C->AddOption(F.Name+(F.Error.IsEmpty()?FString():TEXT(" · 파일 오류")));
  for(int I=0;I<RecipeFiles.Num();++I)if(RecipeFiles[I].File==Keep){C->SetSelectedIndex(I+1);break;}
 }
+void UProcessControlUI::SphereExceptionChanged(bool Enabled)
+{
+ auto* S=Service.Get();auto* W=Widget.Get();
+ if(!S||!W||Enabled==S->SphereExceptionEnabled())return;
+ if(S->SetSphereException(Enabled,RecipeMessage)&&Enabled){
+  if(auto* Modes=Cast<UComboBoxString>(W->GetWidgetFromName(TEXT("RecipeExecutionMode"))))Modes->SetSelectedIndex(1);
+ }
+ Refresh();
+}
+
 void UProcessControlUI::ToggleRecipeException()
 {
  if(auto* W=Widget.Get())if(auto* Panel=W->GetWidgetFromName(TEXT("ExceptionBody")))
@@ -268,7 +283,7 @@ bool UProcessControlUI::ReadRecipeDraft(FProcessRecipe& Out,FString& Error) cons
 {
  auto* W=Widget.Get();if(!W){Error=TEXT("레시피 화면 연결 없음");return false;}
  auto Native=[&](const TCHAR* N,double Original,double Scale){const FString* Text=OriginalRecipeText.Find(N);return OriginalRecipeValid&&Text&&*Text==TextOf(W,N)?Original:NumberOf(W,N)/Scale;};
- FProcessRecipe R;R.Mode=EProcessBatchMode::HopperSequence;R.Name=OriginalRecipeDraft.Name;R.ForeignBodyCharge=OriginalRecipeDraft.ForeignBodyCharge;
+ FProcessRecipe R;R.Mode=EProcessBatchMode::HopperSequence;R.Name=OriginalRecipeDraft.Name;
  const auto PreviousRows=ProcessRecipe::OrderedEntries(OriginalRecipeDraft);
  {
   for(int32 Slot=0;Slot<6;++Slot){
@@ -346,7 +361,7 @@ void UProcessControlUI::LoadSelectedRecipe()
 {
  if(!RecipeEditable()){Refresh();return;}auto* W=Widget.Get();auto* C=Cast<UComboBoxString>(W->GetWidgetFromName(TEXT("RecipeFileList")));const int I=C?C->GetSelectedIndex()-1:INDEX_NONE;
  FProcessRecipe R;if(!RecipeFiles.IsValidIndex(I))RecipeMessage=TEXT("불러올 레시피를 선택하세요.");
- else if(FProcessRecipeStore().Load(RecipeFiles[I].File,R,RecipeMessage)){FillRecipeDraft(R);if(auto* Modes=Cast<UComboBoxString>(W->GetWidgetFromName(TEXT("RecipeExecutionMode"))))Modes->SetSelectedIndex(0);RecipeLoadedPending=true;RecipeMessage=TEXT("불러오기 완료 · 편집값만 변경했습니다. 전체 적용 후 시작하세요.");}
+ else if(FProcessRecipeStore().Load(RecipeFiles[I].File,R,RecipeMessage)){FillRecipeDraft(R);if(auto* S=Service.Get();S&&!S->SphereExceptionEnabled())if(auto* Modes=Cast<UComboBoxString>(W->GetWidgetFromName(TEXT("RecipeExecutionMode"))))Modes->SetSelectedIndex(0);RecipeLoadedPending=true;RecipeMessage=TEXT("불러오기 완료 · 편집값만 변경했습니다. 전체 적용 후 시작하세요.");}
  Refresh();
 }
 void UProcessControlUI::CopyAppliedRecipe(){if(RecipeEditable())if(auto* S=Service.Get()){FillRecipeDraft(S->GetAppliedRecipe());RecipeMessage=TEXT("현재 적용값을 편집으로 복사했습니다. 장비 명령은 보내지 않았습니다.");}Refresh();}
@@ -375,6 +390,13 @@ void UProcessControlUI::RefreshRecipeControls()
  const bool Edit=!S->WebOwnsControl()&&!S->AutoRun.State.Active&&!S->State.AutomationActive&&!S->State.IsStopping();
  const auto Applied=S->GetAppliedRecipe();
  if(!RecipeDirty&&!RecipeLoadedPending&&!ProcessRecipe::Same(OriginalRecipeDraft,Applied))FillRecipeDraft(Applied);
+ if(auto* Check=Cast<UCheckBox>(W->GetWidgetFromName(TEXT("FaultSpheres40mm")))){
+  Check->SetIsChecked(S->SphereExceptionEnabled());
+  const FString Why=S->WebOwnsControl()?S->LocalOperatorReason():S->SphereExceptionChangeReason();
+  Check->SetIsEnabled(Why.IsEmpty());
+  Check->SetToolTipText(FText::FromString(Why));
+  Label(W,TEXT("SphereStatus"),Why.IsEmpty()?TEXT("레시피와 별도로 설정합니다. 운전 후 변경은 다음 초기 장입에 적용됩니다."):Why);
+ }
  if(auto* Body=W->GetWidgetFromName(TEXT("ExceptionBody"))){
   Body->SetIsEnabled(Edit);
   if(Body->GetVisibility()!=ESlateVisibility::Collapsed){
@@ -391,7 +413,7 @@ void UProcessControlUI::RefreshRecipeControls()
     Label(W,*(Name+TEXT("Error")),Field==Key?Issue:FString());
    }
    W->GetWidgetFromName(TEXT("FaultValveTarget"))->SetVisibility(K==1?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
-   Label(W,TEXT("FaultPreview"),!Issue.IsEmpty()?Issue:K>0&&Candidate.Exception.Kind.IsEmpty()?Why:ProcessRecipe::ExceptionPreview(Candidate.Exception));
+   Label(W,TEXT("FaultPreview"),!Issue.IsEmpty()?Issue:K>0&&Candidate.Exception.Kind.IsEmpty()?Why:K==0&&S->SphereExceptionEnabled()?ProcessRecipe::ForeignChargeDescription(EPlantForeignCharge::Spheres40mmAB):ProcessRecipe::ExceptionPreview(Candidate.Exception));
   }
  }
  const auto Sizes=S->LoadedDiametersMm();

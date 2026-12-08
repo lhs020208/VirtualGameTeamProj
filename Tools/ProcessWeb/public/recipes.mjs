@@ -1,5 +1,5 @@
 // Recipe configuration only. The native service revalidates the complete JSON authoritatively.
-export const batchKinds=['recipe_list','recipe_load','recipe_save','recipe_apply','recipe_charge','particle_charge','scale_zero','scale_load','scale_remove','scale_finish','scale_cancel','batch_start','batch_check','batch_resume','batch_abandon'];
+export const batchKinds=['sphere_on','sphere_off','recipe_list','recipe_load','recipe_save','recipe_apply','recipe_charge','particle_charge','scale_zero','scale_load','scale_remove','scale_finish','scale_cancel','batch_start','batch_check','batch_resume','batch_abandon'];
 export const readKinds=['recipe_list','recipe_load'];
 export const isBatch=k=>batchKinds.includes(k);
 export const emptyRecipe=()=>({schema:'virtual-game-team.batch-recipe',version:2,name:'',mode:'a_full',units:{mass:'kg',time:'simulation_s',speed:'rpm',pressure:'Pa_g'},feed_order:['supply-a'],materials:[{hopper_id:'supply-a',display_name:'원료 A',target_kg:0,tolerance_kg:0}],mixing:{target_rpm:0,duration_s:0},additive:{enabled:false,hopper_id:'supply-c',scheduled:false,delay_s:0},hopper_pressure_targets:{supply_to_weighing:{'supply-common':500,weigher:-500,receiver:0},weighing_to_receiver:{'supply-common':0,weigher:500,receiver:-1000}}});
@@ -40,8 +40,8 @@ export function decodeRecipe(text,allowUnnamed=false){
  if(r&&Object.hasOwn(r,'foreign_body_charge')){
   const {foreign_body_charge,...base}=r;
   if(!['spheres_40mm_ab','screw_a_ring_b','ring_a_screw_b'].includes(foreign_body_charge))throw Error('미지원 이물질 장입 조합');
-  if(['이물질 장입 · A 나사 / B 고무링','이물질 장입 · A 고무링 / B 나사'].includes(base.name))base.name='이물질 장입 · A·B 40 mm 구';
-  return {...decodeRecipe(JSON.stringify(base),allowUnnamed),foreign_body_charge:'spheres_40mm_ab'};
+  if(['이물질 장입 · A·B 40 mm 구','이물질 장입 · A 나사 / B 고무링','이물질 장입 · A 고무링 / B 나사'].includes(base.name))base.name='A·B 각 1,000개';
+  return decodeRecipe(JSON.stringify(base),allowUnnamed);
  }
  if(r?.version===7){
   const {base_version,exception_test,...base}=r;

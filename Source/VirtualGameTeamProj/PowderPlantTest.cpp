@@ -1033,7 +1033,9 @@ bool APowderPlantTest::SetParticleSimulationSettings(const TArray<int32>& Counts
    powder::GranularConfig Config;Config.plant=true;Config.plant_data=std::move(Data);Config.radius=Radius;Config.count=unsigned(Charge.size());
    Config.plant_particle_radii.assign(Radii.begin(),Radii.end());powder::validate_granular_initial(Config,Charge);
   }
-  InitialParticleCountsOverride=Counts;OverrideParticleCounts=true;SimulationMode=Mode;ComputeBackend=EPlantComputeBackend::OpenCL;ResetSimulation();Reason=Error;return Error.IsEmpty();
+  InitialParticleCountsOverride=Counts;OverrideParticleCounts=true;SimulationMode=Mode;
+  if(Mode!=EPlantSimulationMode::Simplified)RequestedForeignCharge=EPlantForeignCharge::None;
+  ComputeBackend=EPlantComputeBackend::OpenCL;ResetSimulation();Reason=Error;return Error.IsEmpty();
  }catch(const std::exception& E){Reason=UTF8_TO_TCHAR(E.what());return false;}
 }
 void APowderPlantTest::ApplySimulationFrameRate(){

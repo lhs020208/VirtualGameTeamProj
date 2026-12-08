@@ -51,7 +51,7 @@ function field(id,label,{unit='',step=1,type='number',options=[],parent=$('recip
 const slots=[...'abcdef'];
 const suppliers=slots.map(k=>[k,'공급 '+k.toUpperCase()]);
 const faultField=(key,title,options)=>field('fault-'+key,title,{...options,parent:$('exception-fields')});
-faultField('kind','고장 종류',{type:'text',options:[['','예외 상황 없음'],['vt_open','밸브가 예기치 않게 열림'],['supply_pressure_drop','공급 압력 급락']]});
+faultField('kind','밸브·압력 고장',{type:'text',options:[['','밸브·압력 고장 없음'],['vt_open','밸브가 예기치 않게 열림'],['supply_pressure_drop','공급 압력 급락']]});
 faultField('source','발생 조건 · 이번에 계량하는 공급원',{type:'text',options:suppliers});
 faultField('target','고장 대상 공급호퍼',{type:'text',options:suppliers});
 faultField('arrivals','이번 원료의 WH-101 도착 개수 이상',{unit:'개'});
@@ -141,7 +141,7 @@ const value=k=>{const f=fields.get(k);return f.type==='check'?f.input.checked:f.
 // Unedited values use the exact decoded number, never a formatted display converted back to kg/Pa.
 const preserved=(k,raw,scale=1)=>fields.get(k).input.value===fields.get(k).initial&&raw!==undefined?raw:value(k)/scale;
 function collect(){
- const r=emptyRecipe();if(original.foreign_body_charge)r.foreign_body_charge=original.foreign_body_charge;r.name=original.name;r.mode='hopper_sequence';r.version=3;
+ const r=emptyRecipe();r.name=original.name;r.mode='hopper_sequence';r.version=3;
  const keys=slots.filter(k=>value('hopper-'+k));
  r.materials=keys.map(k=>{
   const id='supply-'+value('hopper-'+k),role=value('role-'+k),full=value('amount-'+k)==='full';
@@ -201,7 +201,7 @@ function validation(){let first='';for(const f of fields.values())f.err.textCont
  const fault=r.exception_test;
  const issues=exceptionErrors(r);
  for(const [key,why] of Object.entries(issues))fail('fault-'+key,why);
- $('exception-preview').textContent=Object.keys(issues).length?(fault?.kind==='vt_open'?'대상 · WH-101 출구 VT · ':'')+'입력값을 확인하세요.':exceptionPreview(fault);
+ $('exception-preview').textContent=Object.keys(issues).length?(fault?.kind==='vt_open'?'대상 · WH-101 출구 VT · ':'')+'입력값을 확인하세요.':fault?exceptionPreview(fault):'밸브·압력 고장 없음';
  const used=new Set();
  for(const k of slots){
   const source=value('hopper-'+k);
@@ -228,7 +228,7 @@ function operationReason(k){const ctx=webContext();const ownPending=ctx.records.
 async function send(k,extra={},intent=k){const scope=identity,version=editVersion;feedback='요청 접수 · 처리 확인 중';render();const r=await sendCommand(k,'plant',0,'none',extra);if(r&&identity===scope){intents.set(r.request_id,{intent,version});consume();}render();}
 function consume(){const ctx=webContext();for(const r of ctx.records){if(!intents.has(r.request_id)||pending(r.status))continue;const {intent,version}=intents.get(r.request_id);intents.delete(r.request_id);feedback=`${statusLabels[r.status]??r.status} · ${r.message??''}`;
  if(r.status==='applied'&&r.data){if(intent==='recipe_list'){files=r.data.files??[];const selected=$('recipe-files').value;$('recipe-files').replaceChildren(make('option',filePlaceholder));$('recipe-files').firstChild.value='';for(const f of files){const o=make('option',f.name+(f.error?' · 파일 오류':''));o.value=f.file_id;$('recipe-files').append(o);}if(files.some(f=>f.file_id===selected))$('recipe-files').value=selected;if(r.data.truncated)feedback+=' · 목록 128개 한도';}
- if(intent==='recipe_load'){try{$('execution-mode').value='normal';fill(decodeRecipe(r.data.recipe_json));loadedDraft=true;loaded={file_id:r.data.file_id,file_version:r.data.file_version};feedback='불러오기 완료 · 편집값만 변경. 전체 적용 후 공정 화면에서 시작하세요.';}catch(e){feedback=e.message;}}
+ if(intent==='recipe_load'){try{if(!webContext().packet?.envelope?.control?.batch_workflow?.sphere_exception_enabled)$('execution-mode').value='normal';fill(decodeRecipe(r.data.recipe_json));loadedDraft=true;loaded={file_id:r.data.file_id,file_version:r.data.file_version};feedback='불러오기 완료 · 편집값만 변경. 전체 적용 후 공정 화면에서 시작하세요.';}catch(e){feedback=e.message;}}
  if(intent==='recipe_save'){loaded={file_id:r.data.file_id,file_version:r.data.file_version};$('overwrite-confirm').checked=false;feedback='저장 완료 · 적용값·장비 상태는 바뀌지 않았습니다. 목록 새로고침으로 확인하세요.';}
  if(intent==='recipe_apply'){if(version===editVersion){editing=false;loadedDraft=false;appliedKey='';}feedback='레시피 적용됨 · 공정 화면에서 남은 시작 조건을 확인하세요.';}
  }
@@ -236,7 +236,7 @@ function consume(){const ctx=webContext();for(const r of ctx.records){if(!intent
 function render(){if(!$('recipe-panel'))return;const ctx=webContext(),w=ctx.packet?.envelope?.control?.batch_workflow,b=ctx.packet?.envelope?.snapshot?.batch;const id=ctx.packet?.envelope?ctx.packet.envelope.run_id+'|'+ctx.packet.envelope.snapshot?.epoch:'';
  const fresh=ctx.packet?.connection.status==='connected'&&!ctx.packet?.data_stale&&!ctx.unavailable&&ctx.packet?.envelope?.snapshot?.validity==='valid';
  if(fresh&&id!==identity){
-  identity=id;$('execution-mode').value='normal';reviewingStart=false;appliedKey='';files=[];loaded=null;intents.clear();feedback='';
+  identity=id;$('execution-mode').value=w?.sphere_exception_enabled?'exception':'normal';reviewingStart=false;appliedKey='';files=[];loaded=null;intents.clear();feedback='';
   fill(emptyRecipe());
   $('recipe-files').replaceChildren(new Option(filePlaceholder,''));
   $('overwrite-confirm').checked=false;
@@ -310,10 +310,14 @@ function render(){if(!$('recipe-panel'))return;const ctx=webContext(),w=ctx.pack
  const exceptionRun=$('execution-mode').value==='exception';
  let appliedRecipe;
  if(exceptionRun&&fresh&&w){try{appliedRecipe=JSON.parse(w.applied_json);}catch{}}
- const foreignCharge=appliedRecipe?.foreign_body_charge;
- const preview=foreignCharge&&!appliedRecipe?.exception_test
-  ? '이물질 장입 · 공급 A·B에 지름 40 mm 구 각 1개'
-  : exceptionPreview(appliedRecipe?.exception_test);
+ const spheres=Boolean(w?.sphere_exception_enabled);
+ const sphereBlock=!fresh?'최신 설비 상태 확인 중':operationReason(spheres?'sphere_off':'sphere_on');
+ $('sphere-exception').checked=spheres;
+ $('sphere-exception').disabled=Boolean(sphereBlock);
+ $('sphere-status').textContent=sphereBlock||'레시피와 별도로 설정합니다. 운전 후 변경은 다음 초기 장입에 적용됩니다.';
+ const preview=[spheres?'이물질 장입 · 공급 A·B에 지름 40 mm 구 각 1개':'',
+  appliedRecipe?.exception_test||!spheres?exceptionPreview(appliedRecipe?.exception_test):''].filter(Boolean).join(' · ');
+ if(!exceptionRun&&spheres){$('batch-start').disabled=true;$('start-reason').textContent='정상 실행을 하려면 예외 상황 시험에서 40 mm 구를 끄세요.';}
  $('execution-preview').textContent=exceptionRun?(fresh?preview:'현재 적용값 미확인'):'';
  $('batch-start').textContent=exceptionRun?'예외 상황 실행':'자동 배치 시작';
  if(exceptionRun){
@@ -365,7 +369,8 @@ const config=()=>{const w=webContext().packet?.envelope?.control?.batch_workflow
 $('show-charge').onclick=()=>{view(false);$('open-charge').click();};
 $('recipe-charge').onclick=()=>{view(false);$('open-charge').click();};
 $('recipe-apply').onclick=()=>{const v=validation();if(!v.error)send('recipe_apply',{...config(),recipe_json:JSON.stringify(v.r)});};$('recipe-save-new').onclick=()=>{const v=validation();if(!v.error)send('recipe_save',{recipe_json:JSON.stringify({...v.r,name:value('name')})});};$('recipe-overwrite').onclick=()=>{const v=validation();if(!v.error&&loaded&&$('overwrite-confirm').checked)send('recipe_save',{recipe_json:JSON.stringify({...v.r,name:value('name')}),...loaded,confirm:true});};
-$('execution-mode').onchange=render;
+$('sphere-exception').onchange=()=>{const enabled=$('sphere-exception').checked;if(enabled)$('execution-mode').value='exception';send(enabled?'sphere_on':'sphere_off');};
+$('execution-mode').onchange=()=>{if($('execution-mode').value==='normal'&&$('sphere-exception').checked&&!$('sphere-exception').disabled)send('sphere_off');else render();};
 $('batch-start').onclick=()=>send('batch_start',{...config(),execution_mode:$('execution-mode').value});for(const [id,k]of [['batch-check','batch_check'],['batch-resume','batch_resume'],['batch-abandon','batch_abandon']])$(id).onclick=()=>{const w=webContext().packet?.envelope?.control?.batch_workflow;send(k,{batch_id:w?.batch_id,check_token:w?.recovery?.check_token,confirm:k==='batch_abandon'&&$('abandon-confirm').checked});};
 $('diameter-review').onchange=render;
 fill(emptyRecipe());document.addEventListener('process-control',render);render();

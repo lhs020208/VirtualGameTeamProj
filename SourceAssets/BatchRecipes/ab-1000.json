@@ -1,7 +1,7 @@
 {
   "schema": "virtual-game-team.batch-recipe",
   "version": 5,
-  "name": "이물질 장입 · A·B 40 mm 구",
+  "name": "A·B 각 1,000개",
   "mode": "hopper_sequence",
   "units": {
     "mass": "kg",
@@ -92,6 +92,5 @@
       "target_basis": "mass",
       "target_count": 0
     }
-  },
-  "foreign_body_charge": "spheres_40mm_ab"
+  }
 }

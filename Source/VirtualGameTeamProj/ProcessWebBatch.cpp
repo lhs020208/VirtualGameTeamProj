@@ -13,7 +13,7 @@ FString Hash(const FString& Text){FTCHARToUTF8 B(*Text);FMD5 M;M.Update(reinterp
 void Number(J O,const TCHAR* K,double V,bool Known=true){if(Known&&FMath::IsFinite(V))O->SetNumberField(K,V);else O->SetField(K,MakeShared<FJsonValueNull>());}
 FString Stage(EProcessAutoStage S){return FProcessAutoRun::StageText(S);}
 }
-bool FProcessWebBatch::Handles(const FString& K){return K==TEXT("particle_charge")||K==TEXT("scale_zero")||K==TEXT("scale_load")||K==TEXT("scale_remove")||K==TEXT("scale_finish")||K==TEXT("scale_cancel")||K==TEXT("recipe_list")||K==TEXT("recipe_load")||K==TEXT("recipe_save")||K==TEXT("recipe_apply")||K==TEXT("recipe_charge")||K==TEXT("batch_start")||K==TEXT("batch_check")||K==TEXT("batch_resume")||K==TEXT("batch_abandon");}
+bool FProcessWebBatch::Handles(const FString& K){return K==TEXT("sphere_on")||K==TEXT("sphere_off")||K==TEXT("particle_charge")||K==TEXT("scale_zero")||K==TEXT("scale_load")||K==TEXT("scale_remove")||K==TEXT("scale_finish")||K==TEXT("scale_cancel")||K==TEXT("recipe_list")||K==TEXT("recipe_load")||K==TEXT("recipe_save")||K==TEXT("recipe_apply")||K==TEXT("recipe_charge")||K==TEXT("batch_start")||K==TEXT("batch_check")||K==TEXT("batch_resume")||K==TEXT("batch_abandon");}
 bool FProcessWebBatch::ReadOnly(const FString& K){return K==TEXT("recipe_list")||K==TEXT("recipe_load");}
 FString FProcessWebBatch::RecipeFingerprint(const UProcessControlService& S){return Hash(ProcessRecipe::Encode(S.GetAppliedRecipe()));}
 bool FProcessWebBatch::Checked(const UProcessControlService& S) const{return !CheckToken.IsEmpty()&&CheckKey==S.RecoveryReviewKey()&&S.AutoRun.CanRecover(S.State,FPlatformTime::Seconds()).IsEmpty();}
@@ -25,12 +25,13 @@ FString FProcessWebBatch::Reason(const FString& K,UProcessControlService& S,doub
  if(K==TEXT("recipe_load")||K==TEXT("recipe_save")||K==TEXT("recipe_apply")){
   if(A.Active||M.AutomationActive||M.IsStopping())return TEXT("자동 배치·정지 확인 중 · 이번 실행 설정을 유지합니다.");return FString();
  }
+ if(K==TEXT("sphere_on")||K==TEXT("sphere_off"))return S.SphereExceptionChangeReason();
  if(K==TEXT("particle_charge"))return S.ParticleChargeReason();
  if(K.StartsWith(TEXT("scale_")))return S.ScaleActionReason(K,Now);
  if(K==TEXT("recipe_charge"))return S.NewChargeReason();
  if(K==TEXT("batch_start")){
   if(A.RecoveryPending)return TEXT("복구할 배치가 있습니다. 상태 확인 후 남은 양 재개 또는 배치 포기를 선택하세요.");
-  return S.RecipeStartReason(false,Now);
+  return S.RecipeStartReason(S.SphereExceptionEnabled(),Now);
  }
  if(K==TEXT("batch_check")||K==TEXT("batch_resume")){
   const auto Why=S.AutoRun.CanRecover(M,Now);if(!Why.IsEmpty())return Why;
@@ -48,7 +49,9 @@ void FProcessWebBatch::Execute(const ProcessWebCommands::FCommand& C,UProcessCon
  if(C.Kind.StartsWith(TEXT("batch_"))&&C.Kind!=TEXT("batch_start")&&C.BatchId!=A.RunId.ToString(EGuidFormats::DigitsWithHyphens)){Rec.Message=TEXT("대상 배치 ID 변경 · 현재 배치를 다시 확인하세요.");return;}
  if((C.Kind==TEXT("particle_charge")||C.Kind==TEXT("recipe_apply")||C.Kind==TEXT("recipe_charge")||C.Kind==TEXT("batch_start"))&&(C.RecipeRevision!=LexToString(S.RecipeRevision)||C.RecipeFingerprint!=RecipeFingerprint(S))){Rec.Message=TEXT("적용 설정 버전 충돌 · 최신 적용값을 확인하세요.");return;}
  TGuardValue<bool> Guard(S.WebDispatch,true);R.Data=Obj();bool OK=false;
- if(C.Kind==TEXT("recipe_list")){
+ if(C.Kind==TEXT("sphere_on")||C.Kind==TEXT("sphere_off")){
+  OK=S.SetSphereException(C.Kind==TEXT("sphere_on"),Rec.Message);
+ }else if(C.Kind==TEXT("recipe_list")){
   TArray<TSharedPtr<FJsonValue>> List;const auto Entries=Store.List();
   for(const auto& F:Entries){if(List.Num()>=128)break;FString Id;for(const auto& Pair:Files)if(Pair.Value==F.File){Id=Pair.Key;break;}if(Id.IsEmpty()){Id=FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens);Files.Add(Id,F.File);}
    auto V=Obj();V->SetStringField(TEXT("file_id"),Id);V->SetStringField(TEXT("name"),F.Name);V->SetStringField(TEXT("error"),F.Error);V->SetStringField(TEXT("file_version"),F.Version);List.Add(MakeShared<FJsonValueObject>(V));}
@@ -93,7 +96,7 @@ void FProcessWebBatch::Execute(const ProcessWebCommands::FCommand& C,UProcessCon
   if(!C.Confirm){Rec.Message=TEXT("대상 배치 포기를 명시적으로 확인하세요.");return;}
   S.AbandonAutomaticBatch();CheckToken.Empty();OK=A.RecoveryAbandoned;
  }
- if(OK){Rec.Status=C.Kind==TEXT("batch_resume")?EProcessCommandStatus::Processing:EProcessCommandStatus::Applied;if(C.Kind!=TEXT("particle_charge")&&!C.Kind.StartsWith(TEXT("scale_")))Rec.Message=C.Kind==TEXT("recipe_charge")?TEXT("새 장입 초기화 · 새 작업자 상태 확인 필요"):C.Kind==TEXT("batch_resume")?TEXT("남은 양 재개 접수 · 기존 작업자 재개 승인 확인 중"):C.Kind==TEXT("batch_start")?TEXT("자동 시작 접수 · 확정 실행값으로 배치 생성. 배치 완료는 진행 상태에서 별도 확인"):TEXT("처리 완료 · 설정/조회는 장비 명령을 발행하지 않습니다.");
+ if(OK){Rec.Status=C.Kind==TEXT("batch_resume")?EProcessCommandStatus::Processing:EProcessCommandStatus::Applied;if(C.Kind!=TEXT("particle_charge")&&C.Kind!=TEXT("sphere_on")&&C.Kind!=TEXT("sphere_off")&&!C.Kind.StartsWith(TEXT("scale_")))Rec.Message=C.Kind==TEXT("recipe_charge")?TEXT("새 장입 초기화 · 새 작업자 상태 확인 필요"):C.Kind==TEXT("batch_resume")?TEXT("남은 양 재개 접수 · 기존 작업자 재개 승인 확인 중"):C.Kind==TEXT("batch_start")?TEXT("자동 시작 접수 · 확정 실행값으로 배치 생성. 배치 완료는 진행 상태에서 별도 확인"):TEXT("처리 완료 · 설정/조회는 장비 명령을 발행하지 않습니다.");
   if(C.Kind.StartsWith(TEXT("batch_"))){R.BatchId=A.RunId.ToString(EGuidFormats::DigitsWithHyphens);R.Data->SetStringField(TEXT("batch_id"),R.BatchId);}
  }else if(Rec.Message.IsEmpty())Rec.Message=TEXT("처리 실패 · 기존 설정·파일을 유지합니다.");
 }
@@ -130,6 +133,7 @@ TSharedPtr<FJsonObject> FProcessWebBatch::Describe(UProcessControlService& S,dou
  O->SetStringField(TEXT("scale_status"),S.ScaleStatus(Now));
  O->SetStringField(TEXT("scale_next"),S.ScaleNext());
  O->SetStringField(TEXT("applied_json"),ProcessRecipe::Encode(S.GetAppliedRecipe()));O->SetStringField(TEXT("recipe_revision"),LexToString(S.RecipeRevision));O->SetStringField(TEXT("recipe_fingerprint"),RecipeFingerprint(S));O->SetStringField(TEXT("execution_json"),Same?A.LockedRecipeJson:FString());O->SetStringField(TEXT("execution_recipe_revision"),Same?LexToString(A.ExecutionRecipeRevision):FString());O->SetStringField(TEXT("execution_recipe_fingerprint"),Same?Hash(A.LockedRecipeJson):FString());
+ O->SetBoolField(TEXT("sphere_exception_enabled"),S.SphereExceptionEnabled());
  O->SetStringField(TEXT("exception_start_reason"),S.RecipeStartReason(true,Now));
  const auto& H=S.TrialHistory;
  if(Same && H.Batch==A.RunId && H.Epoch==P.Epoch && H.Seconds>=0 && H.Sequence==P.Sequence && !H.Result.IsEmpty()){

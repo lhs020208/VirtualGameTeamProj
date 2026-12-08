@@ -27,6 +27,9 @@ public:
     bool ApplyParticleCounts(const TArray<int32>& Counts,FString& Reason);
     TArray<double> LoadedDiametersMm() const;
     FString ParticleChargeReason() const;
+    bool SphereExceptionEnabled() const;
+    FString SphereExceptionChangeReason() const;
+    bool SetSphereException(bool Enabled,FString& Reason);
     FString ChargeComparison(int32 Supplier, double Now) const;
     FString ScaleBlock(double Now) const;
     FString ScaleNext() const;
