@@ -130,6 +130,7 @@ void UProcessControlService::Tick()
         const auto Snapshot=A->GetSimulationSnapshot();
         const double ObservedAt=FPlatformTime::Seconds();
         State.Observe(Snapshot,ObservedAt,Transport());
+        if(TryLoadInitialForeignCharge())return; // Observe the new epoch before issuing commands.
         // Observe the reply before the automatic sequencer can issue its next target or protective stop.
         UpdateWarningScope(ObservedAt);
         ObserveCommandIntent(ObservedAt);
@@ -229,16 +230,31 @@ bool UProcessControlService::StartAutomaticA()
  FString Why;return StartRecipeExecution(TEXT("normal"),RecipeRevision,Why);
 }
 
-FString UProcessControlService::ExceptionStartReason() const
+FString UProcessControlService::RecipeStartReason(bool Exception,double Now,FString* InputKey) const
 {
+ if(InputKey)InputKey->Reset();
+ const auto* Actor=Source.Get();
+ if(Actor&&Actor->SimulationMode==EPlantSimulationMode::Simplified&&Actor->LoadedForeignCharge!=RecipeMetadata.ForeignBodyCharge){
+  if(InputKey)*InputKey=TEXT("charge");
+  return TEXT("레시피와 실제 이물질 장입이 다릅니다. ① 초기 장입에서 ‘초기 장입 적용·초기화’를 누르세요.");
+ }
+ if(Actor&&Actor->SnapshotEpoch!=State.Snapshot.Epoch)return TEXT("새 장입을 확인 중입니다.");
+ if(!Exception)return AutoRun.CanStart(State,Now,InputKey);
  const auto Recipe=GetAppliedRecipe();
- if(Recipe.Exception.Kind.IsEmpty())return TEXT("예외 상황을 설정하고 레시피 전체 검증·적용을 누르세요.");
+ if(Recipe.Exception.Kind.IsEmpty()){
+  if(Recipe.ForeignBodyCharge==EPlantForeignCharge::None)return TEXT("예외 상황을 설정하고 레시피 전체 검증·적용을 누르세요.");
+  if(!Actor||Actor->SimulationMode!=EPlantSimulationMode::Simplified){
+   if(InputKey)*InputKey=TEXT("charge");
+   return TEXT("이물질 장입 시험은 ① 초기 장입에서 간이 시뮬레이션을 선택해 적용하세요.");
+  }
+  return AutoRun.CanStart(State,Now,InputKey);
+ }
  FString Field;const auto Invalid=ProcessRecipe::ExceptionError(Recipe,Field);
  if(!Invalid.IsEmpty())return Invalid;
  if(!Source.IsValid()||!State.Connected||State.Snapshot.Validity!=EPlantValueValidity::Valid)return TEXT("최신 해석 작업자 상태를 기다리세요.");
  if(Recipe.Exception.Kind==TEXT("vt_open")&&!State.Snapshot.ValveExceptionSupported)return TEXT("현재 해석 모드 또는 장입 상태에서 전동 VT 열림 고장을 지원하지 않습니다.");
  if(Recipe.Exception.Kind==TEXT("supply_pressure_drop")&&!State.Snapshot.PressureExceptionSupported)return TEXT("현재 해석 모드 또는 장입 상태에서 공급 압력 고장을 지원하지 않습니다.");
- return AutoRun.CanStart(State,FPlatformTime::Seconds());
+ return AutoRun.CanStart(State,Now,InputKey);
 }
 
 bool UProcessControlService::StartRecipeExecution(const FString& Mode,int64 AppliedRevision,FString& Reason)
@@ -252,10 +268,11 @@ bool UProcessControlService::StartRecipeExecution(const FString& Mode,int64 Appl
  if(AutoRun.State.Active){Reason=TEXT("이미 진행 중인 배치입니다.");return false;}
  const FGuid Id=FGuid::NewGuid();
  auto R=GetAppliedRecipe();auto* Actor=Source.Get();
+ Reason=RecipeStartReason(Exception,FPlatformTime::Seconds());
+ if(!Reason.IsEmpty())return false;
  auto StartBatch=[&](){const bool OK=AutoRun.Start(Id,State,FPlatformTime::Seconds());if(!OK)Reason=AutoRun.State.Reason;return OK;};
  bool Started=false;
- if(Exception){
-  Reason=ExceptionStartReason();if(!Reason.IsEmpty())return false;
+ if(Exception&&!R.Exception.Kind.IsEmpty()){
   FPlantExceptionSnapshot Offer;Offer.BatchId=Id;Offer.Epoch=State.Snapshot.Epoch;Offer.RecipeRevision=AppliedRevision;
   const auto& F=R.Exception;
   Offer.Kind=F.Kind;Offer.Target=F.Target;Offer.Supplier=F.Supplier;Offer.Threshold=F.Arrivals;

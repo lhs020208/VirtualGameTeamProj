@@ -12,6 +12,7 @@ public class VirtualGameTeamProj : ModuleRules
         PrivateIncludePaths.Add(System.IO.Path.Combine(ModuleDirectory, "../../Physics/PowderCore/third_party/OpenCL"));
         PublicIncludePaths.Add(System.IO.Path.Combine(ModuleDirectory, "../../Physics/PowderCore/include"));
         string ProjectRoot = System.IO.Path.GetFullPath(System.IO.Path.Combine(ModuleDirectory, "../.."));
+        RuntimeDependencies.Add(System.IO.Path.Combine(ProjectRoot, "SourceAssets/BatchRecipes/foreign-spheres-40mm.json"));
         string CudaLibrary = System.IO.Path.Combine(ProjectRoot, "Intermediate/CUDA/powder_plant_cuda.lib");
         string CudaRuntime = System.IO.Path.Combine(ProjectRoot, "Intermediate/CUDAToolkit/lib/x64/cudart_static.lib");
         if (Target.Platform == UnrealTargetPlatform.Win64 && System.IO.File.Exists(CudaLibrary) && System.IO.File.Exists(CudaRuntime))

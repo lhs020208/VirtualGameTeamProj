@@ -184,31 +184,48 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
     if(!B.DoseFinalized&&!Report.Rejected){Report.LoadSeconds=Now;Report.LoadKg=Load.kg;}
     const bool Continuous=PairedTime>=0&&FMath::Abs((Now-Load.window_seconds)-PairedTime)<=double(C.dt)*.5;
     const double Rate=Continuous?FMath::Max(0.,(Load.kg-PreviousSensorKg)/Load.window_seconds):0.;
-    // A falling grain produces a short load-cell impact. Preserve the fast path near target,
-    // but use a short signed load trend as well during replenishment with ample headroom.
+    // The raw derivative includes the impulse from grains landing on the scale.
     constexpr double FilterSeconds=.20;
     const double FilterGain=1.-std::exp(-Load.window_seconds/FilterSeconds);
     const double FilteredKg=Continuous?FilteredSensorKg+FilterGain*(Load.kg-FilteredSensorKg):Load.kg;
     const double FilteredRate=Continuous?FMath::Max(0.,(FilteredKg-FilteredSensorKg)/Load.window_seconds):0.;
+    constexpr double BulkWindow=.40;
+    const double BulkGain=1.-std::exp(-Load.window_seconds/BulkWindow);
+    const double NextBulkMean=Continuous?BulkMeanKg+BulkGain*(FilteredKg-BulkMeanKg):FilteredKg;
+    const double BulkRate=Continuous?FMath::Max(0.,(NextBulkMean-BulkMeanKg)/Load.window_seconds):0.;
+    BulkMeanKg=NextBulkMean;
     PairedTime=Now;PreviousSensorKg=Load.kg;FilteredSensorKg=FilteredKg;
     if(Scope.ResumeIsolated&&Isolated&&AtTarget)StopFlow(true);
     if(!Closing&&!Holding&&MayClose){
         const double RemainingGrains=(Goal-Tolerance-PulseStartKg)/GrainKg;
         const bool LongTrim=HasTrim&&RemainingGrains>32.;
-        const double ForecastRate=LongTrim?FMath::Max(FilteredRate,.5*Rate):Rate;
+        const double Headroom=Goal-Tolerance-FMath::Max(Load.kg,FilteredKg);
+        const bool EarlyBulk=!HasTrim&&Headroom>FMath::Max(96.*GrainKg,.30*Goal);
+        const double ForecastRate=EarlyBulk?FilteredRate:LongTrim?FMath::Max(FilteredRate,.5*Rate):Rate;
         PeakRate=FMath::Max(ForecastRate,PeakRate*FMath::Exp(-Load.window_seconds));
         // The first cutoff uses only the WH reaction scale, its timestamps and shaft encoder.
         // For a large bulk dose, passage stops at the hold angle. Reserve that stroke,
         // the scale windows, flight time, and any larger run-on already measured for this batch.
         // For a short final pulse or small charge retain the full stroke and raw impact peak.
         const double StopAngle=RemainingGrains>32.?Aperture.HoldDegrees:0.;
-        const double Lead=FMath::Max(0.,Angle-StopAngle)/90.*C.wh_inlet_valve.travel_seconds
-            +2*Load.window_seconds+.35+(LongTrim?FilterSeconds:0.);
+        const double Stroke=FMath::Max(0.,Angle-StopAngle)/90.*C.wh_inlet_valve.travel_seconds;
+        const double Transit=2*Load.window_seconds+.35;
+        const double Lead=Stroke+Transit+(EarlyBulk||LongTrim?FilterSeconds:0.);
         const double Reserve=HasTrim?PeakRate*Lead:FMath::Max(PeakRate*Lead,1.25*LargestBulkRunOnKg);
         const double Base=PulseStartKg;
-        const double Budget=FMath::Max(GrainKg*.5,(Goal-Tolerance-Base)*(HasTrim?.35:.65));
-        const bool SensorCut=Load.kg>Base+Band&&(Load.kg+Reserve>=Goal-Tolerance-Band||
-            Load.kg-Base>=Budget);
+        const double Budget=FMath::Max(GrainKg*.5,(Goal-Tolerance-Base)*(HasTrim?.35:.82));
+        const double CutoffKg=Goal-Tolerance-Band;
+        bool SensorCut=Load.kg>Base+Band&&(Load.kg+Reserve>=CutoffKg||Load.kg-Base>=Budget);
+        if(EarlyBulk&&SensorCut&&Load.kg-Base<Budget){
+            // Under steady inflow, the closing disc progressively restricts passage.
+            // First reduce to a still-passable gap. Hold immediately if flight plus
+            // half the stroke, or the measured run-on, can already consume the margin.
+            const double ClosingReserve=FMath::Max(BulkRate*(Transit+.5*Stroke+FilterSeconds+BulkWindow),1.25*LargestBulkRunOnKg);
+            if(Load.kg+ClosingReserve<CutoffKg){
+                OpeningDegrees=FMath::Min(OpeningDegrees,.5*(Aperture.MinimumDegrees+BulkDegrees));
+                SensorCut=false;
+            }
+        }
         // A lone grain can settle in the upstream bend at the normal metering aperture.
         // Only widen for a charge that cannot exceed the recipe even if all of it arrives.
         const bool WholeCharge=Scope.FullStock||(Scope.Count>0&&Scope.Count==B.InitialCount)||
@@ -275,13 +292,13 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
     }else if(Holding&&MayClose&&Mean+Band<Goal-Tolerance){
         // Restart the flow forecast at the verified stationary load. A previous stroke's
         // delayed impact must not be carried over as inflow in the newly opened stroke.
-        FilteredSensorKg=Mean;
+        BulkMeanKg=FilteredSensorKg=Mean;
         const double Headroom=Goal-Tolerance-Mean;
         if(!HasTrim){
             LargestBulkRunOnKg=FMath::Max(LargestBulkRunOnKg,Mean-HoldStartKg);
             // A first conservative hold is a measurement, not a commitment to short trim pulses.
             // Allow another bulk stroke only with room for the observed run-on and a new dose.
-            const double BulkMargin=FMath::Max3(64.*GrainKg,.25*Goal,1.5*LargestBulkRunOnKg+8.*GrainKg);
+            const double BulkMargin=FMath::Max3(64.*GrainKg,.16*Goal,1.25*LargestBulkRunOnKg+8.*GrainKg);
             if(Headroom>BulkMargin&&Mean-PulseStartKg>Band){
                 Holding=false;OpeningDegrees=BulkDegrees;PulseStartKg=Mean;
                 PeakRate=0;SeatStableSince=-1;

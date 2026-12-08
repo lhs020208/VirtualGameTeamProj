@@ -62,6 +62,50 @@ void packed_neighbors(GranularConfig c){
   }
  }
 }
+// An ordinary grain and two 40 mm spheres approach across several powder cells.
+void two_large_spheres(GranularConfig c){
+ const auto gate=c.plant_data[plant_supplier_gates(c.plant_data)[0]];
+ const float z=gate.z+.4f;
+ std::vector<Grain> p{{gate.x-.0221f,gate.y,z,0},{gate.x,gate.y,z,0},{gate.x+.0401f,gate.y,z,1}};
+ std::vector<Grain> v(p.size());v[0].x=.6f;v[2].x=-.4f;
+ c.count=unsigned(p.size());c.radius=.02f;c.plant_particle_radii={.002f,.02f,.02f};
+ for(unsigned level:{0u,2u}){
+  c.plant_local_step_level=level;c.plant_large_spheres=0;
+  GranularGPU reference(c,p,v);reference.advance(4,0,false);
+  c.plant_large_spheres=2;
+  GranularGPU sparse(c,p,v);sparse.advance(4,0,false);
+  const auto expected=reference.snapshot(),actual=sparse.snapshot();
+  const auto expected_v=reference.velocity_snapshot(),actual_v=sparse.velocity_snapshot();
+  check(actual_v[0].x<.5f && actual_v[1].x<-.001f,"sphere/grain or sphere/sphere impulse missing");
+  for(size_t i=0;i<p.size();++i){
+   check(actual[i].w==expected[i].w && std::hypot(actual[i].x-expected[i].x,actual[i].y-expected[i].y,actual[i].z-expected[i].z)<3e-6f,
+         "sphere broad phase lost or duplicated a contact");
+   check(std::hypot(actual_v[i].x-expected_v[i].x,actual_v[i].y-expected_v[i].y,actual_v[i].z-expected_v[i].z)<.005f,"sphere contact velocity mismatch");
+  }
+ }
+}
+// A 40 mm sphere pushes a powder grain against a closed supply disc. Compare
+// the sparse and full reaction ledgers and check the grain stays on the inlet side.
+void loaded_disc(GranularConfig c){
+ const auto gate=c.plant_data[plant_supplier_gates(c.plant_data)[0]];
+ const float face=gate.z+plant_valve_disc_half_thickness_m;
+ c.count=2;c.radius=.02f;c.plant_large_spheres=1;c.plant_particle_radii={.002f,.02f};
+ std::vector<Grain> p{{gate.x,gate.y+.005f,face+.0021f,0},{gate.x,gate.y+.005f,face+.025f,0}};
+ std::vector<Grain> v(2);v[1].z=-.7f;
+ float reference=0;
+ for(bool sparse:{false,true}){
+  c.plant_sparse_valves=sparse;GranularGPU gpu(c,p,v);
+  float peak=0;
+  for(int i=0;i<12;++i){
+   gpu.advance(2,0,false);
+   check(gpu.snapshot()[0].z>=face+.0011f,"large sphere forced a powder grain through the disc");
+   peak=std::max(peak,float(gpu.plant_valve_states()[0].normal_n));
+  }
+  check(peak>0,"missing loaded-disc reaction");
+  if(sparse)check(std::abs(peak-reference)<.01f,"sparse loaded-disc reaction mismatch");
+  reference=peak;
+ }
+}
 // A valid contact with the closed disc accelerates a resting grain abruptly.
 void displacement_replay(GranularConfig c){
  auto gates=plant_supplier_gates(c.plant_data);
@@ -126,6 +170,6 @@ int main(int argc,char** argv){try{
  check(retry.timing.local_batch_replays==1,"backdriven closed disc did not retry in lockstep");
  compare(retry,reference,2.e-6f);
  check(std::abs(retry.valves[0].angle_rad-reference.valves[0].angle_rad)<1.e-6f,"replay advanced drive twice");
- packed_neighbors(c);sparse_load(c);displacement_replay(c);
+ packed_neighbors(c);sparse_load(c);displacement_replay(c);two_large_spheres(c);loaded_disc(c);
  std::cout<<"PASS local contacts, valve change, odd sweeps, rollback, IDs, clock and sparse reaction\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -141,7 +141,7 @@ const value=k=>{const f=fields.get(k);return f.type==='check'?f.input.checked:f.
 // Unedited values use the exact decoded number, never a formatted display converted back to kg/Pa.
 const preserved=(k,raw,scale=1)=>fields.get(k).input.value===fields.get(k).initial&&raw!==undefined?raw:value(k)/scale;
 function collect(){
- const r=emptyRecipe();r.name=original.name;r.mode='hopper_sequence';r.version=3;
+ const r=emptyRecipe();if(original.foreign_body_charge)r.foreign_body_charge=original.foreign_body_charge;r.name=original.name;r.mode='hopper_sequence';r.version=3;
  const keys=slots.filter(k=>value('hopper-'+k));
  r.materials=keys.map(k=>{
   const id='supply-'+value('hopper-'+k),role=value('role-'+k),full=value('amount-'+k)==='full';
@@ -308,9 +308,13 @@ function render(){if(!$('recipe-panel'))return;const ctx=webContext(),w=ctx.pack
   $('start-reason').textContent=first?guide:remaining||'시작 가능 · 현재 적용값으로 자동 배치를 시작합니다.';
  }
  const exceptionRun=$('execution-mode').value==='exception';
- let appliedFault;
- if(exceptionRun&&fresh&&w){try{appliedFault=JSON.parse(w.applied_json).exception_test;}catch{}}
- $('execution-preview').textContent=exceptionRun?(fresh?exceptionPreview(appliedFault):'현재 적용값 미확인'):'';
+ let appliedRecipe;
+ if(exceptionRun&&fresh&&w){try{appliedRecipe=JSON.parse(w.applied_json);}catch{}}
+ const foreignCharge=appliedRecipe?.foreign_body_charge;
+ const preview=foreignCharge&&!appliedRecipe?.exception_test
+  ? '이물질 장입 · 공급 A·B에 지름 40 mm 구 각 1개'
+  : exceptionPreview(appliedRecipe?.exception_test);
+ $('execution-preview').textContent=exceptionRun?(fresh?preview:'현재 적용값 미확인'):'';
  $('batch-start').textContent=exceptionRun?'예외 상황 실행':'자동 배치 시작';
  if(exceptionRun){
   const blocked=operationReason('batch_start')||((fresh?w?.exception_start_reason:undefined)??'예외 시험 작업자 지원 미확인');

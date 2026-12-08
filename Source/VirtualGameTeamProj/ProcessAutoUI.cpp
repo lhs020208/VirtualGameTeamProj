@@ -20,7 +20,13 @@ void UProcessControlUI::RecipeExecutionModeChanged(FString,ESelectInfo::Type)
 }
 void UProcessControlUI::StartAutomaticA()
 {
- if(Is3D())return;if(auto* S=Service.Get()){ExceptionStartFeedback.Reset();S->StartRecipeExecution(ExceptionRunSelected()?TEXT("exception"):TEXT("normal"),ReviewedExecutionRevision,ExceptionStartFeedback);Refresh();}
+ if(Is3D())return;
+ if(auto* S=Service.Get()){
+  ExceptionStartFeedback.Reset();
+  if(S->StartRecipeExecution(ExceptionRunSelected()?TEXT("exception"):TEXT("normal"),ReviewedExecutionRevision,ExceptionStartFeedback))
+   CloseViewPanels();
+  Refresh();
+ }
 }
 void UProcessControlUI::CheckBatchRecovery(){if(!Is3D())if(auto* S=Service.Get()){S->CheckAutomaticBatch();RememberRecoveryCheck();Refresh();}}
 void UProcessControlUI::ResumeBatchRecovery(){if(!Is3D()&&RecoveryCheckCurrent())if(auto* S=Service.Get()){S->ResumeAutomaticBatch();Refresh();}}
@@ -38,7 +44,7 @@ void UProcessControlUI::RefreshAutomatic()
  if(auto* B=Cast<UButton>(W->GetWidgetFromName(TEXT("AutoStartA")))){
   if(ReviewedExecutionRevision!=S->RecipeRevision)ExceptionStartFeedback.Reset();
   ReviewedExecutionRevision=S->RecipeRevision;
-  const FString Why=ExceptionRunSelected()?S->ExceptionStartReason():S->AutoRun.CanStart(S->State,FPlatformTime::Seconds());
+  const FString Why=S->RecipeStartReason(ExceptionRunSelected(),FPlatformTime::Seconds());
   B->SetVisibility(Snapshot.SupplyABatch.Supported&&!Is3D()?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
   B->SetIsEnabled(!Is3D()&&Why.IsEmpty());B->SetToolTipText(FText::FromString(Why));
  }

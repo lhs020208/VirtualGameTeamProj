@@ -112,6 +112,9 @@ __kernel void grid(__global const float4* pos,__global int* head,__global int* l
 #if PLANT_LOCAL_STEPS
  if(tick && (tick & ((int)schedule[i].w-1)))return;
 #endif
+#ifdef PLANT_SPHERE_FIRST
+ if(i>=PLANT_SPHERE_FIRST)return; // These neighbours are checked directly by every active particle.
+#endif
  int c=cellid(pos[i].xyz,cell,nx,ny,nz);if(c<0){atomic_or(error,1);link[i]=-1;return;}
 #if PLANT_LOCAL_STEPS
  insert_plant_grain(c,i,head,link,buckets);
@@ -156,6 +159,11 @@ __kernel void predict(__global float4* pos,__global float4* old,__global float4*
  int i=get_global_id(0);if(i>=n)return;
 #if PLANT_LOCAL_STEPS
  if(tick){int stride=(int)schedule[i].w;if(tick & (stride-1))return;dt*=stride;}
+#endif
+#ifdef PLANT_SPHERE_FIRST
+ // A rejected predictor may have left some scratch positions unwritten. The host
+ // rolls the window back; later steps must not turn that into a second air fault.
+ if(*error)return;
 #endif
  r=grain_radius(pos[i].w,r);float3 v;float3 external=(float3)(0,0,-9.81f);
 #if GRANULAR_COHESION
@@ -222,6 +230,9 @@ __kernel void predict(__global float4* pos,__global float4* old,__global float4*
 #if PLANT_LOCAL_STEPS
  // The first Jacobi sweep consumes exactly these predicted positions.
  int3 key=convert_int3(floor((pos[i].xyz+GRID_OFFSET)/cell));
+#ifdef PLANT_SPHERE_FIRST
+ if(i<PLANT_SPHERE_FIRST)
+#endif
  insert_plant_grain(plant_hash(key),i,head,link,buckets);
 #endif
 }
@@ -393,11 +404,26 @@ __kernel void audit_candidates(__global const float4* pos,int n,float r,__global
   if(!found)atomic_or(error,8);
  }
 }
+#ifdef PLANT_SPHERE_FIRST
+float3 large_sphere_contacts(int i,__global const float4* pos,__global const float4* old,float r,float mu){
+ float3 correction=(float3)(0);
+ for(int j=PLANT_SPHERE_FIRST;j<PLANT_SPHERE_END;++j){
+  if(i!=j)correction+=pair_correction(pos[i],pos[j],old[i].xyz,old[j].xyz,i,j,r,mu);
+ }
+ return correction;
+}
+#endif
 #if PLANT_LOCAL_STEPS
 float3 local_contact_correction(int i,__global const float4* pos,__global const float4* old,
  __global const int* head,__global const int* link,__global const int* buckets,float r,float cell,float mu){
  float4 a=pos[i];float3 correction=(float3)(0),origin=old[i].xyz;
- int3 lo=convert_int3(floor((a.xyz+GRID_OFFSET-2*r)/cell)),hi=convert_int3(floor((a.xyz+GRID_OFFSET+2*r)/cell));
+ float reach=2*r;
+#ifdef PLANT_SPHERE_FIRST
+ // 'cell' is 4.01 times the largest powder radius. Round up for the cell-boundary test.
+ reach=grain_radius(a.w,r)+cell*.25f;
+ correction=large_sphere_contacts(i,pos,old,r,mu);
+#endif
+ int3 lo=convert_int3(floor((a.xyz+GRID_OFFSET-reach)/cell)),hi=convert_int3(floor((a.xyz+GRID_OFFSET+reach)/cell));
  for(int z=lo.z;z<=hi.z;++z)for(int y=lo.y;y<=hi.y;++y)for(int x=lo.x;x<=hi.x;++x){
   int bucket=plant_hash((int3)(x,y,z)),count=head[bucket],base=9*bucket;
   int overflow=count>8?buckets[base+8]:-1;
@@ -406,7 +432,11 @@ float3 local_contact_correction(int i,__global const float4* pos,__global const 
    if(slot<8)j=buckets[base+slot];else {j=overflow;if(slot+1<count)overflow=link[j];}
    if(i!=j){
     float4 b=pos[j];float3 delta=a.xyz-b.xyz;
-    if(dot(delta,delta)<4*r*r)correction+=pair_correction(a,b,origin,old[j].xyz,i,j,r,mu);
+#ifdef PLANT_SPHERE_FIRST
+    // Large spheres span multiple hash tiles. A bucket alias must not apply a contact twice.
+    if(i>=PLANT_SPHERE_FIRST && any(convert_int3(floor((b.xyz+GRID_OFFSET)/cell))!=(int3)(x,y,z)))continue;
+#endif
+    if(dot(delta,delta)<reach*reach)correction+=pair_correction(a,b,origin,old[j].xyz,i,j,r,mu);
    }
   }
  }
@@ -424,6 +454,9 @@ __kernel void local_particle_sweep(__global const float4* pos,__global const flo
  int i=get_global_id(0);if(i>=n)return;
  if(tick && (tick & ((int)schedule[i].w-1))){next[i]=pos[i];return;}
  float3 correction=local_contact_correction(i,pos,old,head,link,buckets,r,cell,mu);
+#ifdef PLANT_SPHERE_FIRST
+ r=grain_radius(pos[i].w,r);
+#endif
  float l=length(correction);if(l>r*.35f)correction*=r*.35f/l;
  float4 p=pos[i];float3 q=p.xyz+correction;
  if(tick)check_local_travel(p.xyz,q,schedule[i].xyz,limit2,error);next[i]=(float4)(q,p.w);
@@ -469,10 +502,19 @@ __kernel void solve(__global const float4* pos,__global const float4* old,__glob
  { // On overflow traverse the entire original grid; never consume a truncated list.
 #if PLANT_IMPLICIT_CONTACT
  // Cell width exceeds twice the contact diameter; search only buckets touched by the contact AABB.
- int3 lo=convert_int3(floor((p+GRID_OFFSET-2*r)/cell));
- int3 hi=convert_int3(floor((p+GRID_OFFSET+2*r)/cell));
+ float reach=2*r;
+#ifdef PLANT_SPHERE_FIRST
+ reach=grain_radius(pos[i].w,r)+cell*.25f;
+ correction=large_sphere_contacts(i,pos,old,r,mu);
+#endif
+ int3 lo=convert_int3(floor((p+GRID_OFFSET-reach)/cell));
+ int3 hi=convert_int3(floor((p+GRID_OFFSET+reach)/cell));
  for(int z=lo.z;z<=hi.z;++z)for(int y=lo.y;y<=hi.y;++y)for(int x=lo.x;x<=hi.x;++x){
-  int j=head[plant_hash((int3)(x,y,z))];while(j>=0){if(j!=i){
+  int j=head[plant_hash((int3)(x,y,z))];while(j>=0){if(j!=i
+#ifdef PLANT_SPHERE_FIRST
+      && all(convert_int3(floor((pos[j].xyz+GRID_OFFSET)/cell))==(int3)(x,y,z))
+#endif
+     ){
 #else
  for(int z=-1;z<=1;z++)for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
   int3 c=q+(int3)(x,y,z);
@@ -554,7 +596,11 @@ __kernel void velocity(__global float4* pos,__global const float4* old,__global 
 #if GRANULAR_PROFILE_SPLIT
  ,__global const float4* normals,__global const float4* wallvelocities
 #endif
+#if defined(PLANT_SPHERE_FIRST) && PLANT_POWERED_VALVES
+ ,__global float4* bounds
+#else
  ,__global const float4* bounds
+#endif
 #if PLANT_FINAL_WALL
  ,__global const float4* wall_normals
 #endif
@@ -570,6 +616,9 @@ __kernel void velocity(__global float4* pos,__global const float4* old,__global 
 #if PLANT_LOCAL_STEPS
  ,__global const float4* schedule,int tick
 #endif
+#if defined(PLANT_SPHERE_FIRST) && PLANT_POWERED_VALVES && PLANT_SPARSE_VALVES
+ ,__global uint* touched
+#endif
  ){
  int i=get_global_id(0);if(i>=n)return;
 #if PLANT_LOCAL_STEPS
@@ -578,7 +627,23 @@ __kernel void velocity(__global float4* pos,__global const float4* old,__global 
 #if PLANT_WEIGHING
  const float max_radius=r;
 #endif
- r=grain_radius(pos[i].w,r);mu=grain_wall_mu(pos[i].w,mu);float3 p=pos[i].xyz;float3 v=vel[i].xyz+(p-predicted[i].xyz)/dt,wn,wv;
+#ifdef PLANT_SPHERE_FIRST
+ if(*error)return;
+#endif
+ r=grain_radius(pos[i].w,r);mu=grain_wall_mu(pos[i].w,mu);float3 p=pos[i].xyz;
+#if defined(PLANT_SPHERE_FIRST) && PLANT_POWERED_VALVES
+ float weighed=0.f;
+ p=limit_disc_compression(p,old[i].xyz,r,dt,bounds,n,i,&weighed
+#if PLANT_SPARSE_VALVES
+ ,touched
+#endif
+ );
+ pos[i].xyz=p;
+#if PLANT_WEIGHING
+ weighing[i].x+=weighed;
+#endif
+#endif
+ float3 v=vel[i].xyz+(p-predicted[i].xyz)/dt,wn,wv;
  #if GRANULAR_COHESION
  v=vel[i].xyz+contact_correction[i].xyz/dt;
 #endif

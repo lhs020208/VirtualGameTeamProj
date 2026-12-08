@@ -30,7 +30,7 @@ FString FProcessWebBatch::Reason(const FString& K,UProcessControlService& S,doub
  if(K==TEXT("recipe_charge"))return S.NewChargeReason();
  if(K==TEXT("batch_start")){
   if(A.RecoveryPending)return TEXT("복구할 배치가 있습니다. 상태 확인 후 남은 양 재개 또는 배치 포기를 선택하세요.");
-  return S.AutoRun.CanStart(M,Now);
+  return S.RecipeStartReason(false,Now);
  }
  if(K==TEXT("batch_check")||K==TEXT("batch_resume")){
   const auto Why=S.AutoRun.CanRecover(M,Now);if(!Why.IsEmpty())return Why;
@@ -81,7 +81,7 @@ void FProcessWebBatch::Execute(const ProcessWebCommands::FCommand& C,UProcessCon
    ExecutionBatch=A.RunId.ToString(EGuidFormats::DigitsWithHyphens);ExecutionRecipeRevision=C.RecipeRevision;
    R.Data->SetStringField(TEXT("recipe_revision"),ExecutionRecipeRevision);
    R.Data->SetStringField(TEXT("execution_mode"),A.ExecutionMode);
-  }else if(Rec.Message.IsEmpty())Rec.Message=S.AutoRun.CanStart(M,FPlatformTime::Seconds());
+  }else if(Rec.Message.IsEmpty())Rec.Message=S.RecipeStartReason(C.ExecutionMode==TEXT("exception"),FPlatformTime::Seconds());
  }else if(C.Kind==TEXT("batch_check")){
   S.CheckAutomaticBatch();Rec.Message=S.AutoRun.CanRecover(M,FPlatformTime::Seconds());OK=Rec.Message.IsEmpty();
   if(OK){CheckKey=S.RecoveryReviewKey();CheckToken=FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens);R.Data->SetStringField(TEXT("check_token"),CheckToken);}
@@ -120,7 +120,7 @@ TSharedPtr<FJsonObject> FProcessWebBatch::Describe(UProcessControlService& S,dou
  AddPressure(TEXT("weigher"));AddPressure(TEXT("receiver"));
  O->SetObjectField(TEXT("hopper_pressure_routes"),Pressures);
  FString StartInput;
- const FString StartReason=S.AutoRun.CanStart(S.State,Now,&StartInput);
+ const FString StartReason=S.RecipeStartReason(false,Now,&StartInput);
  O->SetStringField(TEXT("start_input"),StartInput);
  O->SetStringField(TEXT("start_condition"),StartReason);
  TArray<TSharedPtr<FJsonValue>> Sizes;
@@ -130,7 +130,7 @@ TSharedPtr<FJsonObject> FProcessWebBatch::Describe(UProcessControlService& S,dou
  O->SetStringField(TEXT("scale_status"),S.ScaleStatus(Now));
  O->SetStringField(TEXT("scale_next"),S.ScaleNext());
  O->SetStringField(TEXT("applied_json"),ProcessRecipe::Encode(S.GetAppliedRecipe()));O->SetStringField(TEXT("recipe_revision"),LexToString(S.RecipeRevision));O->SetStringField(TEXT("recipe_fingerprint"),RecipeFingerprint(S));O->SetStringField(TEXT("execution_json"),Same?A.LockedRecipeJson:FString());O->SetStringField(TEXT("execution_recipe_revision"),Same?LexToString(A.ExecutionRecipeRevision):FString());O->SetStringField(TEXT("execution_recipe_fingerprint"),Same?Hash(A.LockedRecipeJson):FString());
- O->SetStringField(TEXT("exception_start_reason"),S.ExceptionStartReason());
+ O->SetStringField(TEXT("exception_start_reason"),S.RecipeStartReason(true,Now));
  const auto& H=S.TrialHistory;
  if(Same && H.Batch==A.RunId && H.Epoch==P.Epoch && H.Seconds>=0 && H.Sequence==P.Sequence && !H.Result.IsEmpty()){
   auto V=Obj();

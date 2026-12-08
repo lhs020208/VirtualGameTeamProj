@@ -172,6 +172,7 @@ bool FInletBulkRefill::RunTest(const FString&)
  FPlantSupplyABatch Batch(C,Labels,Mass,Prep,true);
  if(!TestTrue(TEXT("capture large charge"),Batch.Capture(P,0,1,0)))return false;
  FPlantInletDoseTarget T;T.Count=1000;T.Kg=1000*Kg;T.Capture=1;T.Supplier=0;
+ C.wh_inlet_valve.travel_seconds=5.5f;
  const auto Aperture=FPlantInletAperture::ForSupplier(C,0,InletGate);
  FPlantInletDose Meter;Meter.Sync(T,1,0,Aperture,1000,C.count);
  auto& Supply=Drives[0];auto& Inlet=Drives[8];Supply.angle_rad=UE_HALF_PI;
@@ -186,13 +187,20 @@ bool FInletBulkRefill::RunTest(const FString&)
  auto Pipe=C.plant_data[Gate];Pipe.z-=.04f;
  for(auto& Grain:P)Grain=Pipe;
  Sample(0);Sample(80);
- if(!TestTrue(TEXT("first transient requests a measuring hold"),Meter.Holding))return false;
+ TestFalse(TEXT("single impact with most of the dose remaining keeps V102 open"),Meter.Holding);
+ Sample(200);
+ TestTrue(TEXT("first bulk warning tapers while particles can still pass"),
+  !Meter.Holding&&Meter.OpeningDegrees>=Aperture.MinimumDegrees&&Meter.OpeningDegrees<Aperture.BulkDegrees);
+ Sample(330);
+ TestFalse(TEXT("passable aperture stays open near one third during the initial impact"),Meter.Holding);
+ Sample(500);
+ if(!TestTrue(TEXT("sustained surge still requests a measuring hold"),Meter.Holding))return false;
  for(int N=0;N<400;++N)P[N]={0,0,1,0};
  for(int N=0;N<10&&Meter.Holding;++N)Sample(400);
- TestTrue(TEXT("400 of 1000 with measured run-on of 320 resumes bulk"),!Meter.Holding&&Meter.OpeningDegrees==Aperture.BulkDegrees);
- for(int N=0;N<40;++N)Sample(400);
- TestFalse(TEXT("bulk refill outlasts a short fine pulse"),Meter.Holding);
- Sample(530);
+ TestTrue(TEXT("400 of 1000 resumes bulk after measuring the actual run-on"),!Meter.Holding&&Meter.OpeningDegrees==Aperture.BulkDegrees);
+ for(int N=0;N<40;++N)Sample(N%2?400:411);
+ TestFalse(TEXT("ordinary scale impacts during bulk refill do not cycle the valve"),Meter.Holding);
+ Sample(530);Sample(640);Sample(710);
  if(!TestTrue(TEXT("rising load still stops the bulk refill"),Meter.Holding))return false;
  for(int N=400;N<840;++N)P[N]={0,0,1,0};
  for(int N=0;N<10&&Meter.Holding;++N)Sample(840);

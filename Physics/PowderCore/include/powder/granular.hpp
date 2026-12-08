@@ -37,6 +37,8 @@ struct GranularGasField {
 struct GranularGasExchange {std::vector<Grain> impulse_volume;std::vector<float> drag_rate_kg_s;unsigned steps=0;}; // xyz gas N*s, w time-mean deposited m3
 enum class GranularBackend { OpenCL=0, Cuda=1, CudaGraph=2, CudaPtx=3, CudaPtxGraph=4 };
 struct GranularConfig {
+ // A few trailing spheres are checked directly so they do not enlarge the powder grid.
+ unsigned plant_large_spheres=0;
  // Persistent particle IDs index the radii; radius is the broad-phase maximum.
  std::vector<float> plant_particle_radii;
  std::array<float,6> plant_supplier_radii{};

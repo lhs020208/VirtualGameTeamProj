@@ -268,7 +268,7 @@ bool UProcessControlUI::ReadRecipeDraft(FProcessRecipe& Out,FString& Error) cons
 {
  auto* W=Widget.Get();if(!W){Error=TEXT("레시피 화면 연결 없음");return false;}
  auto Native=[&](const TCHAR* N,double Original,double Scale){const FString* Text=OriginalRecipeText.Find(N);return OriginalRecipeValid&&Text&&*Text==TextOf(W,N)?Original:NumberOf(W,N)/Scale;};
- FProcessRecipe R;R.Mode=EProcessBatchMode::HopperSequence;R.Name=OriginalRecipeDraft.Name;
+ FProcessRecipe R;R.Mode=EProcessBatchMode::HopperSequence;R.Name=OriginalRecipeDraft.Name;R.ForeignBodyCharge=OriginalRecipeDraft.ForeignBodyCharge;
  const auto PreviousRows=ProcessRecipe::OrderedEntries(OriginalRecipeDraft);
  {
   for(int32 Slot=0;Slot<6;++Slot){

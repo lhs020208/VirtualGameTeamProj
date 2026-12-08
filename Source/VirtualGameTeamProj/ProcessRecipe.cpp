@@ -89,6 +89,12 @@ FString ProcessRecipe::ExceptionError(const FProcessRecipe& R,FString& Field)
  Field.Reset();return {};
 }
 
+FString ProcessRecipe::ForeignChargeDescription(EPlantForeignCharge Charge)
+{
+ if(Charge==EPlantForeignCharge::Spheres40mmAB)return TEXT("이물질 장입 · 공급 A·B에 지름 40 mm 구 각 1개");
+ return FString();
+}
+
 FString ProcessRecipe::ExceptionPreview(const FProcessRecipeException& E)
 {
  if(E.Kind.IsEmpty())return TEXT("예외 상황 없음");
@@ -145,6 +151,8 @@ FString ProcessRecipe::Encode(const FProcessRecipe& R)
 {
  const bool FullRows=R.Mode==EProcessBatchMode::HopperSequence&&R.Entries.ContainsByPredicate([](const auto& E){return E.FullStock;});
  Obj O=MakeShared<FJsonObject>();O->SetStringField(TEXT("schema"),TEXT("virtual-game-team.batch-recipe"));O->SetNumberField(TEXT("version"),!R.SupplierFeedPa.IsEmpty()?4:R.Mode==EProcessBatchMode::HopperSequence?3:Version);O->SetStringField(TEXT("name"),R.Name);O->SetStringField(TEXT("mode"),R.Mode==EProcessBatchMode::HopperSequence?TEXT("hopper_sequence"):ModeId(R.Mode));
+ if(R.ForeignBodyCharge!=EPlantForeignCharge::None)
+  O->SetStringField(TEXT("foreign_body_charge"),TEXT("spheres_40mm_ab"));
  Obj U=MakeShared<FJsonObject>();U->SetStringField(TEXT("mass"),TEXT("kg"));U->SetStringField(TEXT("time"),TEXT("simulation_s"));U->SetStringField(TEXT("speed"),TEXT("rpm"));U->SetStringField(TEXT("pressure"),TEXT("Pa_g"));O->SetObjectField(TEXT("units"),U);
  TArray<TSharedPtr<FJsonValue>> Steps,Materials;auto Ids=Order(R);
  const FString Labels[]={R.MaterialA,R.MaterialB,R.MaterialC};const double Targets[]={R.TargetAKg,R.TargetBKg,R.TargetCKg},Tolerances[]={R.ToleranceAKg,R.ToleranceBKg,R.ToleranceCKg};
@@ -200,6 +208,13 @@ bool ProcessRecipe::Decode(const FString& Text,FProcessRecipe& Out,FString& Erro
  if(Text.Len()>65536||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),O)||!O)return Fail(TEXT("레시피 JSON이 손상됐거나 크기 제한(64 KiB)을 초과했습니다."));
  FString Schema,Mode;double V=0;FProcessRecipe R;
  if(!Str(O,TEXT("schema"),Schema)||Schema!=TEXT("virtual-game-team.batch-recipe")||!Num(O,TEXT("version"),V)||(V!=1&&V!=Version&&V!=3&&V!=4&&V!=5&&V!=6&&V!=7))return Fail(TEXT("지원하지 않는 레시피 형식 또는 버전입니다."));
+ if(O->HasField(TEXT("foreign_body_charge"))){
+  FString Pair;
+  if(!Str(O,TEXT("foreign_body_charge"),Pair))return Fail(TEXT("미지원 이물질 장입 조합입니다."));
+  if(Pair==TEXT("spheres_40mm_ab")||Pair==TEXT("screw_a_ring_b")||Pair==TEXT("ring_a_screw_b"))R.ForeignBodyCharge=EPlantForeignCharge::Spheres40mmAB;
+  else return Fail(TEXT("미지원 이물질 장입 조합입니다."));
+  O->RemoveField(TEXT("foreign_body_charge"));
+ }
  if(V==7){
   const auto F=Sub(O,TEXT("exception_test"));auto& E=R.Exception;FString Supplier;double N=0;
   if(!Num(O,TEXT("base_version"),V)||V<2||V>6||V!=FMath::FloorToDouble(V)||
@@ -225,6 +240,7 @@ bool ProcessRecipe::Decode(const FString& Text,FProcessRecipe& Out,FString& Erro
  const bool RootKeys=Modern?Keys(O,{TEXT("schema"),TEXT("version"),TEXT("name"),TEXT("mode"),TEXT("units"),TEXT("feed_order"),TEXT("materials"),TEXT("mixing"),TEXT("additive"),TEXT("hopper_pressure_targets")}):Keys(O,{TEXT("schema"),TEXT("version"),TEXT("name"),TEXT("mode"),TEXT("units"),TEXT("feed_order"),TEXT("materials"),TEXT("mixing"),TEXT("additive")});
  if(!RootKeys)return Fail(TEXT("레시피 필드가 누락됐거나 지원하지 않는 필드가 있습니다. 실행 상태/명령은 레시피가 아닙니다."));
  if(!Str(O,TEXT("name"),R.Name)||!Str(O,TEXT("mode"),Mode))return Fail(TEXT("레시피 이름/모드 형식 오류"));
+ if(R.ForeignBodyCharge==EPlantForeignCharge::Spheres40mmAB&&(R.Name==TEXT("이물질 장입 · A 나사 / B 고무링")||R.Name==TEXT("이물질 장입 · A 고무링 / B 나사")))R.Name=TEXT("이물질 장입 · A·B 40 mm 구");
  if((V==3||V==6)&&Mode!=TEXT("hopper_sequence"))return Fail(TEXT("호퍼별 투입 행에는 hopper_sequence 모드가 필요합니다."));
  if(V>=3&&Mode==TEXT("hopper_sequence"))R.Mode=EProcessBatchMode::HopperSequence;else if(Mode==TEXT("a_full"))R.Mode=EProcessBatchMode::Full;else if(Mode==TEXT("a_target"))R.Mode=EProcessBatchMode::TargetMass;else if(Mode==TEXT("sequential_ab"))R.Mode=EProcessBatchMode::SequentialAB;else return Fail(TEXT("미지원 배치 모드입니다."));
  Obj U=Sub(O,TEXT("units")),Mix=Sub(O,TEXT("mixing")),C=Sub(O,TEXT("additive"));FString Mass,Time,Speed,Hopper,PressureUnit;
@@ -289,10 +305,27 @@ FString ProcessRecipe::Summary(const FProcessRecipe& R)
  }
  FString Result=FString::Join(Steps,TEXT(" → "))+TEXT(" · ")+ProcessDisplay::Number(R.TargetRPM)+TEXT(" RPM · 혼합 ")+ProcessDisplay::Number(R.MixingSeconds)+TEXT("초");
  if(R.AdditiveEnabled)Result+=R.Scheduled?TEXT(" · 첨가제 예약 ")+ProcessDisplay::Number(R.DelaySeconds)+TEXT("초"):FString(TEXT(" · 첨가제 초기 투입"));
+ if(R.ForeignBodyCharge!=EPlantForeignCharge::None)Result+=TEXT("\n")+ForeignChargeDescription(R.ForeignBodyCharge);
  return Result+PressureText;
 }
 
-FProcessRecipeStore::FProcessRecipeStore(FString Directory):Root(Directory.IsEmpty()?FPaths::ProjectSavedDir()/TEXT("BatchRecipes"):MoveTemp(Directory)){}
+FProcessRecipeStore::FProcessRecipeStore(FString Directory):Root(Directory.IsEmpty()?FPaths::ProjectSavedDir()/TEXT("BatchRecipes"):Directory){
+ if(Directory.IsEmpty()){
+  const FString File=TEXT("foreign-spheres-40mm.json");
+  auto& Files=IFileManager::Get();
+  if(!Files.FileExists(*(Root/File))){
+   Files.MakeDirectory(*Root,true);
+   Files.Copy(*(Root/File),*(FPaths::ProjectDir()/TEXT("SourceAssets/BatchRecipes")/File),false);
+  }
+  // Retire only unchanged copies of the superseded bundled preset. Keep custom recipes.
+  for(const FString Legacy:{FString(TEXT("foreign-screw-a-ring-b.json")),FString(TEXT("foreign-ring-a-screw-b.json"))}){
+   if(!Files.FileExists(*(Root/Legacy)))continue;
+   FProcessRecipe Old,Current;FString Why;
+   if(Load(Legacy,Old,Why)&&Load(File,Current,Why)&&ProcessRecipe::Encode(Old)==ProcessRecipe::Encode(Current))
+    Files.Delete(*(Root/Legacy));
+  }
+ }
+}
 bool FProcessRecipeStore::SafeFile(const FString& F) const{return !F.IsEmpty()&&F.Len()<=120&&F.EndsWith(TEXT(".json"))&&F==FPaths::GetCleanFilename(F)&&!F.Contains(TEXT(".."))&&!F.Contains(TEXT(":"))&&!F.Contains(TEXT("/"))&&!F.Contains(TEXT("\\"));}
 bool FProcessRecipeStore::Load(const FString& File,FProcessRecipe& Out,FString& Error) const
 {

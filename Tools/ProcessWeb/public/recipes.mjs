@@ -37,6 +37,12 @@ export function exceptionPreview(f){
 }
 export function decodeRecipe(text,allowUnnamed=false){
  if(typeof text!=='string'||text.length>8192)throw Error('레시피 크기·형식 오류');let r;try{r=JSON.parse(text);}catch{throw Error('손상된 레시피 JSON');}
+ if(r&&Object.hasOwn(r,'foreign_body_charge')){
+  const {foreign_body_charge,...base}=r;
+  if(!['spheres_40mm_ab','screw_a_ring_b','ring_a_screw_b'].includes(foreign_body_charge))throw Error('미지원 이물질 장입 조합');
+  if(['이물질 장입 · A 나사 / B 고무링','이물질 장입 · A 고무링 / B 나사'].includes(base.name))base.name='이물질 장입 · A·B 40 mm 구';
+  return {...decodeRecipe(JSON.stringify(base),allowUnnamed),foreign_body_charge:'spheres_40mm_ab'};
+ }
  if(r?.version===7){
   const {base_version,exception_test,...base}=r;
   if(![2,3,4,5,6].includes(base_version)||!exact(exception_test,['kind','supplier','target','wh_arrivals','duration_s',...(exception_test?.kind==='supply_pressure_drop'?['pressure_pa']:[])]))throw Error('예외 상황 규격·필드 오류');

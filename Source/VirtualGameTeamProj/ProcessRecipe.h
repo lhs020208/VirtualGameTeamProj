@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "ProcessAutoTypes.h"
+#include "PlantSimulationMode.h"
 #include "ProcessRecipe.generated.h"
 
 // A trigger observes arrivals from the current feed operation of Supplier only.
@@ -23,6 +24,7 @@ struct FProcessRecipe
  GENERATED_BODY()
  UPROPERTY(BlueprintReadOnly) TArray<FProcessFeedEntry> Entries;
  UPROPERTY() FProcessRecipeException Exception;
+ UPROPERTY(BlueprintReadOnly) EPlantForeignCharge ForeignBodyCharge=EPlantForeignCharge::None;
  UPROPERTY(BlueprintReadOnly) FString Name;
  UPROPERTY(BlueprintReadOnly) EProcessBatchMode Mode=EProcessBatchMode::Full;
  UPROPERTY(BlueprintReadOnly) FString MaterialA=TEXT("원료 A");
@@ -68,6 +70,7 @@ namespace ProcessRecipe
 
  FString ExceptionError(const FProcessRecipe& R,FString& Field);
  FString ExceptionPreview(const FProcessRecipeException& E);
+ FString ForeignChargeDescription(EPlantForeignCharge Charge);
  FString ValidateEntries(const TArray<FProcessFeedEntry>& Entries,bool WithAdditive);
  TArray<FProcessFeedEntry> OrderedEntries(const FProcessRecipe& R);
  FString Validate(const FProcessRecipe& R,bool AllowUnnamed=false);

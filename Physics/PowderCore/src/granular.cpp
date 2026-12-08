@@ -61,7 +61,11 @@ void validate_granular_initial(GranularConfig c,const std::vector<Grain>& p){
  const float maxr=c.binary_materials?float(std::max(c.materials[0].radius_m,c.materials[1].radius_m)):c.radius;
  if(c.binary_materials)for(auto& m:c.materials)m.validate();
  const float rmax=maxr;require(std::isfinite(rmax)&&(c.plant?rmax>=.001f:rmax>.001f)&&rmax<.03f,"external radius outside GPU range");
- std::map<std::array<int,3>,std::vector<std::size_t>> grid;const double pitch=2*double(maxr),tol=1.e-6;
+ require(c.plant_large_spheres<=p.size() && (!c.plant_large_spheres || c.plant_particle_radii.size()==p.size()),"invalid initial sphere count");
+ const size_t bulk_count=p.size()-c.plant_large_spheres;
+ const float grid_radius=c.plant_large_spheres&&bulk_count
+   ? *std::max_element(c.plant_particle_radii.begin(),c.plant_particle_radii.begin()+bulk_count) : maxr;
+ std::map<std::array<int,3>,std::vector<std::size_t>> grid;const double pitch=2*double(grid_radius),tol=1.e-6;
  for(std::size_t i=0;i<p.size();++i){auto a=p[i];float x=a.x,y=a.y,z=a.z;
   const float r=c.binary_materials?float(c.materials[a.w==0?0:1].radius_m):radius_at(i);
   require(std::isfinite(x)&&std::isfinite(y)&&std::isfinite(z)&&(c.plant?(a.w>=0&&a.w<32&&std::floor(a.w)==a.w):(a.w==0||a.w==1)),"invalid external position or group");
@@ -74,7 +78,9 @@ void validate_granular_initial(GranularConfig c,const std::vector<Grain>& p){
    for(unsigned k=0;k<6;k++){float angle=k*1.04719755f,co=std::cos(angle),si=std::sin(angle);float lx=x-(-.375f+k*.15f),ly=co*y+si*(z-.21f)-.095f,lz=-si*y+co*(z-.21f);float beta=k%2?-.4f:.4f;float tx=std::cos(beta)*lx+std::sin(beta)*ly,ty=-std::sin(beta)*lx+std::cos(beta)*ly;float dx=std::max(0.f,std::abs(tx)-.045f),dy=std::max(0.f,std::abs(ty)-.07f),dz=std::max(0.f,std::abs(lz)-.012f);require(dx*dx+dy*dy+dz*dz>=(r-tol)*(r-tol),"initial particle overlaps paddle");}
   }
   std::array<int,3> key{int(std::floor(x/pitch)),int(std::floor(y/pitch)),int(std::floor(z/pitch))};
-  for(int dz=-1;dz<=1;dz++)for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){auto it=grid.find({key[0]+dx,key[1]+dy,key[2]+dz});if(it==grid.end())continue;for(auto j:it->second){double ax=x-p[j].x,ay=y-p[j].y,az=z-p[j].z;require(ax*ax+ay*ay+az*az>=std::pow(double(r)+(c.binary_materials?c.materials[p[j].w==0?0:1].radius_m:radius_at(j))-tol,2),"initial particles overlap (including between emitters)");}}
+  // The two trailing outliers may overlap an earlier sphere or powder several cells away.
+  const int span=i<bulk_count?1:int(std::ceil((double(r)+maxr)/pitch));
+  for(int dz=-span;dz<=span;dz++)for(int dy=-span;dy<=span;dy++)for(int dx=-span;dx<=span;dx++){auto it=grid.find({key[0]+dx,key[1]+dy,key[2]+dz});if(it==grid.end())continue;for(auto j:it->second){double ax=x-p[j].x,ay=y-p[j].y,az=z-p[j].z;require(ax*ax+ay*ay+az*az>=std::pow(double(r)+(c.binary_materials?c.materials[p[j].w==0?0:1].radius_m:radius_at(j))-tol,2),"initial particles overlap (including between emitters)");}}
   grid[key].push_back(i);
  }
 }
@@ -143,6 +149,13 @@ struct GranularGPU::Impl {
  char text[256]{};check(api.clGetDeviceInfo(device,CL_DEVICE_NAME,sizeof(text),text,nullptr),"device name");name=text;
  cl_int err=0;context=api.clCreateContext(nullptr,1,&device,nullptr,nullptr,&err);check(err,"context");queue=api.clCreateCommandQueue(context,device,c.profile?CL_QUEUE_PROFILING_ENABLE:0,&err);check(err,"queue");
  program=api.clCreateProgramWithSource(context,1,&source,nullptr,&err);check(err,"program");std::string options=std::string("-cl-std=CL1.2 -DGRANULAR_BOUNDS_FAST=")+(c.fast_bounds?"1":"0")+" -DGRANULAR_MX301="+(c.test_mixer?"1":"0")+" -DGRANULAR_PROFILE_SPLIT="+(c.profile_split?"1":"0")+" -DGRANULAR_CANDIDATES="+(c.candidates?"1":"0")+" -DGRANULAR_REUSE="+(c.candidate_reuse?"1":"0")+" -DGRANULAR_BOUNDARY_CANDIDATES="+(c.boundary_candidates?"1":"0")+" -DGRANULAR_KERNEL_OPTIMIZE="+(c.kernel_optimize?"1":"0");std::ostringstream defines;defines<<std::scientific<<std::setprecision(9);
+ float grid_radius=c.radius;
+ if(c.plant_large_spheres){
+  require(c.plant&&c.simplified_plant&&!c.candidates&&!c.rotation&&!cohesive&&c.plant_large_spheres<=c.count&&c.plant_particle_radii.size()==c.count,"invalid large sphere grid");
+  const unsigned first=c.count-c.plant_large_spheres;
+  if(first)grid_radius=*std::max_element(c.plant_particle_radii.begin(),c.plant_particle_radii.begin()+first);
+  defines<<" -DPLANT_SPHERE_FIRST="<<first<<" -DPLANT_SPHERE_END="<<c.count;
+ }
  defines<<" -DGRANULAR_COHESION="<<(cohesive?1:0)<<" -DCOHESION_GAMMA="<<c.cohesion_gamma_j_m2<<"f -DWALL_GAMMA="<<c.wall_adhesion_gamma_j_m2<<"f";
  defines<<" -DPLANT_WEIGHING="<<int(weighing_load.supported);
  defines<<" -DPLANT_POWERED_MIXER="<<(c.plant_powered_mixer?1:0);
@@ -183,7 +196,7 @@ struct GranularGPU::Impl {
  if(c.candidates){kernels[8]=api.clCreateKernel(program,"build_candidates",&err);check(err,"candidate kernel");}
  if(c.candidate_reuse){kernels[9]=api.clCreateKernel(program,"reuse_begin",&err);check(err,"reuse begin kernel");kernels[10]=api.clCreateKernel(program,"reuse_check",&err);check(err,"reuse check kernel");}
  if(c.candidate_audit){kernels[11]=api.clCreateKernel(program,"audit_candidates",&err);check(err,"candidate audit kernel");}
- cell=(c.simplified_plant?4.01f:2.f)*c.radius+(c.candidate_reuse?c.radius*c.candidate_skin_ratio:0);nx=static_cast<int>(std::ceil((c.test_mixer?1.6:(c.fast_bounds?.92:1.2))/cell));ny=static_cast<int>(std::ceil((c.test_mixer?1.0:(c.fast_bounds?.52:.8))/cell));nz=static_cast<int>(std::ceil((c.test_mixer?1.0:(c.fast_bounds?1.02:1.2))/cell));cells=nx*ny*nz;if(c.plant){nx=ny=nz=1;cells=plant_cells;}
+ cell=(c.simplified_plant?4.01f:2.f)*grid_radius+(c.candidate_reuse?c.radius*c.candidate_skin_ratio:0);nx=static_cast<int>(std::ceil((c.test_mixer?1.6:(c.fast_bounds?.92:1.2))/cell));ny=static_cast<int>(std::ceil((c.test_mixer?1.0:(c.fast_bounds?.52:.8))/cell));nz=static_cast<int>(std::ceil((c.test_mixer?1.0:(c.fast_bounds?1.02:1.2))/cell));cells=nx*ny*nz;if(c.plant){nx=ny=nz=1;cells=plant_cells;}
  if(c.simplified_plant){
   peak_groups=(c.count+peak_group_size-1)/peak_group_size;
   batch_summary.resize(1+peak_groups+(c.plant_powered_mixer?28:0));
@@ -247,13 +260,17 @@ struct GranularGPU::Impl {
    const float half=inlet?c.plant_data[int(upload[5].x)+2*valveCount+j-(valveCount-int(inlets.size()))].x:plant_valve_disc_half_thickness_m;
    upload.push_back({v.external_torque_nm,half,0,0});
   }
-  valve_scratch=upload.size();upload[5].w=float(valve_scratch);valve_header=upload[5];upload.resize(upload.size()+size_t(c.count)*(valveCount+1));
+  valve_scratch=upload.size();upload[5].w=float(valve_scratch);valve_header=upload[5];upload.resize(upload.size()+size_t(c.count)*(valveCount+1+(c.plant_large_spheres?1:0)));
   kernels[17]=api.clCreateKernel(program,"valve_contacts",&err);check(err,"valve contacts kernel");
   kernels[18]=api.clCreateKernel(program,"valve_drive",&err);check(err,"valve drive kernel");
   if(sparse_valves){
    std::vector<cl_uint> masks(size_t(valveCount)*((c.count+31)/32));
    buffers[31]=api.clCreateBuffer(context,CL_MEM_READ_WRITE|CL_MEM_COPY_HOST_PTR,masks.size()*sizeof(cl_uint),masks.data(),&err);check(err,"valve contact masks");local_bytes+=masks.size()*sizeof(cl_uint);
    arg(17,local_enabled?10:8,buffers[31]);arg(18,local_enabled?5:4,buffers[31]);
+   if(c.plant_large_spheres){
+    const unsigned velocity_mask_arg=13u+unsigned(reuse_wall_normal)+unsigned(weighing_load.supported)+(local_enabled?2u:0u);
+    arg(4,velocity_mask_arg,buffers[31]);
+   }
   }
  }
  if(c.plant_wall_mode>=2&&upload[10].x==2&&upload[13].z>0){plant_cache_offset=upload.size();plant_cache_particles=std::min(size_t(c.count),size_t(65536));upload[10].z=float(plant_cache_offset);upload[10].w=float(plant_cache_particles);upload.resize(upload.size()+plant_cache_particles*139);}
@@ -479,7 +496,10 @@ void GranularGPU::advance(unsigned steps,float rpm,bool gate){
       }
       break;
      }catch(const Impl::BatchRejected& rejection){
-      if(rejection.bits!=2 || retry==4 || divisions>std::numeric_limits<unsigned>::max()/2)throw;
+      // In a charged hopper the heavy sphere can load a closed disc during a
+      // window. Rewind before the contact and resolve it with shorter steps.
+      const int retryable = p->c.plant_large_spheres ? (2 | 128) : 2;
+      if((rejection.bits & ~retryable) || retry==4 || divisions>std::numeric_limits<unsigned>::max()/2)throw;
       rollback();divisions*=2;++p->timing.displacement_replays;
      }
     }

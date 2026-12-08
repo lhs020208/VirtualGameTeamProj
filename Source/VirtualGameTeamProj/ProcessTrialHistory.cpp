@@ -50,6 +50,7 @@ const TArray<FString>& FProcessTrialHistory::RowLabels(){
 void FProcessTrialHistory::Begin(const FProcessRecipe& Recipe,const FProcessAutoSnapshot& Run,const FPlantSimulationSnapshot& S){
  using namespace ProcessTrialPresentation;
  *this=FProcessTrialHistory();Batch=Run.RunId;Epoch=Run.Epoch;Mode=Run.ExecutionMode;Config=Recipe.Exception;
+ if(Mode==TEXT("exception")&&Config.Kind.IsEmpty())ForeignTrial=ProcessRecipe::ForeignChargeDescription(Recipe.ForeignBodyCharge);
  StartRevision=S.RequestedControlRevision;
  for(const auto& M:S.SequentialBatch.Materials)Stock.Add(M.SourceCount);
  if(S.Validity!=EPlantValueValidity::Valid||S.PhysicalSeconds!=0||!S.InitialParticleLayout.Len()||S.InitialSupplierCounts.Num()!=6||Stock.Num()!=6||S.SupplierDiametersMm.Num()!=6){
@@ -74,11 +75,11 @@ void FProcessTrialHistory::Observe(const FPlantSimulationSnapshot& S,const FProc
  using namespace ProcessTrialPresentation;
  if(!Batch.IsValid()||Batch!=A.RunId||Epoch!=S.Epoch||A.Epoch!=Epoch||S.Sequence<Sequence||S.Validity!=EPlantValueValidity::Valid)return;
  Sequence=S.Sequence;Seconds=S.PhysicalSeconds;
- const bool Trial=Mode==TEXT("exception");Supplier=Trial?Config.Supplier:A.ActiveSupplier;
+ const bool Trial=Mode==TEXT("exception");Supplier=Trial&&ForeignTrial.IsEmpty()?Config.Supplier:A.ActiveSupplier;
  if(Supplier<0||Supplier>=6)return;
  Equipment=Trial&&Config.Kind==TEXT("vt_open")?FString(TEXT("weigher")):FString(ProcessPlantBinding::SupplierId(Supplier));
  const FString Source=FString::Chr(TCHAR('A'+Supplier));
- const auto& Event=S.ExceptionTest;const bool EventOK=Trial&&Event.BatchId==Batch&&Event.Epoch==Epoch&&Event.RecipeRevision==A.ExecutionRecipeRevision;
+ const auto& Event=S.ExceptionTest;const bool EventOK=Trial&&ForeignTrial.IsEmpty()&&Event.BatchId==Batch&&Event.Epoch==Epoch&&Event.RecipeRevision==A.ExecutionRecipeRevision;
  const auto GetReport=[&](int I)->const FPlantWeighingReport*{
   if(!S.SequentialBatch.Materials.IsValidIndex(I))return nullptr;
   const auto& R=S.SequentialBatch.Materials[I].Weighing;
@@ -146,7 +147,7 @@ void FProcessTrialHistory::Observe(const FPlantSimulationSnapshot& S,const FProc
   Drive->AngularSpeedDegrees<0?TEXT("닫는 중"):Drive->AngularSpeedDegrees>0?TEXT("여는 중"):TEXT("중간 위치");
   Position+=TEXT(" · ")+N(Drive->AngleDegrees)+TEXT("°");}
  const FString VTIntent=S.RequestedHopperOpen?TEXT("열림 요청"):TEXT("닫힘 요청");
- Details=Trial?ProcessRecipe::ExceptionPreview(Config):FString(TEXT("정상 실행 · 고장 예약 없음"));
+ Details=!ForeignTrial.IsEmpty()?ForeignTrial:Trial?ProcessRecipe::ExceptionPreview(Config):FString(TEXT("정상 실행 · 고장 예약 없음"));
  if(VT){
   Details+=TEXT("\nWH-101 출구 VT · ")+VTIntent+TEXT(" · ")+Position;
   Details+=TEXT("\n현재 WH-101 입자 질량 · ")+ProcessDisplay::Mass(S.WeighingMass.Kg,S.WeighingMass.Validity==EPlantValueValidity::Valid);
@@ -162,6 +163,7 @@ void FProcessTrialHistory::Observe(const FPlantSimulationSnapshot& S,const FProc
  if(Fired)TriggerTime=Event.TriggerSeconds;
  if(Fired&&!VT)Details+=TEXT("\n발동 후 추가 도착 · ")+Count(Event.EverAtTrigger>=0&&Unique>=Event.EverAtTrigger?Unique-Event.EverAtTrigger:INDEX_NONE);
  Headline=Trial?TEXT("예외 시험 · 작업자 상태 확인 중"):TEXT("정상 실행 · 공급 ")+Source+TEXT(" · ")+Result[4];
+ if(!ForeignTrial.IsEmpty())Headline=ForeignTrial+TEXT(" · ")+Result[4];
  if(EventOK){
   if(Event.Status==TEXT("waiting"))Headline=TEXT("예외 시험 대기 · ")+Source+TEXT(" 원료가 WH-101에 ")+Count(Config.Arrivals)+TEXT(" 이상 도착하면 ")+(VT?TEXT("VT 열림 고장"):TEXT("공급 압력 급락"))+TEXT(" · 현재 ")+Count(Event.ObservedArrivals);
   if(Event.Status==TEXT("active")){
@@ -188,7 +190,8 @@ void FProcessTrialHistory::Observe(const FPlantSimulationSnapshot& S,const FProc
  if(Fired&&R&&R->DecisionSeconds>=0&&!R->Rejected)Headline+=TEXT(" · 고장 발생 · 목표 ")+Result[0]+TEXT(" 충족");
  struct FLine{double Time;FString Label;};
  TArray<FLine> Events;Events.Add({A.StartedSimulationSeconds,TEXT("배치 시작")});
- if(Trial){
+ if(!ForeignTrial.IsEmpty())Events.Add({A.StartedSimulationSeconds,ForeignTrial});
+ else if(Trial){
   Events.Add({Fired?Event.TriggerSeconds:-1,TEXT("발생 조건 충족")});
   Events.Add({Fired?Event.TriggerSeconds:-1,TEXT("고장 발동")});
   Events.Add({Changed?Event.FirstChangeSeconds:-1,TEXT("최초 물리 변화 관측")+(Changed?FString(TEXT(" · "))+(VT?N(Event.FirstChangeValue)+TEXT("°"):Gauge(Event.FirstChangeValue)):FString())});

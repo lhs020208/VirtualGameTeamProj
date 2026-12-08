@@ -50,7 +50,22 @@ bool UProcessControlService::ApplyRecipe(const FProcessRecipe& R,FString& Reason
   }
  }
  AutoSettings=Next;AutoRun.Settings=Next;RecipeMetadata=R;++RecipeRevision;
+ if(auto* actor=Source.Get()){
+  actor->RequestedForeignCharge=R.ForeignBodyCharge;
+  TryLoadInitialForeignCharge();
+ }
  // Inventory and representable particle mass remain checked by the existing CanStart path.
+ return true;
+}
+
+bool UProcessControlService::TryLoadInitialForeignCharge()
+{
+ auto* Actor=Source.Get();
+ if(!Actor||Actor->SimulationMode!=EPlantSimulationMode::Simplified||Actor->RequestedForeignCharge==Actor->LoadedForeignCharge)return false;
+ // A protective stop can advance the solver while confirming closure, even before the first run.
+ const bool InitialChargeIntact=!Actor->HasOperatedSinceInitialCharge&&(State.InStartupStandby()||State.ConfirmedStop());
+ if(!InitialChargeIntact||!ParticleChargeReason().IsEmpty())return false;
+ Actor->ResetSimulation();
  return true;
 }
 

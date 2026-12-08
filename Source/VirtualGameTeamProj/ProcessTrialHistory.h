@@ -17,6 +17,7 @@ struct FProcessTrialHistory
  static const TArray<FString>& RowLabels();
 private:
  FProcessRecipeException Config;
+ FString ForeignTrial;
  FString ComparisonKey,ComparisonBlock;
  int64 StartRevision=0;
  TArray<int32> Stock;

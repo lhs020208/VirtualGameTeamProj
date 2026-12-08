@@ -23,6 +23,7 @@
 #include "PlantTransferDiagnostics.h"
 #include "PlantBendDiagnostics.h"
 #include "PlantMixerObstacles.h"
+#include "PlantForeignCharge.h"
 #include "Camera/CameraActor.h"
 #include "powder/plant.hpp"
 #include "powder/plant_charge.hpp"
@@ -125,6 +126,7 @@ void Count(const std::vector<powder::Grain>&P,int&WH,int&RH,int&MX,const FVector
 #include "PowderPlantLegacyDemoRuntime.inl"
 #include "PowderPlantDemo.inl"
 struct FPlantRuntime {
+ TArray<FVector> ForeignCentres;
  FPlantSimulationSnapshot Published;
  std::thread Thread;std::mutex Mutex;std::atomic<bool> Quit{false};
  FPlantControlTargets Mailbox;
@@ -141,15 +143,17 @@ struct FPlantRuntime {
  TArray<TArray<FTransform>> DisplayTransforms;
  std::vector<powder::Grain> Points;std::string Error;double Time=0,Wall=0,Angle=0;
  int Phase=0,WH=0,RH=0,MX=0;bool HopperOpen=false,ReceiverOpen=false;uint32 OpenSuppliers=0;uint64 Generation=1;
- FPlantRuntime(powder::GranularConfig C,std::vector<powder::Grain> P,std::vector<powder::PlantRoute> Routes,double Timeout,double Fraction,double TransferWait,bool Start,double Pressure,double Speed,FPlantTransferSettings TransferSettings,FVector CountMin,FVector CountMax,bool Regulated,bool GuardOpening,TArray<int32> SupplierById):Points(P){
+ FPlantRuntime(powder::GranularConfig C,std::vector<powder::Grain> P,std::vector<powder::PlantRoute> Routes,double Timeout,double Fraction,double TransferWait,bool Start,double Pressure,double Speed,FPlantTransferSettings TransferSettings,FVector CountMin,FVector CountMax,bool Regulated,bool GuardOpening,TArray<int32> SupplierById,EPlantForeignCharge ForeignCharge):Points(P){
   Mailbox.Running=Start;Mailbox.Pressure=Pressure;Mailbox.RPM=15;
-  Thread=std::thread([this,C=std::move(C),P=std::move(P),Routes=std::move(Routes),Timeout,Fraction,TransferWait,TransferSettings,CountMin,CountMax,Regulated,GuardOpening,SupplierById=MoveTemp(SupplierById)]()mutable{
+  Thread=std::thread([this,C=std::move(C),P=std::move(P),Routes=std::move(Routes),Timeout,Fraction,TransferWait,TransferSettings,CountMin,CountMax,Regulated,GuardOpening,ForeignCharge,SupplierById=MoveTemp(SupplierById)]()mutable{
    FPlantRecipeException Fault;double CompletedSeconds=0;
    try{
     FPlantControlTargets Control;{std::lock_guard<std::mutex>L(Mutex);Control=Mailbox;}
     // Fingerprint the actual solver inputs in permanent ID order. Initial velocities are zero.
     FSHA1 LayoutHash;
     auto Bytes=[&](const void* Data,uint32 Size){if(Size)LayoutHash.Update(static_cast<const uint8*>(Data),Size);};
+    const bool ForeignPair=ForeignCharge!=EPlantForeignCharge::None;
+    if(ForeignPair){constexpr char Layout[]="spheres-40mm-ab-v1";Bytes(Layout,sizeof(Layout)-1);}
     Bytes(&C.count,sizeof(C.count));Bytes(P.data(),uint32(P.size()*sizeof(powder::Grain)));
     Bytes(SupplierById.GetData(),SupplierById.Num()*sizeof(int32));
     Bytes(C.plant_particle_radii.data(),uint32(C.plant_particle_radii.size()*sizeof(float)));
@@ -197,7 +201,24 @@ struct FPlantRuntime {
     else {powder::plant_set_manual_valves(C.plant_data,Routes,AppliedPressure,0,0,false,false);powder::plant_set_receiver_valve(C.plant_data,false);}
     FPlantSupplyPressureTelemetry ValvePressure(C.plant_data,Routes);
     int64 ValvePressureRevision=-1;TArray<FPlantSupplyValvePressure> ValvePressureValues;
-    powder::GranularGPU GPU(C,P,std::vector<powder::Grain>(P.size()));
+    TArray<FVector> LatestCentres;
+    auto Solver=[&](){
+     if(!ForeignPair)return std::make_unique<powder::GranularGPU>(C,P,std::vector<powder::Grain>(P.size()));
+     auto FullConfig=C;auto FullPoints=P;
+     PlantForeignCharge::Append(FullConfig,FullPoints,Routes,SupplierById);
+     LatestCentres=PlantForeignCharge::Centres(FullPoints,P.size());
+     {std::lock_guard<std::mutex> lock(Mutex);ForeignCentres=LatestCentres;++Generation;}
+     return std::make_unique<powder::GranularGPU>(FullConfig,FullPoints,std::vector<powder::Grain>(FullPoints.size()));
+    }();
+    auto& GPU=*Solver;
+    auto PowderPositions=[&](){
+     auto positions=GPU.snapshot();
+     if(ForeignPair){LatestCentres=PlantForeignCharge::Centres(positions,P.size());positions.resize(P.size());}
+     return positions;
+    };
+    auto PowderVelocities=[&](){
+     auto velocities=GPU.velocity_snapshot();velocities.resize(P.size());return velocities;
+    };
     auto LoadCell=GPU.plant_weighing_load();
     FDateTime LoadSampleUtc=FDateTime::UtcNow();
     auto MixerState=GPU.plant_mixer_state();
@@ -242,7 +263,7 @@ struct FPlantRuntime {
     Batch.Observe(P,0);
     ObserveResidual(P);
     auto ReadParticles=[&](){
-     auto Current=GPU.snapshot();
+     auto Current=PowderPositions();
      Preparation.TrackPoweredGates(Current,SupplierById,ValveStates,GPU.time());
      return Current;
     };
@@ -365,6 +386,7 @@ struct FPlantRuntime {
     {std::lock_guard<std::mutex>L(Mutex);Count(Points,WH,RH,MX,CountMin,CountMax);Publish(Control.Running?EPlantExecutionState::Running:EPlantExecutionState::Paused);}
     auto LastPublish=std::chrono::steady_clock::now(),LastControl=LastPublish;
     auto EmptyDeadline=LastPublish;
+    int ForeignStepCount=1;
     while(!Quit){
      {
       std::lock_guard<std::mutex>L(Mutex);Control=Mailbox;
@@ -493,7 +515,7 @@ struct FPlantRuntime {
       if(!Brake.Supported)continue;const uint32 Bit=1u<<Supplier;
       const bool Wanted=(Control.Suppliers&Bit)?false:((Open&Bit)||Brake.Required);
       if(Wanted!=BrakeControl.enabled){
-       auto Current=ReadParticles(),Velocity=GPU.velocity_snapshot();std::lock_guard<std::mutex>L(Mutex);
+       auto Current=ReadParticles(),Velocity=PowderVelocities();std::lock_guard<std::mutex>L(Mutex);
        if(Quit||Mailbox.Revision!=Control.Revision||Mailbox.ObservationConnection!=Control.ObservationConnection)continue;
        ObserveBrake(Current,Velocity,GPU.time());BrakeControl.enabled=Wanted;Brake.Required=Wanted;
        BrakePendingRevision=Control.Revision;
@@ -534,7 +556,7 @@ struct FPlantRuntime {
       auto Now=std::chrono::steady_clock::now();
       if(!WasPaused||std::chrono::duration<double>(Now-LastPublish).count()>.1){
        // Capture the final completed batch once on pause; heartbeats do not step the solver.
-       if(!WasPaused){BendDiagnostics.Flush();auto Final=ReadParticles();Batch.Observe(Final,GPU.time());ObserveBrake(Final,GPU.velocity_snapshot(),GPU.time());ObserveResidual(Final);Telemetry.Observe(Final,GPU.time(),PhysicalHopperOpen(),PhysicalReceiverOpen());if(C.count>0)Diagnostics.Capture("pause",GPU,Final,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver,true);std::lock_guard<std::mutex>L(Mutex);Points=std::move(Final);Time=GPU.time();Angle=PhysicalAngle();Wall=Active;Count(Points,WH,RH,MX,CountMin,CountMax);OpenSuppliers=Open;HopperOpen=OpenHopper;ReceiverOpen=OpenReceiver;++Generation;}
+       if(!WasPaused){BendDiagnostics.Flush();auto Final=ReadParticles();Batch.Observe(Final,GPU.time());ObserveBrake(Final,PowderVelocities(),GPU.time());ObserveResidual(Final);Telemetry.Observe(Final,GPU.time(),PhysicalHopperOpen(),PhysicalReceiverOpen());if(C.count>0)Diagnostics.Capture("pause",GPU,Final,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver,true);std::lock_guard<std::mutex>L(Mutex);ForeignCentres=LatestCentres;Points=std::move(Final);Time=GPU.time();Angle=PhysicalAngle();Wall=Active;Count(Points,WH,RH,MX,CountMin,CountMax);OpenSuppliers=Open;HopperOpen=OpenHopper;ReceiverOpen=OpenReceiver;++Generation;}
        {std::lock_guard<std::mutex>L(Mutex);Publish(EPlantExecutionState::Paused);}LastPublish=Now;
       }
       EmptyDeadline=std::chrono::steady_clock::now();WasPaused=true;std::this_thread::sleep_for(std::chrono::milliseconds(5));continue;
@@ -769,7 +791,7 @@ struct FPlantRuntime {
       if(ApplySpeed){S=Control.SpeedRPM;SpeedTime=GPU.time();SpeedAngle=PhysicalAngle();}
       else SpeedRejected=Control.SpeedRevision;
      }
-     int StepCount=16;
+     int StepCount=ForeignPair?ForeignStepCount:16;
      if(Fault.Pending()||Fault.Active()||Fault.RestorePending){
       std::unique_lock<std::mutex> Commit(Mutex,std::defer_lock);
       if(!MixerCommit.owns_lock())Commit.lock();
@@ -792,7 +814,7 @@ struct FPlantRuntime {
       ObserveFault();Fault.RestorePending=false;
       if(Fault.Active()){
        const double Steps=(Fault.Event.DurationSeconds-(GPU.time()-Fault.Event.TriggerSeconds))/C.dt;
-       StepCount=FMath::CeilToInt(FMath::Clamp(Steps,1.,16.));
+       StepCount=FMath::CeilToInt(FMath::Clamp(Steps,1.,double(StepCount)));
       }
      }
      const auto SolveStart=std::chrono::steady_clock::now();
@@ -858,7 +880,7 @@ struct FPlantRuntime {
         DoseCutoff.State.Supplier>=0&&(Open&(1u<<DoseCutoff.State.Supplier))){
       DosePoints=ReadParticles();DoseObserved=true;
       Batch.Observe(DosePoints,GPU.time());
-      DoseVelocity=GPU.velocity_snapshot();
+      DoseVelocity=PowderVelocities();
       FPlantFeedPreparation::FClosingForecast Forecast;
       if(C.plant_powered_valves){
        const int32 Supplier=DoseCutoff.State.Supplier;
@@ -914,7 +936,7 @@ struct FPlantRuntime {
         Target.Supplier<6&&InletDose.Current(Batch.Snapshot().CaptureRevision,Batch.ActiveSupplier())&&!Batch.Snapshot().DoseFinalized&&
         (DoseObserved||Batch.Snapshot().SupplyCloseRequestedRevision>0||InletDose.Holding||InletDose.Closing||Control.RecoveryRevision>0)){
       const int I=Target.Supplier;
-      if(!DoseObserved){DosePoints=ReadParticles();DoseVelocity=GPU.velocity_snapshot();Batch.Observe(DosePoints,GPU.time());DoseObserved=true;}
+      if(!DoseObserved){DosePoints=ReadParticles();DoseVelocity=PowderVelocities();Batch.Observe(DosePoints,GPU.time());DoseObserved=true;}
       const double Before=InletDose.OpeningDegrees;const bool Failed=InletDose.Fault,WasClosing=InletDose.Closing;
       const bool Safe=Control.Running&&!Control.WeighingOpen&&ValveStates[Gates.size()].closed()&&
           !ValveStates[Gates.size()].tripped&&(RequestedInlets&(1u<<I))&&(Open&(1u<<I));
@@ -939,26 +961,33 @@ struct FPlantRuntime {
      }
      if(C.count&&!DoseObserved&&!Fault.Pending()&&PhysicalHopperOpen()&&Batch.Snapshot().Valid&&
         Batch.Snapshot().CaptureRevision>0&&!Batch.Snapshot().DoseFinalized){
-      Batch.ObserveTransitArrivals(GPU.snapshot());
+      Batch.ObserveTransitArrivals(PowderPositions());
      }
      // Equipment-only mode advances real drive dynamics at wall-clock 1x; never dispatch particles.
-     if(C.count==0){EmptyDeadline+=std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(16*double(C.dt)));std::this_thread::sleep_until(EmptyDeadline);}
-     if(C.count && (C.simplified_plant || PaceReference.GetValueOnAnyThread()!=0)){
+     if(!ForeignPair&&C.count==0){EmptyDeadline+=std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(16*double(C.dt)));std::this_thread::sleep_until(EmptyDeadline);}
+     if((C.count||ForeignPair) && (C.simplified_plant || PaceReference.GetValueOnAnyThread()!=0)){
       const float duty=FMath::Clamp(SimplifiedDuty.GetValueOnAnyThread(),.1f,.9f);
       const double rest=std::chrono::duration<double>(SolveTime).count()*(1./duty-1.);
       auto deadline=SolveStart+SolveTime+std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(rest));
       std::this_thread::sleep_until(deadline);
      }
-     Active+=std::chrono::duration<double>(std::chrono::steady_clock::now()-Begin).count();
+     const double LoopSeconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-Begin).count();
+     Active+=LoopSeconds;
+     if(ForeignPair){
+      // Bound the time between real sensor samples, including GPU duty-cycle rest.
+      // Change only how many fixed physics steps we group before reading controls.
+      const double TargetSteps=.15*StepCount/FMath::Max(LoopSeconds,1.e-6);
+      ForeignStepCount=int(FMath::Clamp(TargetSteps,1.,double(FMath::Min(16,StepCount*2))));
+     }
      if(PhaseNow==0||(PhaseNow==1&&!WantHopper))StageStart=GPU.time(); // An intentional closed supply is not a timeout.
      // Empty equipment publishes every 16 ms batch so 60 fps rendering gets fresh shaft angles.
      const bool FaultEventChanged=Fault.Event.Status!=Published.ExceptionTest.Status||
       Fault.Event.FirstChangeSeconds!=Published.ExceptionTest.FirstChangeSeconds;
      if(C.count==0||DoseTriggered||FaultEventChanged||std::chrono::duration<double>(std::chrono::steady_clock::now()-LastPublish).count()>.1){
-      auto Next=DoseObserved?std::move(DosePoints):ReadParticles();auto Velocities=DoseObserved?std::move(DoseVelocity):GPU.velocity_snapshot();Batch.Observe(Next,GPU.time());ObserveBrake(Next,Velocities,GPU.time());ObserveResidual(Next);
+      auto Next=DoseObserved?std::move(DosePoints):ReadParticles();auto Velocities=DoseObserved?std::move(DoseVelocity):PowderVelocities();Batch.Observe(Next,GPU.time());ObserveBrake(Next,Velocities,GPU.time());ObserveResidual(Next);
       if(PurgeSupported&&C.count>0)BendDiagnostics.Capture(GPU,Next,Velocities,Preparation,C,Routes,PressureState,Control.Revision,SupplyResidual[1]);Telemetry.Observe(Next,GPU.time(),PhysicalHopperOpen(),PhysicalReceiverOpen());int W,H,M;Count(Next,W,H,M,CountMin,CountMax);
       if(C.count>0)Diagnostics.Capture("sample",GPU,Next,Telemetry,C,Routes,Control,Open,OpenHopper,OpenReceiver);
-      {std::lock_guard<std::mutex>L(Mutex);Points=std::move(Next);Time=GPU.time();Angle=PhysicalAngle();Wall=Active;WH=W;RH=H;MX=M;Phase=PhaseNow;OpenSuppliers=Open;HopperOpen=OpenHopper;ReceiverOpen=OpenReceiver;++Generation;Publish(EPlantExecutionState::Running);}
+      {std::lock_guard<std::mutex>L(Mutex);ForeignCentres=LatestCentres;Points=std::move(Next);Time=GPU.time();Angle=PhysicalAngle();Wall=Active;WH=W;RH=H;MX=M;Phase=PhaseNow;OpenSuppliers=Open;HopperOpen=OpenHopper;ReceiverOpen=OpenReceiver;++Generation;Publish(EPlantExecutionState::Running);}
       // Manual valve operation may intentionally retain material indefinitely.
       LastPublish=std::chrono::steady_clock::now();
      }
@@ -1019,6 +1048,7 @@ void APowderPlantTest::ResetSimulation(){if(DemoRealtime){ResetDemoSimulation();
  // Create the solver and publish its initial inventory, without taking a physics step.
  AwaitingOperationStart=GetWorld()&&GetWorld()->IsGameWorld()&&SectionTest==0&&
      UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName())==ProcessPlantBinding::LowPolyMap;
+ HasOperatedSinceInitialCharge=!AwaitingOperationStart;
  if(AwaitingOperationStart)Running=false;
  AutomaticCancelStopPending=false;ControlTargets=FPlantControlTargets();++SnapshotEpoch;InitialSupplierCounts.Empty();Stop();Error.Empty();ParticleCount=0;PhysicalSeconds=ActualRate=0;Generation=0;CurrentPhase=0;AppliedSupplierMask=0;WeighingHopperOpen=AppliedHopperOpen=false;ReceiverOpen=AppliedReceiverOpen=MixerEnabled=false;InWeighingHopper=InReceiver=InMixer=0;try{
   InitializeSuppliers();for(int i=0;i<SupplierOpen.Num();++i)SupplierOpen[i]=false;
@@ -1029,6 +1059,24 @@ void APowderPlantTest::ResetSimulation(){if(DemoRealtime){ResetDemoSimulation();
   auto P=PrepareCharge(Root,SupplierOpen.Num(),NextChargeDiameterMm,
    OverrideParticleCounts ? &InitialParticleCountsOverride : nullptr,
    ParticleRadiusM,InitialSupplierCounts,SupplierById,LoadedRadiiM,SupplierRadii);
+  LoadedForeignCharge=SimulationMode==EPlantSimulationMode::Simplified&&HasActorBegunPlay() ? RequestedForeignCharge : EPlantForeignCharge::None;
+  for(const auto& comp:ForeignMeshes)if(comp)comp->DestroyComponent();
+  ForeignMeshes.Reset();
+  if(LoadedForeignCharge!=EPlantForeignCharge::None){
+   auto* asset=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+   if(!asset||asset->GetBounds().BoxExtent.X<=0)throw std::runtime_error("sphere mesh missing");
+   const float scale=100.f*PlantForeignCharge::RadiusM/asset->GetBounds().BoxExtent.X;
+   for(int i=0;i<PlantForeignCharge::Count;++i){
+    auto* comp=NewObject<UStaticMeshComponent>(this);
+    comp->SetupAttachment(RootComponent);comp->SetMobility(EComponentMobility::Movable);
+    comp->SetCollisionEnabled(ECollisionEnabled::NoCollision); // Contact is solved with the powder in OpenCL.
+    comp->SetStaticMesh(asset);comp->SetWorldScale3D(FVector(scale));comp->SetVisibility(false);comp->SetCastShadow(false);
+    comp->RegisterComponent();AddInstanceComponent(comp);ForeignMeshes.Add(comp);
+    if(auto* mat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/ProcessPlant_20261111_LowPoly/Particles/M_BulkFlow.M_BulkFlow"))){
+     if(auto* mid=comp->CreateDynamicMaterialInstance(0,mat))mid->SetVectorParameterValue(TEXT("Tint"),FLinearColor(.95,.65,.04));
+    }
+   }
+  }
   ParticleCount=int32(P.size());int Types=0;for(auto A:P)Types=FMath::Max(Types,int(A.w)+1);
   while(Groups.Num()<Types){auto*G=NewObject<UInstancedStaticMeshComponent>(this);G->SetupAttachment(RootComponent);G->SetCollisionEnabled(ECollisionEnabled::NoCollision);G->SetCastShadow(false);G->RegisterComponent();AddInstanceComponent(G);Groups.Add(G);}
   auto*Mesh=LoadObject<UStaticMesh>(nullptr,TEXT("/Game/ProcessPlant_20261111_LowPoly/Particles/SM_GrainSphere.SM_GrainSphere"));if(!Mesh)Mesh=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere"));auto*Mat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/ProcessPlant_20261111_LowPoly/Particles/M_BulkFlow.M_BulkFlow"));FLinearColor Colors[3]{FLinearColor(.9,.025,.01),FLinearColor(.01,.2,.9),FLinearColor(.9,.7,.01)};
@@ -1038,9 +1086,9 @@ void APowderPlantTest::ResetSimulation(){if(DemoRealtime){ResetDemoSimulation();
   ConfigureFixedMixerObstacles(GetWorld(),C);
   C.dedicated_supply_drive=true; C.supply_drive=C.small_valve;
   C.supply_drive.electrical_w*=2; C.supply_drive.travel_seconds*=.5f;
+  C.wh_inlet_valve=C.supply_drive;
   C.wh_inlet_valve.torque_nm=C.wh_inlet_valve.holding_nm=WHInletTorqueNm;
-  C.wh_inlet_valve.travel_seconds=WHInletTravelSeconds;
-  C.wh_inlet_valve.supply_fraction=C.rh_inlet_valve.supply_fraction=ValvePowerFraction;
+  C.rh_inlet_valve.supply_fraction=ValvePowerFraction;
   if(powder::plant_process_inlets(C.plant_data).size()==7){
    if(RHInletTorqueNm==0&&RHInletTravelSeconds==0&&RHInletElectricalW==0){
     // The on-disk asset contains the measured BV122 geometry. Until a rating
@@ -1070,14 +1118,14 @@ void APowderPlantTest::ResetSimulation(){if(DemoRealtime){ResetDemoSimulation();
    C.plant_particle_radii.assign(LoadedRadiiM.begin(),LoadedRadiiM.end());
   }
   C.count=unsigned(P.size());C.dt=P.empty()?.001f:float(FixedDt);C.iterations=unsigned(ContactIterations);
-  if(!P.empty() && SimulationMode==EPlantSimulationMode::Simplified){
+  if((!P.empty()||LoadedForeignCharge!=EPlantForeignCharge::None) && SimulationMode==EPlantSimulationMode::Simplified){
    C.simplified_plant=true;
    C.plant_local_step_level=unsigned(FMath::Clamp(LocalStepLevel.GetValueOnGameThread(),0,2));
    C.plant_sparse_valves=SparseValveLoads.GetValueOnGameThread()!=0;
    C.dt=FMath::Min(float(FixedDt)*50.f,.0005f);
    C.iterations=FMath::Clamp(unsigned(ContactIterations)/4,2u,4u);
   }
-  auto Routes=powder::read_plant_routes(TCHAR_TO_UTF8(*(Root/TEXT("runtime.routes"))));for(auto V:Rotor)if(V.Actor)V.Actor->SetActorTransform(V.Initial);ControlTargets.Running=Running;ControlTargets.RPM=MixerRPM;ControlTargets.Pressure=TestPressureDropPa;Runtime=new FPlantRuntime(std::move(C),std::move(P),std::move(Routes),StageTimeoutSeconds,MinimumReceiverFraction,ReceiverTransferSeconds,Running,TestPressureDropPa,0,TransferSettings,MixerBoundsMinM,MixerBoundsMaxM,RegulatedPressureEnabled,ProcessPlantBinding::IsLowPoly(GetPathName())&&SectionTest==0,MoveTemp(SupplierById));PublishControls();ApplySimulationFrameRate();}
+  auto Routes=powder::read_plant_routes(TCHAR_TO_UTF8(*(Root/TEXT("runtime.routes"))));for(auto V:Rotor)if(V.Actor)V.Actor->SetActorTransform(V.Initial);ControlTargets.Running=Running;ControlTargets.RPM=MixerRPM;ControlTargets.Pressure=TestPressureDropPa;Runtime=new FPlantRuntime(std::move(C),std::move(P),std::move(Routes),StageTimeoutSeconds,MinimumReceiverFraction,ReceiverTransferSeconds,Running,TestPressureDropPa,0,TransferSettings,MixerBoundsMinM,MixerBoundsMaxM,RegulatedPressureEnabled,ProcessPlantBinding::IsLowPoly(GetPathName())&&SectionTest==0,MoveTemp(SupplierById),LoadedForeignCharge);PublishControls();ApplySimulationFrameRate();}
  }catch(const std::exception&E){Error=UTF8_TO_TCHAR(E.what());Running=false;}}
 void APowderPlantTest::BeginPlay(){if(DemoRealtime){BeginDemoPlay();return;}Super::BeginPlay();
 #if WITH_EDITOR
@@ -1091,6 +1139,7 @@ void APowderPlantTest::BeginPlay(){if(DemoRealtime){BeginDemoPlay();return;}Supe
 void APowderPlantTest::Show(){
  if(DemoRealtime){ShowDemo();return;}
  if(!Runtime)return;
+ TArray<FVector> SpherePositions;
  TArray<FPlantValveActuatorSnapshot> Actuators;
  uint32 OpenMask;
  bool DisplayHopperOpen,DisplayReceiverOpen;
@@ -1116,7 +1165,10 @@ void APowderPlantTest::Show(){
   Actuators=Published.ValveActuators;
   OpenMask=Runtime->OpenSuppliers; DisplayHopperOpen=Runtime->HopperOpen; DisplayReceiverOpen=Runtime->ReceiverOpen;
   RotorAngle=Runtime->Angle;
-  Runtime->DisplayPoints=Runtime->Points;
+  Runtime->DisplayPoints=Runtime->Points;SpherePositions=Runtime->ForeignCentres;
+ }
+ for(int i=0;i<SpherePositions.Num() && ForeignMeshes.IsValidIndex(i);++i){
+  ForeignMeshes[i]->SetWorldLocation(SpherePositions[i]);ForeignMeshes[i]->SetVisibility(true);
  }
  Stage=CurrentPhase==0?TEXT("공급기 → 칭량 호퍼"):CurrentPhase==1?TEXT("공급기 → 칭량 → 수취부 (연결 유동)"):TEXT("수신기 → 혼합기");
  auto& Transforms=Runtime->DisplayTransforms;
@@ -1586,7 +1638,7 @@ bool APowderPlantTest::SetSimulationRunning(bool Run,int64 Epoch,int64& Revision
   if(ControlTargets.AutomaticAction==2)MixerEnabled=ControlTargets.MixerEnabled=false;
   ControlTargets.DoseFinalizeRevision=ControlTargets.DoseCaptureRevision=0;ControlTargets.DoseDeadline=0;ControlTargets.DoseFullStock=false;
  ControlTargets.BatchTransitionRevision=ControlTargets.BatchTransitionCapture=0;ControlTargets.AutomaticAction=0;ControlTargets.AutomaticActionRevision=ControlTargets.AutomaticBatchRevision=0;}
- if(Run){AutomaticCancelStopPending=false;AwaitingOperationStart=false;} // only a fresh explicit resume can supersede the cancelled run
+ if(Run){AutomaticCancelStopPending=false;AwaitingOperationStart=false;HasOperatedSinceInitialCharge=true;} // only a fresh explicit resume can supersede the cancelled run
  Running=ControlTargets.Running=Run;Revision=++ControlTargets.Revision;PublishControls();return true;
 }
 bool APowderPlantTest::RequestAllClosed(int64 Epoch,int64& Revision,FString& Reason,bool InitialBatchStop)
@@ -1613,6 +1665,7 @@ bool APowderPlantTest::RequestAllClosed(int64 Epoch,int64& Revision,FString& Rea
  ControlTargets.SupplyAPurgeEnabled=false;ControlTargets.SupplyAPurgeGaugePa=0;ControlTargets.SupplyAPurgeRevision=0;ControlTargets.SupplyAPurgeLeaseUntil=0;
  ControlTargets.ReceiverAirRequested=false;ReceiverOpen=ControlTargets.ReceiverOpen=false;MixerEnabled=ControlTargets.MixerEnabled=false;
  // One atomic mailbox update: no running batch can see the old opening/rotation targets with this resume.
+ if(InitialBatchStop)HasOperatedSinceInitialCharge=true;
  AwaitingOperationStart=false;
  Running=ControlTargets.Running=true;Revision=++ControlTargets.Revision;PublishControls();return true;
 }

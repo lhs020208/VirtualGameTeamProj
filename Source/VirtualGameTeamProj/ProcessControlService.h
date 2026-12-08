@@ -61,7 +61,7 @@ public:
     UPROPERTY(Config) FProcessAutoSettings AutoSettings;
     UFUNCTION(BlueprintPure,Category="Process UI|Automatic") FProcessAutoSnapshot GetAutomaticSnapshot() const { return AutoRun.State; }
     bool StartAutomaticA();
-    FString ExceptionStartReason() const;
+    FString RecipeStartReason(bool Exception,double Now,FString* InputKey=nullptr) const;
     bool StartRecipeExecution(const FString& Mode,int64 AppliedRevision,FString& Reason);
     UFUNCTION(BlueprintCallable) bool ResumeAutomaticBatch();
     UFUNCTION(BlueprintCallable) FString CheckAutomaticBatch();
@@ -97,6 +97,7 @@ public:
     UPROPERTY(Config) FString PausedClosePolicy = TEXT("StopAll");
     APowderPlantTest* GetSource() const { return Source.Get(); }
 private:
+    bool TryLoadInitialForeignCharge();
     friend class FProcessOperatorWarningProjection;
     void ObserveOperatorWarnings(double Now);
     TArray<FProcessOperatorWarning> Warnings;

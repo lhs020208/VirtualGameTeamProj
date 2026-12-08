@@ -370,7 +370,11 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
    State.StopResult=R&&R->Status==EProcessCommandStatus::Applied?TEXT("공기 차단·압력 0·밸브 닫힘·RPM 0·작업자 일시정지 확인"):TEXT("전체 정지 미확인 · ")+(R?R->Message:FString(TEXT("응답 없음")))+TEXT(" · ")+M.StopDescription();
   }return;
  }
- if(!Fresh(S,Now)||!B.Valid||!S.Error.IsEmpty()){Fail(TEXT("최신 GPU 데이터 또는 작업자 응답 오류: ")+S.Error+B.Error,M,Now,Send);return;}
+ if(!Fresh(S,Now)||!B.Valid||!S.Error.IsEmpty()){
+  FString Why=S.Error+B.Error;
+  if(Why.IsEmpty())Why=!Fresh(S,Now)?FString::Printf(TEXT("최근 상태 수신 후 %.2f초 · 작업자 응답 미확인"),Now-S.PublishedWallSeconds):FString(TEXT("공급호퍼 입자 집계 미확인"));
+  Fail(TEXT("자동 배치 정지 · ")+Why,M,Now,Send);return;
+ }
  if(State.RecoveryCount>0&&S.Recovery.Ticket>0&&
     (State.Stage==EProcessAutoStage::TransferPressure||State.Stage==EProcessAutoStage::ReceiverPressure||State.Stage==EProcessAutoStage::OpenWeigher)&&
     !S.AppliedHopperOpen&&B.WeighingCount==0&&B.PipeCount==0&&B.ReceiverCount==State.BatchCount&&

@@ -40,7 +40,7 @@ private:
     double HoldStartKg=0, LargestBulkRunOnKg=0;
     double TrimReversalDegrees=0;
     int32 EmptyLimitPulses=0;
-    double PreviousSensorKg=0, FilteredSensorKg=0, PeakRate=0, SeatStableSince=-1, SeatIntegral=0, SeatWindow=0, PreviousMean=-1;
+    double PreviousSensorKg=0, FilteredSensorKg=0, BulkMeanKg=0, PeakRate=0, SeatStableSince=-1, SeatIntegral=0, SeatWindow=0, PreviousMean=-1;
     int64 SeatSet=-1;
     double DryBulkSince=-1;
     double PulseStartKg=0, PulseOpened=-1, TrimDegrees=18;

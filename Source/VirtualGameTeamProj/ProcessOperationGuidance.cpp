@@ -18,7 +18,7 @@ void UProcessControlUI::OpenStartSetting()
  auto* C=Service.Get();auto* W=Widget.Get();if(!C||!W)return;
  if(ParticleSettingsOpen){OpenRecipeSettings();return;}
  FString Key;
- C->AutoRun.CanStart(C->State,FPlatformTime::Seconds(),&Key);
+ C->RecipeStartReason(ExceptionRunSelected(),FPlatformTime::Seconds(),&Key);
  if((C->State.InStartupStandby()&&!ReviewingStart&&!RecipeDirty&&!RecipeLoadedPending&&C->RecipeRevision==0)||Key==TEXT("charge")){
   NewParticleCharge();return;
  }
@@ -72,7 +72,7 @@ void UProcessControlUI::RefreshOperationGuidance()
  const double Now=FPlatformTime::Seconds();const bool Fresh=M.Connected&&S.Validity==EPlantValueValidity::Valid&&S.PublishedWallSeconds>0&&Now>=S.PublishedWallSeconds&&Now-S.PublishedWallSeconds<=2.;
  const bool Same=A.Epoch==S.Epoch&&A.Connection==M.Connection,Recovery=Same&&A.RecoveryPending&&!A.Active;
  FString StartKey;
- const FString StartWhy=C->AutoRun.CanStart(M,Now,&StartKey),RecoverWhy=C->AutoRun.CanRecover(M,Now);
+ const FString StartWhy=C->RecipeStartReason(ExceptionRunSelected(),Now,&StartKey),RecoverWhy=C->AutoRun.CanRecover(M,Now);
  const auto* Foreign=Fresh&&Recovery?C->OperatorWarnings().FindByPredicate([](const auto& V){return V.Key.StartsWith(TEXT("foreign/"));}):nullptr;
  const bool Checked=Recovery&&RecoveryCheckCurrent(),Ready=Recovery&&RecoverWhy.IsEmpty();
  auto Put=[&](const TCHAR* N,const FString& V){if(auto* T=Cast<UTextBlock>(W->GetWidgetFromName(N)))T->SetText(FText::FromString(V));};
@@ -118,7 +118,7 @@ void UProcessControlUI::RefreshOperationGuidance()
  FString StartValues=FString::Join(Goals,TEXT(" → "))+TEXT(" · ")+ProcessDisplay::Number(R.TargetRPM)+TEXT(" RPM · 혼합 ")+ProcessDisplay::Number(R.MixingSeconds)+TEXT(" 해석초");
  if(R.AdditiveEnabled)StartValues+=R.Scheduled?TEXT(" · 첨가제 예약 ")+ProcessDisplay::Number(R.DelaySeconds)+TEXT("초"):FString(TEXT(" · 첨가제 초기 투입"));
  const bool ExceptionMode=ExceptionRunSelected();
- if(ExceptionMode)StartValues+=TEXT(" · ")+ProcessRecipe::ExceptionPreview(R.Exception);
+ if(ExceptionMode)StartValues+=TEXT(" · ")+(R.Exception.Kind.IsEmpty()&&R.ForeignBodyCharge!=EPlantForeignCharge::None ? ProcessRecipe::ForeignChargeDescription(R.ForeignBodyCharge) : ProcessRecipe::ExceptionPreview(R.Exception));
  Caption(TEXT("AutoStartA"),ExceptionMode?TEXT("예외 상황 실행"):TEXT("자동 배치 시작"));
  Put(TEXT("OperatorAppliedRecipe"),AppliedTitle+TEXT(" · ")+StartValues);
  FString Hint;
@@ -219,9 +219,10 @@ void UProcessControlUI::RefreshOperationGuidance()
  }
  if(!First&&!ParticleSettingsOpen&&!A.Active&&!Recovery&&!M.IsStopping()&&S.Error.IsEmpty()&&M.StopStage!=EProcessStopStage::Failed)Hint=AppliedTitle+TEXT(" · ")+StartValues+TEXT("\n")+Hint;
  if(ExceptionMode&&Fresh&&C->OperatorWarnings().IsEmpty()&&!A.Active&&!Recovery&&!M.IsStopping()&&M.StopStage!=EProcessStopStage::Failed&&S.Error.IsEmpty()&&!Is3D()){
-  Hint=C->ExceptionStartReason();
+  Hint=StartWhy;
   if(Hint.IsEmpty())Hint=ExceptionStartFeedback.IsEmpty()?FString(TEXT("예외 상황 실행 가능 · 적용된 조건을 확인한 뒤 시작하세요.")):ExceptionStartFeedback;
   Put(TEXT("OperatorReason"),AppliedTitle+TEXT(" · ")+StartValues+(Dirty?TEXT(" · 편집값 미적용"):TEXT("")));
  }
+ if(!A.Active&&!Recovery&&!M.IsStopping()&&!Is3D()&&StartWhy.IsEmpty()&&!ExceptionStartFeedback.IsEmpty())Hint=ExceptionStartFeedback;
  Put(TEXT("OperatorActionHint"),ProcessDisplay::CompactText(Hint));
 }

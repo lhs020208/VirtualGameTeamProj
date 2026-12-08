@@ -1,0 +1,97 @@
+{
+  "schema": "virtual-game-team.batch-recipe",
+  "version": 5,
+  "name": "이물질 장입 · A·B 40 mm 구",
+  "mode": "hopper_sequence",
+  "units": {
+    "mass": "kg",
+    "time": "simulation_s",
+    "speed": "rpm",
+    "pressure": "Pa_g"
+  },
+  "feed_order": [
+    "supply-a",
+    "supply-b"
+  ],
+  "materials": [
+    {
+      "hopper_id": "supply-a",
+      "display_name": "원료 A",
+      "enabled": true,
+      "role": "material",
+      "target_kg": 0.04021239169590715,
+      "tolerance_kg": 0
+    },
+    {
+      "hopper_id": "supply-b",
+      "display_name": "원료 B",
+      "enabled": true,
+      "role": "material",
+      "target_kg": 0.04021239169590715,
+      "tolerance_kg": 0
+    }
+  ],
+  "mixing": {
+    "target_rpm": 15,
+    "duration_s": 8
+  },
+  "additive": {
+    "enabled": false,
+    "hopper_id": "",
+    "scheduled": false,
+    "delay_s": 0
+  },
+  "hopper_pressure_targets": {
+    "supplier_feed_pa": {
+      "supply-a": 500,
+      "supply-b": 500,
+      "supply-c": 500,
+      "supply-d": 500,
+      "supply-e": 500,
+      "supply-f": 500
+    },
+    "supply_to_weighing": {
+      "supply-common": 500,
+      "weigher": -500,
+      "receiver": 0
+    },
+    "weighing_to_receiver": {
+      "supply-common": 0,
+      "weigher": 500,
+      "receiver": -1000
+    }
+  },
+  "particle_settings": {
+    "supply-a": {
+      "diameter_mm": 4,
+      "target_basis": "count",
+      "target_count": 1000
+    },
+    "supply-b": {
+      "diameter_mm": 4,
+      "target_basis": "count",
+      "target_count": 1000
+    },
+    "supply-c": {
+      "diameter_mm": 4,
+      "target_basis": "mass",
+      "target_count": 0
+    },
+    "supply-d": {
+      "diameter_mm": 4,
+      "target_basis": "mass",
+      "target_count": 0
+    },
+    "supply-e": {
+      "diameter_mm": 4,
+      "target_basis": "mass",
+      "target_count": 0
+    },
+    "supply-f": {
+      "diameter_mm": 4,
+      "target_basis": "mass",
+      "target_count": 0
+    }
+  },
+  "foreign_body_charge": "spheres_40mm_ab"
+}
