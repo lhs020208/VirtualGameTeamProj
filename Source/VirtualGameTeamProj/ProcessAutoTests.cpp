@@ -85,7 +85,7 @@ bool FAutoIdentity::RunTest(const FString&){try{
  TestFalse(TEXT("spent initial batch cannot be recaptured"),B.Capture(P,.3,9));
  }catch(const std::exception& E){AddError(UTF8_TO_TCHAR(E.what()));return false;}return true;}
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAutoSequence,"ProcessUI.AutoA.SequenceAndUIAck",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAutoSequence,"ProcessUI.AutoA.SequenceAndDirectArrival",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FAutoSequence::RunTest(const FString&){
  FAutoFixture F;TestTrue(TEXT("one start accepted from untouched paused state"),F.Start());auto Id=F.A.State.RunId;F.Start();TestTrue(TEXT("duplicate start keeps run identity"),Id==F.A.State.RunId);
  TestTrue(TEXT("manual route blocked"),F.M.Submit(FGuid::NewGuid(),1,TEXT("supply-b"),EProcessCommand::Valve,1,F.Now,F.Transport).Status==EProcessCommandStatus::Rejected);
@@ -97,10 +97,10 @@ bool FAutoSequence::RunTest(const FString&){
  F.Tick(0);const double Stable=F.A.State.PreparationStableSeconds;for(int I=0;I<4;++I)F.Tick(0);TestEqual(TEXT("repeated time adds no stability"),F.A.State.PreparationStableSeconds,Stable);
  TestTrue(TEXT("existing preparation/open protocol reaches transfer"),F.Until(EProcessAutoStage::Transferring));TestTrue(TEXT("transfer pressures"),F.M.Snapshot.AppliedGaugePressurePa==FVector(0,500,-1000));
  auto& T=F.M.Snapshot.Transfer;T.State=EPlantTransferState::Complete;T.ArrivedKg=T.BaselineKg;T.RemainingKg=T.InTransitKg=T.UnclassifiedKg=0;T.StableSeconds=.5;
- F.M.Snapshot.SupplyABatch.WeighingCount=0;F.M.Snapshot.SupplyABatch.ReceiverCount=3;F.M.Snapshot.WeighingMass.Kg=0;
- F.Tick();TestTrue(TEXT("worker complete still waits for actual UI acknowledgement"),F.A.State.Stage==EProcessAutoStage::Transferring&&F.M.Snapshot.AppliedHopperOpen);
- F.A.ConfirmUI(99,11,F.M.Snapshot.PhysicalSeconds);F.Tick();TestTrue(TEXT("wrong epoch UI does not finish"),F.A.State.Stage==EProcessAutoStage::Transferring);
- F.A.ConfirmUI(1,11,F.M.Snapshot.PhysicalSeconds);TestTrue(TEXT("RH feed only after WH closure and zero pressures"),F.Until(EProcessAutoStage::FeedingMixer));
+ F.M.Snapshot.SupplyABatch.WeighingCount=0;F.M.Snapshot.SupplyABatch.ReceiverCount=2;F.M.Snapshot.WeighingMass.Kg=0;
+ F.Tick();TestTrue(TEXT("transfer waits for the last eligible particle"),F.A.State.Stage==EProcessAutoStage::Transferring&&F.M.Snapshot.AppliedHopperOpen);
+ F.M.Snapshot.SupplyABatch.ReceiverCount=3;
+ TestTrue(TEXT("direct arrival advances without an open operator panel"),F.Until(EProcessAutoStage::FeedingMixer));
  TestFalse(TEXT("WH actual closed"),F.M.Snapshot.AppliedHopperOpen);TestEqual(TEXT("gravity feed all pressures zero"),F.M.Snapshot.AppliedGaugePressurePa,FVector::ZeroVector);
  for(int I=0;I<4;++I)F.Tick();TestTrue(TEXT("partial mixer arrival cannot close RH"),F.A.State.Stage==EProcessAutoStage::FeedingMixer);
  auto& MF=F.M.Snapshot.MixerFeed;MF.State=EPlantTransferState::Complete;MF.MixerKg=MF.BaselineKg;MF.ReceiverKg=MF.ConnectorKg=0;MF.StableSeconds=.5;
@@ -214,6 +214,19 @@ bool FAutoMixerCohort::RunTest(const FString&){try{
  TestEqual(TEXT("RPM applied revision"),B.MixerSnapshot().MixerAppliedRevision,int64(11));
  P[2].z=1.29f;B.Observe(P,1.05);TestTrue(TEXT("existing mixer material escaping invalidates"),B.MixerSnapshot().State==EPlantTransferState::Indeterminate);
  B.InvalidateCapture();TestEqual(TEXT("reset invalidates prior result"),B.MixerSnapshot().OpeningRevision,int64(0));
+ // A separate receipt with one stalled connector grain and one true mixer arrival.
+ FPlantSupplyABatch Partial(C,{0,0,1},Mass,Prep,true);
+ P={{-1.2f,1.4f,2.4f,0},{-1.2f,1.4f,2.5f,0},{3,.1f,1.15f,0}};
+ TestTrue(TEXT("capture second test cohort"),Partial.Capture(P,0,8));
+ P[0]=P[1]={3,0,2.5f,0};Partial.Observe(P,.1);
+ TestTrue(TEXT("open actual receiver cohort"),Partial.BeginMixerFeed(P,.2,8,9));
+ P[0]={3,0,1.29f,0};P[1]={3,0,1.15f,0};
+ Mass.TrackMotion(0,P[0],1,FPlantTransferTelemetry::ELeg::Mixer);
+ Partial.Observe(P,3.99);
+ TestFalse(TEXT("a usable connector grain still prevents completion"),Partial.MixerSnapshot().State==EPlantTransferState::Complete);
+ Mass.TrackMotion(0,P[0],4,FPlantTransferTelemetry::ELeg::Mixer);
+ Partial.Observe(P,4);Partial.Observe(P,4.51);
+ TestTrue(TEXT("direct mixer count completes around a stranded grain"),Partial.Snapshot().ExcludedCount==1&&Partial.Snapshot().MixerCount==1&&Partial.MixerSnapshot().State==EPlantTransferState::Complete);
  }catch(const std::exception& E){AddError(UTF8_TO_TCHAR(E.what()));return false;}return true;
 }
 
@@ -425,7 +438,7 @@ bool FSequentialProtocol::RunTest(const FString&){
   TestTrue(TEXT("own final dose before transfer"),F.Until(EProcessAutoStage::Transferring));
   auto& T=F.M.Snapshot.Transfer;T.State=EPlantTransferState::Complete;T.ArrivedKg=T.BaselineKg;T.RemainingKg=T.InTransitKg=T.UnclassifiedKg=0;T.StableSeconds=.5;
   F.M.Snapshot.SupplyABatch.WeighingCount=0;F.M.Snapshot.SupplyABatch.ReceiverCount=Count;
-  F.A.ConfirmUI(1,T.Id,F.M.Snapshot.PhysicalSeconds);
+  // The direct worker count is sufficient even without an operator panel.
  }
  TestTrue(TEXT("combined feed after both WH closes"),F.Until(EProcessAutoStage::FeedingMixer));TestEqual(TEXT("sum actual counts"),F.A.State.BatchCount,3);
  int Opens=0;for(const auto& C:F.Sent)if(C.C==EProcessCommand::Valve&&C.Id==TEXT("receiver")&&C.V==1)++Opens;

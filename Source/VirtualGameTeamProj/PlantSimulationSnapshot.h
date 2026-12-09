@@ -199,6 +199,8 @@ struct FPlantMaterialBatchSnapshot
 {
  GENERATED_BODY()
  UPROPERTY(BlueprintReadOnly) int32 InitialCount=0;
+ UPROPERTY(BlueprintReadOnly) int32 UnavailableCount=0;
+ int32 AvailableCount() const { return InitialCount-UnavailableCount; }
  UPROPERTY(BlueprintReadOnly) int32 SourceCount=0;
  FPlantWeighingReport Weighing;
  UPROPERTY(BlueprintReadOnly) int32 SelectedCount=0;
@@ -246,6 +248,7 @@ USTRUCT(BlueprintType)
 struct FPlantABatchSnapshot
 {
     GENERATED_BODY()
+    UPROPERTY(BlueprintReadOnly) int32 ExcludedCount=0;
     UPROPERTY(BlueprintReadOnly) int32 InitialCount=0;
     UPROPERTY(BlueprintReadOnly) double InitialKg=0;
     UPROPERTY(BlueprintReadOnly) int32 InventorySourceCount=0;
@@ -462,13 +465,15 @@ struct FPlantSimulationSnapshot
     UPROPERTY(BlueprintReadOnly) FString SourceActorPath;
     UPROPERTY(BlueprintReadOnly) FString Error;
     UPROPERTY(BlueprintReadOnly) double PhysicalSeconds = 0;
+    UPROPERTY(BlueprintReadOnly) int32 StrandedGrains=0;
+    UPROPERTY(BlueprintReadOnly) int32 QuarantinedGrains=0;
     UPROPERTY(BlueprintReadOnly) int32 InWeighingHopper = 0;
     UPROPERTY(BlueprintReadOnly) int32 InReceiver = 0;
     UPROPERTY(BlueprintReadOnly) int32 InMixer = 0;
     UPROPERTY(BlueprintReadOnly) TArray<int32> InitialSupplierCounts;
     UPROPERTY(BlueprintReadOnly) TArray<bool> RequestedSuppliers;
     int32 InletCount=0;
-    bool ReceiverInletUnrated=false;
+    UPROPERTY(BlueprintReadOnly) bool ReceiverInletFixedOpen=false;
     uint32 RequestedInlets=0;
     int32 ExpectedValveCount()const{return RequestedSuppliers.Num()+2+InletCount;}
     bool IsInletOpen(int32 Index)const

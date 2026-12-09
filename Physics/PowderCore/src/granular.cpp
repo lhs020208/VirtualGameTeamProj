@@ -30,7 +30,18 @@ double thread_cpu_seconds(){FILETIME created,exited,kernel,user;if(!GetThreadTim
 void require(bool b,const char* s){if(!b)throw std::invalid_argument(s);}
 void check(cl_int code,const char* op){if(code)throw std::runtime_error(std::string(op)+" OpenCL error "+std::to_string(code));}
 #include "granular_mx301_cpu.inc"
-const char* source=
+const char* source=R"CLC(
+#ifdef PLANT_FAULT_SLOT
+inline void particle_fault(__global int* error,int bit){
+ atomic_cmpxchg(error+PLANT_FAULT_SLOT,0,(int)get_global_id(0)+1);
+ atomic_or(error,bit);
+}
+#define FROZEN(p) ((p).w==-1.f)
+#else
+#define particle_fault(error,bit) atomic_or(error,bit)
+#define FROZEN(p) (0)
+#endif
+)CLC"
 #include "granular_mx301_cl.inc"
 
 #include "granular_valves_cl.inc"
@@ -95,6 +106,9 @@ struct GranularGPU::Impl {
  static constexpr std::size_t peak_group_size=128;
  std::size_t peak_groups=0;
  std::vector<float> batch_summary;
+ size_t fault_slot=0;
+ std::vector<unsigned> quarantined;
+ std::vector<float> quarantine_species;
  float adaptive_peak2=0,minimum_radius=0;
  PlantWeighingLoad weighing_load;
  double weighing_sample_time=0;
@@ -190,7 +204,12 @@ struct GranularGPU::Impl {
  defines<<" -DPLANT_TRIANGLE_FAST="<<(c.plant_triangle_fast?1:0)<<" -DPLANT_THREADED="<<(c.plant_threaded?1:0);
  defines<<" -DGRANULAR_BINARY="<<(c.binary_materials?1:0);
  for(int g=0;g<2;++g){const auto& m=c.materials[g];defines<<" -DMAT_R"<<g<<"="<<float(m.radius_m)<<"f -DMAT_M"<<g<<"="<<float(m.mass_kg())<<"f -DMAT_MU"<<g<<"="<<float(m.particle_friction)<<"f -DMAT_W"<<g<<"="<<float(m.wall_friction)<<"f";}
- defines<<" -DMAT_CROSS="<<c.cross_friction<<"f";options+=defines.str();
+ defines<<" -DMAT_CROSS="<<c.cross_friction<<"f";if(c.plant_recover_particles){
+  require(c.plant&&!c.profile_split,"particle recovery requires an integrated plant solver");
+  fault_slot=c.simplified_plant?1+(c.count+127)/128+(c.plant_powered_mixer?28:0):1;
+  defines<<" -DPLANT_FAULT_SLOT="<<fault_slot;
+ }
+ options+=defines.str();
  err=api.clBuildProgram(program,1,&device,options.c_str(),nullptr,nullptr);if(err){std::size_t size=0;api.clGetProgramBuildInfo(program,device,CL_PROGRAM_BUILD_LOG,0,nullptr,&size);std::string log(size,' ');api.clGetProgramBuildInfo(program,device,CL_PROGRAM_BUILD_LOG,size,log.data(),nullptr);throw std::runtime_error(log);}
  const char* names[]={"cleargrid","grid","predict","solve","velocity","project_boundary","probe_boundary"};for(unsigned k=0;k<(c.profile_split?7u:5u);k++){kernels[k]=api.clCreateKernel(program,names[k],&err);check(err,"kernel");}
  if(c.candidates){kernels[8]=api.clCreateKernel(program,"build_candidates",&err);check(err,"candidate kernel");}
@@ -204,13 +223,16 @@ struct GranularGPU::Impl {
  for(unsigned i=0;i<(c.profile_split?10u:8u);i++){
   std::size_t bytes=(i<4 || i>=7)?c.count*sizeof(Grain):i==4?cells*sizeof(int):i==5?c.count*sizeof(int):sizeof(int);
   if(i==6 && c.simplified_plant)bytes=batch_summary.size()*sizeof(float);
+  if(i==6&&fault_slot)bytes=(fault_slot+1)*sizeof(int);
   buffers[i]=api.clCreateBuffer(context,CL_MEM_READ_WRITE,bytes,nullptr,&err);check(err,"buffer");
  }
- if(c.simplified_plant){
+ if(c.simplified_plant||fault_slot){
   const size_t records=2*size_t(c.count)+(c.plant_powered_valves?6*size_t(c.plant_data[5].y):0)
                       +(c.plant_powered_mixer?7:0)+(weighing_load.supported?size_t(c.count):0);
   buffers[33]=api.clCreateBuffer(context,CL_MEM_READ_WRITE,records*sizeof(Grain),nullptr,&err);
   check(err,"adaptive window checkpoint");local_bytes+=records*sizeof(Grain);
+ }
+ if(c.simplified_plant){
   kernels[21]=api.clCreateKernel(program,"peak_speed_squared",&err);check(err,"peak speed kernel");
   const cl_uint n=c.count;
   check(api.clSetKernelArg(kernels[21],0,sizeof(cl_mem),&buffers[2]),"peak velocity input");
@@ -255,7 +277,8 @@ struct GranularGPU::Impl {
   const auto inlets=plant_process_inlets(c.plant_data);
   for(int j=0;j<valveCount;++j){const auto& v=c.valve_drive_at(int(upload[5].x)+2*j);v.validate(c.dt,mass,c.simplified_plant);
    upload.push_back({v.torque_nm,v.electrical_w,1.57079632679f/v.travel_seconds,v.inertia_kg_m2});
-   upload.push_back({0,0,0,v.supply_fraction});upload.push_back({0,0,0,0});upload.push_back({0,0,v.trip_seconds,0});
+   const float locked_angle=c.plant_data[int(upload[5].x)+2*j+1].x==4.f?1.57079632679f:0.f;
+   upload.push_back({locked_angle,0,locked_angle,v.supply_fraction});upload.push_back({0,0,0,0});upload.push_back({0,0,v.trip_seconds,0});
    upload.push_back({v.voltage,v.stiffness_n_m,v.damping_ratio,v.holding_nm});const bool inlet=!inlets.empty()&&j>=valveCount-int(inlets.size());
    const float half=inlet?c.plant_data[int(upload[5].x)+2*valveCount+j-(valveCount-int(inlets.size()))].x:plant_valve_disc_half_thickness_m;
    upload.push_back({v.external_torque_nm,half,0,0});
@@ -334,6 +357,7 @@ struct GranularGPU::Impl {
  std::vector<float> species;
  void restore_species(std::vector<Grain>& positions)const{
   for(size_t i=0;i<species.size();++i)positions[i].w=species[i];
+  if(species.empty())for(size_t j=0;j<quarantined.size();++j)positions[quarantined[j]].w=quarantine_species[j];
  }
  void set(const std::vector<Grain>& state,const std::vector<Grain>& vel){
  if(empty){require(state.empty()&&vel.empty(),"empty equipment cannot accept particles without reinitialization");empty->reset();mixer_state=empty->mixer;time=angle=0;poisoned=false;return;}
@@ -342,6 +366,7 @@ struct GranularGPU::Impl {
 #endif
 require(state.size()==c.count&&vel.size()==c.count,"state count mismatch");for(unsigned i=0;i<c.count;i++)for(float v:{state[i].x,state[i].y,state[i].z,state[i].w,vel[i].x,vel[i].y,vel[i].z})require(std::isfinite(v),"nonfinite input state");
  for(const auto& a:state)require(c.plant?(a.w>=0&&a.w<32&&std::floor(a.w)==a.w):(a.w==0||a.w==1),"invalid group ID");
+ quarantined.clear();quarantine_species.clear();
  std::vector<Grain> device_state;
  if(!c.plant_particle_radii.empty()){
   device_state=state;species.resize(state.size());
@@ -376,7 +401,9 @@ require(state.size()==c.count&&vel.size()==c.count,"state count mismatch");for(u
 #ifdef POWDER_WITH_CUDA
  if(cuda){cuda->advance(steps,rpm,gate);return;}
 #endif
-auto begin=Clock::now();const double cpuBegin=thread_cpu_seconds();require(!poisoned,"reset required after rejected GPU batch");require(!c.simple_box||!gate,"simple box is closed; gate is unsupported");require(!c.coupled_air||gas_ready,"coupled gas field must be supplied before advance");require(steps>0&&steps<=1000&&std::isfinite(rpm)&&std::abs(rpm)<=60,"invalid granular control");int zero=0;check(api.clEnqueueWriteBuffer(queue,buffers[6],CL_FALSE,0,sizeof(int),&zero,0,nullptr,nullptr),"clear error");cl_ulong zeroOverflow=0;if(c.candidates)check(api.clEnqueueWriteBuffer(queue,buffers[12],CL_FALSE,0,sizeof(zeroOverflow),&zeroOverflow,0,nullptr,nullptr),"clear candidate overflow");if(c.candidate_reuse)check(api.clEnqueueWriteBuffer(queue,buffers[14],CL_FALSE,3*sizeof(cl_uint),2*sizeof(cl_uint),&zeroOverflow,0,nullptr,nullptr),"clear reuse counters");int n=static_cast<int>(c.count),g=gate?1:0;float omega=rpm*.104719755f;
+auto begin=Clock::now();const double cpuBegin=thread_cpu_seconds();require(!poisoned,"reset required after rejected GPU batch");require(!c.simple_box||!gate,"simple box is closed; gate is unsupported");require(!c.coupled_air||gas_ready,"coupled gas field must be supplied before advance");require(steps>0&&steps<=1000&&std::isfinite(rpm)&&std::abs(rpm)<=60,"invalid granular control");static const int zero=0;
+ if(fault_slot)check(api.clEnqueueWriteBuffer(queue,buffers[6],CL_FALSE,fault_slot*sizeof(int),sizeof(int),&zero,0,nullptr,nullptr),"clear particle fault ID");
+ check(api.clEnqueueWriteBuffer(queue,buffers[6],CL_FALSE,0,sizeof(int),&zero,0,nullptr,nullptr),"clear error");cl_ulong zeroOverflow=0;if(c.candidates)check(api.clEnqueueWriteBuffer(queue,buffers[12],CL_FALSE,0,sizeof(zeroOverflow),&zeroOverflow,0,nullptr,nullptr),"clear candidate overflow");if(c.candidate_reuse)check(api.clEnqueueWriteBuffer(queue,buffers[14],CL_FALSE,3*sizeof(cl_uint),2*sizeof(cl_uint),&zeroOverflow,0,nullptr,nullptr),"clear reuse counters");int n=static_cast<int>(c.count),g=gate?1:0;float omega=rpm*.104719755f;
  for(unsigned s=0;s<steps;s++){
   ActiveRange active{0,c.count};
   if(local_stride>1){
@@ -439,7 +466,7 @@ auto begin=Clock::now();const double cpuBegin=thread_cpu_seconds();require(!pois
   auto& m=mixer_state;m.supported=true;m.angle_rad=double(d[6].x)*6.283185307179586+double(d[1].x);m.omega_rad_s=d[1].y;m.target_rad_s=d[1].z;m.power_fraction=d[1].w;m.motor_nm=d[2].x;m.contact_nm=d[2].y;m.electrical_w=d[2].z;m.energy_j=d[2].w;m.stalled_seconds=d[3].x;m.tripped=d[3].y!=0;m.normal_n=d[5].z;m.penetration_m=d[5].w;angle=float(m.angle_rad);}
  collect();timing.advance_wall+=elapsed(begin);timing.advance_thread_cpu+=thread_cpu_seconds()-cpuBegin;
  if(error&&local_stride>1)throw BatchRejected(error,"local window requires uniform replay");
- if(error){std::ostringstream details;if(c.plant){std::vector<Grain> state(c.count),velocity(c.count);if(api.clEnqueueReadBuffer(queue,buffers[0],CL_TRUE,0,state.size()*sizeof(Grain),state.data(),0,nullptr,nullptr)==CL_SUCCESS&&api.clEnqueueReadBuffer(queue,buffers[2],CL_TRUE,0,velocity.size()*sizeof(Grain),velocity.data(),0,nullptr,nullptr)==CL_SUCCESS){size_t fastest=0;double speed=-1;for(size_t i=0;i<velocity.size();++i){double v=std::hypot(velocity[i].x,velocity[i].y,velocity[i].z);if(v>speed){speed=v;fastest=i;}}auto a=state[fastest],v=velocity[fastest];details<<" fastest_id="<<fastest<<" p="<<a.x<<","<<a.y<<","<<a.z<<" v="<<v.x<<","<<v.y<<","<<v.z<<" max_speed="<<speed;}}throw BatchRejected(error,"granular safety rejection bits="+std::to_string(error)+" (1=domain,2=step displacement,4=nonfinite,8=missing candidate,16=excessive mass-weighted correction,32=air Re/slip/relaxation outside contract,128=valve penetration,256=valve angular step,512=mixer penetration,1024=mixer drive step); reset required"+details.str());}time+=steps*c.dt;if(c.coupled_air)gas_steps+=steps;
+ if(error){std::ostringstream details;if(c.plant){std::vector<Grain> state(c.count),velocity(c.count);if(api.clEnqueueReadBuffer(queue,buffers[0],CL_TRUE,0,state.size()*sizeof(Grain),state.data(),0,nullptr,nullptr)==CL_SUCCESS&&api.clEnqueueReadBuffer(queue,buffers[2],CL_TRUE,0,velocity.size()*sizeof(Grain),velocity.data(),0,nullptr,nullptr)==CL_SUCCESS){size_t fastest=0;double speed=-1;for(size_t i=0;i<velocity.size();++i){double v=std::hypot(velocity[i].x,velocity[i].y,velocity[i].z);if(v>speed){speed=v;fastest=i;}}auto a=state[fastest],v=velocity[fastest];details<<" fastest_id="<<fastest<<" p="<<a.x<<","<<a.y<<","<<a.z<<" v="<<v.x<<","<<v.y<<","<<v.z<<" max_speed="<<speed;}}throw BatchRejected(error,"granular safety rejection bits="+std::to_string(error)+" (1=domain,2=step displacement,4=nonfinite,8=missing candidate,16=excessive mass-weighted correction,32=air Re/slip/relaxation outside contract,128=valve penetration,256=valve angular step,512=mixer penetration,1024=mixer drive step,4096=unresolved wall penetration); reset required"+details.str());}time+=steps*c.dt;if(c.coupled_air)gas_steps+=steps;
  }
 };
 GranularGPU::GranularGPU(GranularConfig c):p(std::make_unique<Impl>(c)){}
@@ -448,7 +475,7 @@ GranularGPU::~GranularGPU()=default;
 void GranularGPU::advance(unsigned steps,float rpm,bool gate){
  const float nominal=p->c.dt;
  try{
-  if(!p->c.simplified_plant || p->empty){p->advance(steps,rpm,gate);return;}
+  if((!p->c.simplified_plant&&!p->fault_slot) || p->empty){p->advance(steps,rpm,gate);return;}
   require(!p->poisoned && steps>0 && steps<=1000,"invalid simplified batch or reset required");
   while(steps){
    // Re-evaluate displacement before each short batch, including after a valve opens.
@@ -458,7 +485,7 @@ void GranularGPU::advance(unsigned steps,float rpm,bool gate){
    const float safe=p->minimum_radius*.38f/(std::sqrt(peak2)+.25f+9.81f*duration);
    const float required=std::ceil(duration/safe);
    require(std::isfinite(required) && double(required)<double(std::numeric_limits<unsigned>::max())-1000,"invalid adaptive substep count");
-   const unsigned uniform=std::max(batch,static_cast<unsigned>(required));
+   const unsigned uniform=p->c.simplified_plant?std::max(batch,static_cast<unsigned>(required)):batch;
    unsigned stride=1;
    if(p->local_enabled&&uniform<=996)for(unsigned k=2;k<=4 && k*batch<=uniform;k*=2)stride=k;
    unsigned fine=((uniform+stride-1)/stride)*stride;
@@ -487,6 +514,7 @@ void GranularGPU::advance(unsigned steps,float rpm,bool gate){
    }
    if(!local){
     unsigned divisions=uniform;
+    std::vector<unsigned> velocity_reset;
     for(unsigned retry=0;;++retry){
      p->c.dt=duration/divisions;
      try{
@@ -499,8 +527,34 @@ void GranularGPU::advance(unsigned steps,float rpm,bool gate){
       // In a charged hopper the heavy sphere can load a closed disc during a
       // window. Rewind before the contact and resolve it with shorter steps.
       const int retryable = p->c.plant_large_spheres ? (2 | 128) : 2;
-      if((rejection.bits & ~retryable) || retry==4 || divisions>std::numeric_limits<unsigned>::max()/2)throw;
-      rollback();divisions*=2;++p->timing.displacement_replays;
+      if(!p->fault_slot){
+       if((rejection.bits & ~retryable)||retry>=4)throw;
+       rollback();divisions*=2;++p->timing.displacement_replays;continue;
+      }
+      // Drive, device and unlocalized faults cannot be attributed to one grain.
+      if(rejection.bits & ~(1|2|4|16|32|128|512|4096))throw;
+      int reported=0;
+      check(p->api.clEnqueueReadBuffer(p->queue,p->buffers[6],CL_TRUE,p->fault_slot*sizeof(int),sizeof(int),&reported,0,nullptr,nullptr),"read rejecting particle");
+      if(reported<1||unsigned(reported)>p->c.count)throw;
+      rollback();
+      if(retry<4){divisions*=2;++p->timing.displacement_replays;continue;}
+      const unsigned id=unsigned(reported-1);
+      std::vector<Grain> point(1),zero(1);
+      p->read_grains(0,id,point);
+      if(point[0].w==-1.f)throw;
+      p->write_grains(2,id,zero);
+      if(std::find(velocity_reset.begin(),velocity_reset.end(),id)==velocity_reset.end()){
+       // Retry from the last accepted position with the bad impulse removed.
+       velocity_reset.push_back(id);
+      }else{
+       p->quarantine_species.push_back(point[0].w);
+       p->quarantined.push_back(id);
+       point[0].w=-1.f;
+       p->write_grains(0,id,point);
+       if(p->weighing_load.supported)p->write_grains(28,id,zero);
+       // The frozen ID is skipped on every following replay.
+      }
+      p->copy_window_state(false);
      }
     }
    }
@@ -520,6 +574,7 @@ void GranularGPU::set_gas_field(const GranularGasField& f){
 }
 GranularGasExchange GranularGPU::gas_exchange(){require(p->c.coupled_air&&p->gas_ready&&!p->poisoned,"valid coupled exchange unavailable");GranularGasExchange result;result.steps=p->gas_steps;std::size_t n=p->gas_field.velocity_density.size();std::vector<Grain> raw(n*2);check(p->api.clEnqueueReadBuffer(p->queue,p->buffers[21],CL_TRUE,0,raw.size()*sizeof(Grain),raw.data(),0,nullptr,nullptr),"gas exchange readback");result.impulse_volume.assign(raw.begin(),raw.begin()+n);result.drag_rate_kg_s.resize(n);for(std::size_t i=0;i<n;++i){result.drag_rate_kg_s[i]=result.steps?raw[i+n].x/result.steps:0;if(result.steps)result.impulse_volume[i].w/=result.steps;}return result;}
 
+const std::vector<unsigned>& GranularGPU::quarantined_particles() const{return p->quarantined;}
 std::vector<Grain> GranularGPU::snapshot(){
  if(p->empty)return {};
 #ifdef POWDER_WITH_CUDA

@@ -122,12 +122,47 @@ EPlantMassRegion FPlantTransferTelemetry::Classify(const powder::Grain& P) const
     return EPlantMassRegion::Outside;
 }
 
+void FPlantTransferTelemetry::ResetMotion()
+{
+    Motion.Reset();
+}
+
+void FPlantTransferTelemetry::Quarantine(int32 Id)
+{
+    if(Id<0||size_t(Id)>=ParticleCount)return;
+    if(Disposition.IsEmpty())Disposition.Init(0,int32(ParticleCount));
+    if(Disposition[Id]==2)return;
+    if(Disposition[Id]==1)--StrandedCount;
+    Disposition[Id]=2;++QuarantinedCount;
+}
+
+void FPlantTransferTelemetry::TrackMotion(int32 Id,const powder::Grain& P,double Time,ELeg Leg)
+{
+    if(Excluded(Id))return;
+    if(Motion.IsEmpty()){
+        if(Leg==ELeg::None)return;
+        Motion.SetNum(int32(ParticleCount));
+    }
+    auto& Sample=Motion[Id];
+    if(Leg==ELeg::None){Sample.Leg=Leg;return;}
+    const FVector3d At(P.x,P.y,P.z);
+    // Compare to a fixed anchor so that slow, steady travel accumulates.
+    if(Sample.Leg!=Leg||Time<Sample.Since||FVector3d::DistSquared(At,Sample.Anchor)>1.e-8){
+        Sample.Leg=Leg;Sample.Anchor=At;Sample.Since=Time;return;
+    }
+    if(Time-Sample.Since>=3.){
+        if(Disposition.IsEmpty())Disposition.Init(0,int32(ParticleCount));
+        Disposition[Id]=1;++StrandedCount;
+        UE_LOG(LogTemp,Display,TEXT("PLANT_STRANDED id=%d leg=%d sim=%.4f"),Id,int32(Leg),Time);
+    }
+}
+
 void FPlantTransferTelemetry::ResetConnection(int64 Connection)
 {
     Transfer=FPlantTransferSnapshot();Transfer.Connection=Connection;Transfer.Criteria=Criteria;
     Transfer.Validity=GeometryError.IsEmpty()?EPlantValueValidity::Valid:EPlantValueValidity::Unsupported;
     Transfer.Reason=GeometryError.IsEmpty()?TEXT("칭량호퍼 출구를 열면 수동 이송 관찰을 시작합니다."):GeometryError;
-    Membership.Empty();AdditionalSeen.Empty();StableSince=LastTime=-1;
+    ResetMotion();Membership.Empty();AdditionalSeen.Empty();StableSince=LastTime=-1;
 }
 
 bool FPlantTransferTelemetry::Collect(const std::vector<powder::Grain>& Positions)
@@ -138,7 +173,7 @@ bool FPlantTransferTelemetry::Collect(const std::vector<powder::Grain>& Position
     Regions.SetNum(int32(Positions.size()));double Kg[3]{};for(int32& Count:RegionCounts)Count=0;
     for(int32 I=0;I<Regions.Num();++I)
     {
-        const auto Region=Classify(Positions[I]);Regions[I]=Region;
+        const auto Region=Quarantined(I)?EPlantMassRegion::Outside:Classify(Positions[I]);Regions[I]=Region;
         if(Region==EPlantMassRegion::Invalid)return false;
         if(Region==EPlantMassRegion::Weighing){++RegionCounts[0];Kg[0]+=ForId(I);}
         else if(Region==EPlantMassRegion::Pipe){++RegionCounts[1];Kg[1]+=ForId(I);}
@@ -168,13 +203,18 @@ void FPlantTransferTelemetry::Begin(const std::vector<powder::Grain>& Positions,
     Transfer.Id=++NextId;Transfer.OpeningControlRevision=Revision;Transfer.StartedSimulationSeconds=Time;
     if(!Collect(Positions))
     {Indeterminate(GeometryError.IsEmpty()?TEXT("입자 좌표·개수가 유효하지 않아 시작 기준량을 확보하지 못했습니다."):GeometryError);Transfer.Validity=EPlantValueValidity::Unknown;return;}
-    Transfer.InitialReceiverKg=Receiver.Kg;Transfer.BaselineKg=Weighing.Kg;
+    Transfer.InitialReceiverKg=Receiver.Kg;Transfer.BaselineKg=0;bool PreviousPipeStock=false;
     Membership.Init(0,Regions.Num());
     AdditionalSeen.Init(0,Regions.Num());
-    for(int32 I=0;I<Regions.Num();++I)Membership[I]=Regions[I]==EPlantMassRegion::Weighing?1:Regions[I]==EPlantMassRegion::Receiver?2:0;
+    for(int32 I=0;I<Regions.Num();++I){
+        if(Excluded(I))continue;
+        if(Regions[I]==EPlantMassRegion::Weighing){Membership[I]=1;Transfer.BaselineKg+=ForId(I);}
+        else if(Regions[I]==EPlantMassRegion::Receiver)Membership[I]=2;
+        else if(Regions[I]==EPlantMassRegion::Pipe)PreviousPipeStock=true;
+    }
     Transfer.State=Transfer.BaselineKg==0?EPlantTransferState::Empty:EPlantTransferState::Moving;
     if(!ValidCriteria(Criteria))Indeterminate(TEXT("이송 시험 기준이 유효하지 않습니다. 허용치는 0 이상, 안정 시간은 양수여야 합니다."));
-    if(Pipe.Kg>0)Indeterminate(TEXT("시작 시 배관에 이전 원료가 남아 있습니다. 새 이송과 분리된 완료 확인이 필요합니다."));
+    if(PreviousPipeStock)Indeterminate(TEXT("시작 시 배관에 이전 원료가 남아 있습니다. 새 이송과 분리된 완료 확인이 필요합니다."));
     Observe(Positions,Time,false,ReceiverOpen);
 }
 
@@ -193,18 +233,21 @@ void FPlantTransferTelemetry::Observe(const std::vector<powder::Grain>& Position
     Transfer.Validity=EPlantValueValidity::Valid;
     if(Transfer.Id==0)return;
     if(Membership.Num()!=Regions.Num()){Indeterminate(TEXT("입자 ID 연결이 변경되었습니다."));return;}
+    int32 Eligible=0,ArrivedIds=0;
     double Remaining=0,Transit=0,Arrived=0,Unknown=0;
     FString ForeignReason;
     for(int32 I=0;I<Regions.Num();++I)
     {
+        if(Excluded(I))continue;
         const auto R=Regions[I];
         if(Membership[I]==0&&(R==EPlantMassRegion::Weighing||R==EPlantMassRegion::Pipe||R==EPlantMassRegion::Receiver)&&!AdditionalSeen[I])
         {AdditionalSeen[I]=1;++Transfer.AdditionalInflowCount;}
         if(Membership[I]==1)
         {
+            ++Eligible;
             if(R==EPlantMassRegion::Weighing)Remaining+=ForId(I);
             else if(R==EPlantMassRegion::Pipe)Transit+=ForId(I);
-            else if(R==EPlantMassRegion::Receiver)Arrived+=ForId(I);
+            else if(R==EPlantMassRegion::Receiver){Arrived+=ForId(I);++ArrivedIds;}
             else Unknown+=ForId(I);
         }
         else if(ForeignReason.IsEmpty())
@@ -226,9 +269,8 @@ void FPlantTransferTelemetry::Observe(const std::vector<powder::Grain>& Position
     if(ReceiverOpen)ReceiverDischarging();
     if(Transfer.State==EPlantTransferState::Indeterminate)return;
     if(Transfer.BaselineKg==0){Transfer.State=EPlantTransferState::Empty;Transfer.Reason=TEXT("이송할 원료 없음 · 개방 직전 칭량호퍼 0 g");return;}
-    // Require both total inventories (foreign residues included) and cohort mass conservation.
-    const bool Within=Weighing.Kg<=Criteria.WeighingResidualKg&&Pipe.Kg<=Criteria.PipeResidualKg&&Unknown==0&&
-        FMath::Abs(Transfer.ArrivedKg-Transfer.BaselineKg)<=Criteria.MassErrorKg;
+    // Completion is based on the actual destinations of the remaining cohort IDs.
+    const bool Within=ArrivedIds==Eligible;
     if(!Within){StableSince=-1;Transfer.StableSeconds=0;Transfer.State=EPlantTransferState::Moving;
         Transfer.Reason=Unknown>0?TEXT("이송 입자 위치 재관측 중 · 미분류량 확인"):
             Transit>0?TEXT("배관에 원료가 남아 있습니다."):!OutletOpen?TEXT("칭량호퍼 출구 닫힘 · 잔량 이동 대기"):TEXT("잔량·도착량 조건 확인 중");return;}
@@ -241,6 +283,7 @@ void FPlantTransferTelemetry::Observe(const std::vector<powder::Grain>& Position
 
 void FPlantTransferTelemetry::Publish(FPlantSimulationSnapshot& S) const
 {
+    S.StrandedGrains=StrandedCount;S.QuarantinedGrains=QuarantinedCount;
     S.WeighingMass=Weighing;S.PipeMass=Pipe;S.ReceiverMass=Receiver;S.ModelParticleMassKg=ParticleMassKg;S.SupplierParticleMassKg=SupplierMassKg;S.InTransferPipe=RegionCounts[1];
     S.MassDiagnostic=GeometryError;S.Transfer=Transfer;
     if(Weighing.Validity==EPlantValueValidity::Valid&&ParticleMassKg>0)

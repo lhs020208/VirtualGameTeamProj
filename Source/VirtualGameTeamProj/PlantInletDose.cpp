@@ -62,27 +62,33 @@ void FPlantInletDose::Sync(const FPlantInletDoseTarget& Target,int64 Connection,
         return;
     }
     BulkDegrees=Aperture.BulkDegrees;
-    if(!Target.FullStock&&TargetGrains>0&&TargetGrains<=32.&&TargetGrains<InitialCount-.5)
-        BulkDegrees=Aperture.TrimLimit(TargetGrains);
+    const double RequestedGrains=Target.FullStock?InitialCount:TargetGrains;
+    SmallDose=RequestedGrains>0&&RequestedGrains<=500.00001;
+    if(SmallDose)
+        BulkDegrees=FMath::Min(BulkDegrees,Aperture.MinimumDegrees+FMath::Clamp(.025*RequestedGrains,.25,1.));
     OpeningDegrees=BulkDegrees;
 }
 
 void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
-    const powder::PlantActuatorState& Supply,const powder::PlantActuatorState& Inlet,const powder::PlantWeighingLoad& Load,
+    const powder::PlantActuatorState& Supply,const powder::PlantActuatorState& Inlet,const powder::PlantWeighingLoad& Sensor,
     double Now,FPlantSupplyABatch& Batch,const FPlantTransferTelemetry& Mass,const FPlantFeedPreparation& Prep,
     const FPlantTransferSettings& Criteria,const std::vector<powder::Grain>& Points,
     bool MayClose,bool TraceSupplyClose)
 {
     const auto& B=Batch.Snapshot();const int32 I=Scope.Supplier;
     if(Fault||!Current(B.CaptureRevision,Batch.ActiveSupplier()))return;
+    auto Load=Sensor;
+    if(Mass.StrandedCount){
+        for(int32 Id=0;Id<int32(Points.size());++Id)
+            if(Mass.Excluded(Id)&&!Mass.Quarantined(Id)&&Mass.Classify(Points[Id])==EPlantMassRegion::Weighing)
+                Load.kg-=Mass.ForId(Id);
+        Load.kg=FMath::Max(0.,Load.kg);
+    }
     auto& Report=Batch.WeighingReport();
     if(!B.DoseFinalized&&!Report.Rejected)Report.AwaitingStability=false;
     if(!B.Valid||B.ForeignCount||!Batch.Recovery.ForeignIds.IsEmpty()||
         !Batch.Recovery.Materials.IsValidIndex(I)||Points.size()!=C.count){
         Fault=true;LoadReady=false;Reason=TEXT("V102 입자 위치·공급원 미확인 · 계량 중단");return;
-    }
-    if(B.UnknownCount){
-        LoadReady=false;Reason=TEXT("입자 위치 재관측 중");return;
     }
     if(!Load.supported||Inlet.tripped||Supply.tripped){
         Fault=true;LoadReady=false;
@@ -138,12 +144,13 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
     // Both lists follow the source ledger's sorted ID order.
     int32 Cursor=0;
     for(int32 Id:PreviousPassed){
+        if(Mass.Excluded(Id))continue;
         while(Cursor<Passed.Num()&&Passed[Cursor]<Id)++Cursor;
-        if(Cursor==Passed.Num()||Passed[Cursor]!=Id){
+        if(!B.UnknownCount&&(Cursor==Passed.Num()||Passed[Cursor]!=Id)){
             Fault=true;Reason=FString::Printf(TEXT("V102 하류 통과 ID %d와 현재 위치 불일치"),Id);return;
         }
     }
-    PreviousPassed=Passed;
+    if(!B.UnknownCount)PreviousPassed=Passed;
     if(Closing&&Inlet.closed()&&!LoggedSeat){
         TArray<int32> Extra;double Kg=0;TSet<int32> Before(AtRequest);
         for(int32 Id:Passed)if(!Before.Contains(Id)){Extra.Add(Id);Kg+=Mass.ForId(Id);}
@@ -154,12 +161,12 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
     }
     const bool Paired=Load.supported&&Load.valid&&Load.sample_seconds==Now&&Load.window_seconds>0&&FMath::IsFinite(Load.kg);
     const double GrainKg=Mass.ForSource(I);
-    const double Goal=Scope.FullStock?B.InitialKg:Scope.Count>0?Scope.Count*GrainKg:Scope.Kg;
+    const double Goal=Scope.FullStock?B.TotalKg:Scope.Count>0?Scope.Count*GrainKg:Scope.Kg;
     const double Tolerance=Scope.FullStock||Scope.Count>0?0.:Scope.ToleranceKg;
     const double Band=.45*GrainKg; // Scale agreement must resolve less than half a grain.
-    const bool AtTarget=Scope.FullStock?BodyCount==B.InitialCount:Scope.Count>0?BodyCount==Scope.Count:
+    const bool AtTarget=Scope.FullStock?BodyCount==B.TotalCount:Scope.Count>0?BodyCount==Scope.Count:
         FMath::Abs(BodyKg-Goal)<=Tolerance+1.e-12;
-    const bool TooMuch=Scope.FullStock?BodyCount>B.InitialCount:Scope.Count>0?BodyCount>Scope.Count:BodyKg>Goal+Tolerance+1.e-12;
+    const bool TooMuch=Scope.FullStock?BodyCount>B.TotalCount:Scope.Count>0?BodyCount>Scope.Count:BodyKg>Goal+Tolerance+1.e-12;
     const bool AllBelowArrived=Falling.IsEmpty()&&!InFlightAtDisc&&BodyCount==B.WeighingCount&&
         (Holding||B.ConnectorCount==0);
     const bool Isolated=Supply.closed()&&!Supply.tripped&&(B.SupplyClosedRevision>0||Scope.ResumeIsolated);
@@ -179,7 +186,11 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
     };
     if(!Paired){
         // Between valid 50 ms integrations keep the previous command. A stale scale must fail closed.
-        if(MayClose&&Now-(PairedTime>=0?PairedTime:ArmedSeconds)>.25){
+        // Ownership can be temporarily unknown while the scale keeps sampling.
+        // Date freshness from the sensor, even between two paired decisions.
+        const bool HaveReading=Load.valid&&Load.window_seconds>0&&Load.sample_seconds<=Now;
+        const double LastReading=HaveReading?Load.sample_seconds:(PairedTime>=0?PairedTime:ArmedSeconds);
+        if(MayClose&&Now-LastReading>.25){
             StopFlow(true);LoadReady=false;Fault=true;Reason=TEXT("WH-101 로드셀 표본 만료 · 계량 중단");
         }
         return;
@@ -203,7 +214,7 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
         const double RemainingGrains=(Goal-Tolerance-PulseStartKg)/GrainKg;
         const bool LongTrim=HasTrim&&RemainingGrains>32.;
         const double Headroom=Goal-Tolerance-FMath::Max(Load.kg,FilteredKg);
-        const bool EarlyBulk=!HasTrim&&Headroom>FMath::Max(96.*GrainKg,.30*Goal);
+        const bool EarlyBulk=!SmallDose&&!HasTrim&&Headroom>FMath::Max(96.*GrainKg,.30*Goal);
         const double ForecastRate=EarlyBulk?FilteredRate:LongTrim?FMath::Max(FilteredRate,.5*Rate):Rate;
         PeakRate=FMath::Max(ForecastRate,PeakRate*FMath::Exp(-Load.window_seconds));
         // The first cutoff uses only the WH reaction scale, its timestamps and shaft encoder.
@@ -216,7 +227,7 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
         const double Lead=Stroke+Transit+(EarlyBulk||LongTrim?FilterSeconds:0.);
         const double Reserve=HasTrim?PeakRate*Lead:FMath::Max(PeakRate*Lead,1.25*LargestBulkRunOnKg);
         const double Base=PulseStartKg;
-        const double Budget=FMath::Max(GrainKg*.5,(Goal-Tolerance-Base)*(HasTrim?.35:.82));
+        const double Budget=FMath::Max(GrainKg*.5,(Goal-Tolerance-Base)*(SmallDose?.22:(HasTrim?.35:.82)));
         const double CutoffKg=Goal-Tolerance-Band;
         bool SensorCut=Load.kg>Base+Band&&(Load.kg+Reserve>=CutoffKg||Load.kg-Base>=Budget);
         if(EarlyBulk&&SensorCut&&Load.kg-Base<Budget){
@@ -231,8 +242,8 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
         }
         // A lone grain can settle in the upstream bend at the normal metering aperture.
         // Only widen for a charge that cannot exceed the recipe even if all of it arrives.
-        const bool WholeCharge=Scope.FullStock||(Scope.Count>0&&Scope.Count==B.InitialCount)||
-            (Scope.Count==0&&B.InitialKg<=Goal+Tolerance);
+        const bool WholeCharge=Scope.FullStock||(Scope.Count>0&&Scope.Count==B.TotalCount)||
+            (Scope.Count==0&&B.TotalKg<=Goal+Tolerance);
         const bool DryBulk=!HasTrim&&Supply.open()&&Load.kg<Band&&
             FMath::Abs(FMath::RadiansToDegrees(Inlet.angle_rad)-OpeningDegrees)<.15;
         if(!DryBulk)DryBulkSince=-1;
@@ -246,9 +257,14 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
             DryBulkSince=-1;
         }
         if(HasTrim&&PulseOpened<0&&FMath::RadiansToDegrees(Inlet.angle_rad)>=TrimDegrees-.15)PulseOpened=Now;
-        const double Hold=RemainingGrains>96.?1.5:RemainingGrains>32.?.75:.12;
+        const double Hold=SmallDose?.18:RemainingGrains>96.?1.5:RemainingGrains>32.?.75:.12;
         const bool ReachedReversal=HasTrim&&TrimReversalDegrees>0.&&Angle>=TrimReversalDegrees;
-        if(SensorCut||ReachedReversal||(HasTrim&&PulseOpened>=0&&Now-PulseOpened>=Hold))StopFlow(false,Reserve);
+        // On a dry, long supply line the metering disc also throttles the carrier.
+        // Keep the same bounded aperture until the scale sees the first arrival
+        // or all eligible upstream grains have arrived or become stranded.
+        const bool Carrying=CarrierStroke&&Sent.Num()>Passed.Num();
+        if(SensorCut||(CarrierStroke&&Load.kg>PulseStartKg+Band)||ReachedReversal||
+           (HasTrim&&!Carrying&&PulseOpened>=0&&Now-PulseOpened>=Hold))StopFlow(false,Reserve);
     }
     // With V101 isolated and every admitted grain already in WH, further V102 pulses cannot change the dose.
     const bool IsolatedMiss=Isolated&&BodyCount==Sent.Num()&&B.ConnectorCount==0&&!AtTarget;
@@ -280,7 +296,11 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
     SeatIntegral+=Load.kg*Load.window_seconds;SeatWindow+=Load.window_seconds;
     if(SeatWindow<Criteria.StableSimulationSeconds)return;
     const double Mean=SeatIntegral/SeatWindow;
-    const bool Stable=PreviousMean>=0&&FMath::Abs(Mean-PreviousMean)<=Band&&FMath::Abs(Mean-BodyKg)<=Band;
+    // Once seated, a small fixed scale bias from material supported at a port
+    // must not hold a verified downstream cohort forever. Keep the load-cell
+    // agreement requirement for every refill decision while V102 can still dose.
+    const bool Stable=PreviousMean>=0&&FMath::Abs(Mean-PreviousMean)<=Band&&
+        (FMath::Abs(Mean-BodyKg)<=Band||(Closing&&Inlet.closed()&&BodyCount>0));
     PreviousMean=Mean;SeatIntegral=0;SeatWindow=0;
     if(!Stable){LoadReady=false;return;}
     // A closed metering valve can no longer correct this dose. Commit the actual
@@ -295,12 +315,13 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
         // delayed impact must not be carried over as inflow in the newly opened stroke.
         BulkMeanKg=FilteredSensorKg=Mean;
         const double Headroom=Goal-Tolerance-Mean;
-        if(!HasTrim){
+        if(!HasTrim||SmallDose)
             LargestBulkRunOnKg=FMath::Max(LargestBulkRunOnKg,Mean-HoldStartKg);
+        if(!HasTrim){
             // A first conservative hold is a measurement, not a commitment to short trim pulses.
             // Allow another bulk stroke only with room for the observed run-on and a new dose.
             const double BulkMargin=FMath::Max3(64.*GrainKg,.16*Goal,1.25*LargestBulkRunOnKg+8.*GrainKg);
-            if(Headroom>BulkMargin&&Mean-PulseStartKg>Band){
+            if(!SmallDose&&Headroom>BulkMargin&&Mean-PulseStartKg>Band){
                 Holding=false;OpeningDegrees=BulkDegrees;PulseStartKg=Mean;
                 PeakRate=0;SeatStableSince=-1;
                 Reason=TEXT("V102 대량 보충 · 로드셀 증가율 관찰 중");
@@ -310,20 +331,30 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
             }
         }
         const double Remaining=(Goal-Mean)/GrainKg;
-        const double Limit=Remaining<=32.?FMath::Min(BulkDegrees,Aperture.TrimLimit(Remaining)):BulkDegrees;
+        // A dry pulse is evidence that the geometric minimum is not yet conveying this charge.
+        // Keep the first stroke narrow and search for flow in small encoder increments.
+        const double Limit=SmallDose?Aperture.BulkDegrees:
+            (Remaining<=32.?FMath::Min(BulkDegrees,Aperture.TrimLimit(Remaining)):BulkDegrees);
         const double LastPulseGain=Mean-PulseStartKg;
+        CarrierStroke=false;
         if(HasTrim){
             if(LastPulseGain<GrainKg*.5){
                 const double Increment=FMath::Clamp((Goal-Mean)/GrainKg*.1,.25,3.);
                 // Repeated empty pulses at the safe limit can precede a slug. Hold the seat
                 // instead of opening wider with surplus stock and no upstream mass-flow sensor.
                 const bool AtLimit=TrimDegrees>=Limit-.01&&(TrimReversalDegrees<=0.||TrimReversalDegrees>=Limit-.01);
-                if(AtLimit&&++EmptyLimitPulses>=3){
+                if(AtLimit&&++EmptyLimitPulses>=3&&SmallDose&&Sent.Num()>Passed.Num()&&Remaining>8.){
+                    // Small strokes also throttle the carrier air. A long upstream tube
+                    // can still contain the whole dose after three dry scale readings.
+                    // Keep the carrier flowing at the same angle and reverse at
+                    // the first measured gain. Repeat only while eligible stock remains.
+                    CarrierStroke=true;
+                }else if(AtLimit&&EmptyLimitPulses>=3){
                     StopFlow(true);
                     if(!Scope.FullStock&&BodyCount>0){Reason=TEXT("보충 유입 없음 · 현재 계량분 안정 확인 중");return;}
                     Fault=true;Reason=TEXT("V102 안전 개도에서 연속 3회 보충량 없음 · 이송할 계량분 또는 전량 도착 미확인");return;
                 }
-                TrimDegrees=FMath::Min(Limit,TrimDegrees+Increment);
+                TrimDegrees=FMath::Min(Limit,TrimDegrees+(SmallDose?1.5:Increment));
             }else{
                 EmptyLimitPulses=0;
                 if(LastPulseGain>(Goal-Mean)*.5)TrimDegrees=FMath::Max(Aperture.MinimumDegrees,TrimDegrees-3.);
@@ -335,14 +366,19 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
         // At the final few grains the flight time can exceed an entire small stroke.
         // Reverse on encoder travel as well as load. Widen gradually only after a dry,
         // settled pulse; a multi-grain arrival shortens the following stroke.
-        if(Headroom<=8.*GrainKg+Band){
+        const bool LastFew=Headroom<=8.*GrainKg+Band;
+        const bool GuardRunOn=SmallDose&&Headroom<=FMath::Max(32.*GrainKg,1.5*LargestBulkRunOnKg)+Band;
+        if(LastFew||GuardRunOn){
             const double Span=Aperture.MinimumDegrees-Aperture.HoldDegrees;
-            if(TrimReversalDegrees<=0.)
+            if(LastFew&&!FinalGrains)
                 TrimReversalDegrees=Aperture.HoldDegrees+.20*FMath::Max(0.,Span);
+            else if(TrimReversalDegrees<=0.)
+                TrimReversalDegrees=Aperture.HoldDegrees+.65*(TrimDegrees-Aperture.HoldDegrees);
             else if(LastPulseGain<.5*GrainKg)
-                TrimReversalDegrees+=.35;
+                TrimReversalDegrees+=LastFew?.35:.6;
             else if(LastPulseGain>1.5*GrainKg)
                 TrimReversalDegrees-=.7;
+            FinalGrains=LastFew;
             TrimReversalDegrees=FMath::Clamp(TrimReversalDegrees,FMath::Min(Aperture.HoldDegrees+.15,TrimDegrees),TrimDegrees);
         }
         HasTrim=true;Holding=false;OpeningDegrees=TrimDegrees;PulseStartKg=Mean;PulseOpened=-1;

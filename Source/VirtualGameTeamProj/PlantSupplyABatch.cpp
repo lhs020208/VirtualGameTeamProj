@@ -38,7 +38,7 @@ void FPlantSupplyABatch::ObserveTransitArrivals(const std::vector<powder::Grain>
        !Sequential.HasIndividualWeighingSource()||P.size()!=size_t(IsA.Num()))return;
     if(ArrivalCapture!=State.CaptureRevision){ArrivalCapture=State.CaptureRevision;SeenInWeigher.Reset();SeenKg=0;}
     for(int32 I=0;I<IsA.Num();++I){
-        if(IsA[I]&&!SeenInWeigher.Contains(I)&&Mass.Classify(P[I])==EPlantMassRegion::Weighing){
+        if(!Mass.Excluded(I)&&IsA[I]&&!SeenInWeigher.Contains(I)&&Mass.Classify(P[I])==EPlantMassRegion::Weighing){
             SeenInWeigher.Add(I);SeenKg+=Mass.ForId(I);
         }
     }
@@ -53,18 +53,30 @@ void FPlantSupplyABatch::Observe(const std::vector<powder::Grain>& P,double Time
     State.ObservedSimulationSeconds=Time;
     Recovery.Valid=false;Recovery.ObservedSeconds=Time;
     if(Sequential.Materials.Num()!=6)return;
+    for(int32 J=Recovery.ForeignIds.Num()-1;J>=0;--J){
+        if(!Mass.Quarantined(Recovery.ForeignIds[J]))continue;
+        Recovery.ForeignIds.RemoveAt(J);Recovery.ForeignSuppliers.RemoveAt(J);Recovery.ForeignRegions.RemoveAt(J);
+    }
     Recovery.Materials.SetNum(6);
     for(int32 I=0;I<6;++I){Recovery.Materials[I]=FPlantRecoveryMaterial();Recovery.Materials[I].Supplier=I;}
 
-    for(auto& Entry:Sequential.Materials){auto* M=&Entry;M->SourceCount=M->SelectedCount=M->ReceiverCount=M->MixerCount=M->ConnectorCount=0;M->CohortHash=1469598103934665603LL;}
+    for(auto& Entry:Sequential.Materials){auto* M=&Entry;M->UnavailableCount=M->SourceCount=M->SelectedCount=M->ReceiverCount=M->MixerCount=M->ConnectorCount=0;M->CohortHash=1469598103934665603LL;}
     State.SourceCount=State.ConnectorCount=State.WeighingCount=State.PipeCount=State.ReceiverCount=State.MixerConnectorCount=State.MixerCount=State.UnknownCount=State.ForeignCount=0;
     State.InventorySourceCount=0;TArray<int32> CurrentWeighing;double ArrivedKg=0;
     State.ObservedCohortKg=0;Feed.ReceiverKg=Feed.ConnectorKg=Feed.MixerKg=0;
     const bool Track=State.CaptureRevision>0&&Sequential.HasIndividualWeighingSource()&&!State.DoseFinalized;
     if(ArrivalCapture!=State.CaptureRevision){ArrivalCapture=State.CaptureRevision;SeenInWeigher.Reset();SeenKg=0;}
+    State.ExcludedCount=0;int32 EligibleCount=0;double EligibleKg=0;
     int32 HopperCount=0,Locations[5]={};double HopperKg=0;
     for(int32 I=0;I<IsA.Num();++I)
     {
+        const bool Member=IsA[I]&&(!State.DoseFinalized||SelectedDose[I]);
+        if(Mass.Excluded(I)){
+            if(Member)++State.ExcludedCount;
+            if(Sequential.Materials.IsValidIndex(Labels[I]))++Sequential.Materials[Labels[I]].UnavailableCount;
+            continue;
+        }
+        if(Member){++EligibleCount;EligibleKg+=Mass.ForId(I);}
         const auto Region=Mass.Classify(P[I]);
         if(Region==EPlantMassRegion::Invalid){State.Error=TEXT("A 배치 관찰 중 유효하지 않은 입자 좌표가 있습니다.");return;}
         const int32 Path=Preparation.SupplyPath(P[I],I);
@@ -93,7 +105,7 @@ void FPlantSupplyABatch::Observe(const std::vector<powder::Grain>& P,double Time
             else if(Downstream==EPlantMixerRegion::Mixer)++R.Mixer;
             else if(Downstream==EPlantMixerRegion::Connector)++R.MixerConnector;
             else if(Path==Label){++R.SupplyConnector;R.SupplyConnectorIds.Add(I);}
-            else if(AtSource)++R.Source;
+            else if(AtSource||Held)++R.Source;
             else ++R.Unknown;
             if(PoweredValves ? Preparation.HasPassageHistory(I) : (Region==EPlantMassRegion::Weighing||Region==EPlantMassRegion::Pipe||Region==EPlantMassRegion::Receiver||Downstream!=EPlantMixerRegion::Outside||Path==Label)){
                 R.PassedIds.Add(I);R.PassedKg+=Mass.ForId(I);
@@ -146,6 +158,7 @@ void FPlantSupplyABatch::Observe(const std::vector<powder::Grain>& P,double Time
         else if(AtSource)++State.SourceCount;
         else ++State.UnknownCount;
     }
+    if(State.ExcludedCount){State.TotalCount=EligibleCount;State.TotalKg=EligibleKg;}
     for(auto& Entry:Sequential.Materials){auto* M=&Entry;
         if(M->MixerCount>0&&M->FirstMixerSeconds<0)M->FirstMixerSeconds=Time;
         if(M->SelectedCount>0&&M->MixerCount==M->SelectedCount&&M->AllMixerSeconds<0)M->AllMixerSeconds=Time;
@@ -174,11 +187,10 @@ void FPlantSupplyABatch::Observe(const std::vector<powder::Grain>& P,double Time
     }
     if(Feed.OpeningRevision<=0)return;
     if(Feed.MixerKg>0&&Feed.FirstArrivalSimulationSeconds<0)Feed.FirstArrivalSimulationSeconds=Time;
-    if(State.ForeignCount||State.SourceCount||State.ConnectorCount||State.WeighingCount||State.PipeCount){
+    if(State.ForeignCount){
         Feed.State=EPlantTransferState::Indeterminate;Feed.Reason=TEXT("배치 외 원료 유입·기존 혼합 원료 이동 또는 대상 입자 구역 이탈");}
     if(Feed.State==EPlantTransferState::Indeterminate){StableSince=-1;Feed.StableSeconds=0;return;}
-    const bool Within=State.UnknownCount==0&&Feed.ReceiverKg<=Criteria.WeighingResidualKg&&Feed.ConnectorKg<=Criteria.PipeResidualKg&&
-        FMath::Abs(Feed.MixerKg-Feed.BaselineKg)<=Criteria.MassErrorKg&&Feed.AdditionalInflowCount==0;
+    const bool Within=State.MixerCount==State.TotalCount&&State.UnknownCount==0&&Feed.AdditionalInflowCount==0;
     if(!Within){StableSince=-1;Feed.StableSeconds=0;Feed.State=EPlantTransferState::Moving;Feed.Reason=TEXT("수취호퍼·혼합 연결부 잔류 확인 중");return;}
     if(StableSince<0)StableSince=Time;Feed.StableSeconds=Time-StableSince;
     Feed.State=Feed.StableSeconds>=Criteria.StableSimulationSeconds?EPlantTransferState::Complete:EPlantTransferState::Moving;
@@ -232,11 +244,11 @@ bool FPlantSupplyABatch::BeginMixerFeed(const std::vector<powder::Grain>& P,doub
 {
  Observe(P,Time);
  if(RecoveryValid()&&State.CaptureRevision==CaptureRevision&&Feed.OpeningRevision>0&&
-    Feed.State!=EPlantTransferState::Indeterminate&&State.TotalCount>0&&State.ForeignCount==0&&State.UnknownCount==0&&
+    Feed.State!=EPlantTransferState::Indeterminate&&(State.TotalCount>0||State.ExcludedCount)&&State.ForeignCount==0&&State.UnknownCount==0&&
     State.ReceiverCount+State.MixerConnectorCount+State.MixerCount==State.TotalCount){
   Feed.OpeningRevision=Revision;return true;
  }
- if(!State.Valid||CaptureRevision<=0||State.CaptureRevision!=CaptureRevision||State.TotalCount<=0||
+ if(!State.Valid||CaptureRevision<=0||State.CaptureRevision!=CaptureRevision||(State.TotalCount<=0&&!State.ExcludedCount)||
     State.ReceiverCount!=State.TotalCount||State.ForeignCount||State.UnknownCount||Feed.OpeningRevision>0){
   RejectDownstream(Revision,TEXT("수취 출구 개방 직전 A 배치 전량·ID·잔류 조건 불일치"));return false;}
  if(AdditiveScheduled()&&(!Sequential.AdditiveReady||InitialFeed.MixerAppliedRevision<=0||
@@ -259,7 +271,7 @@ bool FPlantSupplyABatch::AdmitMixerStart(const std::vector<powder::Grain>& P,dou
  const bool CohortReady=AdditiveScheduled()?
   ((Sequential.AdditiveReady||RecoveryValid())&&Sequential.RegularsInMixer()):
   State.MixerCount==State.TotalCount;
- if(!State.Valid||CaptureRevision<=0||State.CaptureRevision!=CaptureRevision||State.TotalCount<=0||
+ if(!State.Valid||CaptureRevision<=0||State.CaptureRevision!=CaptureRevision||(State.TotalCount<=0&&!State.ExcludedCount)||
     !CohortReady||State.ForeignCount||State.UnknownCount||F.State!=EPlantTransferState::Complete||
     F.CloseRevision<=F.OpeningRevision||F.ClosedSimulationSeconds<0){
   RejectDownstream(Revision,TEXT("혼합 시작 직전 전량 도착·수취 출구 실제 닫힘/첨가제 준비 확인 불가"));return false;}
@@ -312,7 +324,7 @@ void FPlantSupplyABatch::SupplyClosed(const std::vector<powder::Grain>& P,double
  for(int32 Id:ClosedPassedIds)State.ClosedPassedKg+=Mass.ForId(Id);
  State.ClosedConnectorKg=State.ClosedPassedKg-State.ClosedWeighingKg;
  const TSet<int32> AtClosure(ClosedPassedIds);
- for(int32 Id:CloseRequestedIds)if(!AtClosure.Contains(Id)){
+ for(int32 Id:CloseRequestedIds)if(!Mass.Excluded(Id)&&!AtClosure.Contains(Id)){
   State.Valid=false;State.Error=FString::Printf(TEXT("공급 밸브 닫힘 중 통과 입자 ID %d 누락 또는 역류"),Id);return;
  }
  State.ClosingExtraKg=State.ClosedPassedKg-State.CloseRequestedPassedKg;
@@ -348,11 +360,12 @@ bool FPlantSupplyABatch::FinalizeDose(const std::vector<powder::Grain>& P,double
   RejectDose(Revision,TEXT("다른 공급원의 원료 유입 기록 · 계량 확정 차단"));return false;
  }
  for (int32 Id=0; PoweredValves && Id<Labels.Num(); ++Id)
-  if (Preparation.Passage(Id)==FPlantFeedPreparation::EPassage::Observing) {
+  if (!Mass.Excluded(Id)&&Preparation.Passage(Id)==FPlantFeedPreparation::EPassage::Observing) {
    RejectDose(Revision,TEXT("공급 밸브 통과 여부 관찰 중 · 최종 계량 보류"));return false;
   }
  TArray<int32> Admitted;
  for(int32 Id:ClosedPassedIds){
+  if(Mass.Excluded(Id))continue;
   if(Id<0||size_t(Id)>=P.size()){RejectDose(Revision,TEXT("계량 입자 위치 미확인"));return false;}
   const auto& Pos=P[Id];
   if(!Preparation.HeldBeforeInlet(Preparation.SupplyPath(Pos,Id),Pos,Id))Admitted.Add(Id);
@@ -367,7 +380,7 @@ bool FPlantSupplyABatch::FinalizeDose(const std::vector<powder::Grain>& P,double
  State.DoseFinalSimulationSeconds=Time;
  if(FullStock){
   // The captured cohort is the target. Its measured mass is the sum above.
-  if(State.SourceCount!=0||WeighingIds.Num()!=State.InitialCount){
+  if(State.SourceCount!=0||WeighingIds.Num()!=State.TotalCount){
    RejectDose(Revision,TEXT("전량 계량분의 마지막 입자 도착 미확인"));return false;
   }
  }
@@ -380,7 +393,7 @@ bool FPlantSupplyABatch::FinalizeDose(const std::vector<powder::Grain>& P,double
  auto& Material=Sequential.Materials[Sequential.ActiveSupplier];
  if(Material.Weighing.Rejected){
   Material.Weighing.HopperParticles=0;Material.Weighing.HopperKg=0;
-  for(int32 Id=0;Id<int32(P.size());++Id)if(Mass.Classify(P[Id])==EPlantMassRegion::Weighing){
+  for(int32 Id=0;Id<int32(P.size());++Id)if(!Mass.Excluded(Id)&&Mass.Classify(P[Id])==EPlantMassRegion::Weighing){
    ++Material.Weighing.HopperParticles;Material.Weighing.HopperKg+=Mass.ForId(Id);
   }
   Material.Weighing.DepartedLocations.Reset();
@@ -400,11 +413,11 @@ bool FPlantSupplyABatch::Transition(const std::vector<powder::Grain>& P,double T
  if(Revision>0&&Sequential.RejectedRevision==Revision)return false;
  Observe(P,Time);
  if(!State.Valid||Revision<=0||CaptureRevision<=0||State.CaptureRevision!=CaptureRevision||!State.DoseFinalized||
-    State.TotalCount<=0||State.ReceiverCount!=State.TotalCount||State.ForeignCount||State.UnknownCount||
+    (State.TotalCount<=0&&!State.ExcludedCount)||State.ReceiverCount!=State.TotalCount||State.ForeignCount||State.UnknownCount||
     Sequential.Combined||!Recovery.ForeignIds.IsEmpty()){
   RejectTransition(Revision,TEXT("원료 전환/합산 직전 확정 입자 전량 수취·공용 경로 비움 미확인"));return false;}
  if(!Combine&&(!Sequential.Materials.IsValidIndex(Supplier)||!Cohorts[Supplier].IsEmpty()||
-    Sequential.Materials[Supplier].InitialCount<=0||Sequential.Materials[Supplier].SourceCount!=Sequential.Materials[Supplier].InitialCount)){
+    Sequential.Materials[Supplier].InitialCount<=0||Sequential.Materials[Supplier].SourceCount!=Sequential.Materials[Supplier].AvailableCount())){
   RejectTransition(Revision,TEXT("다음 원료 상류 재고 또는 중복 공급 확인 필요"));return false;
  }
  Sequential.Materials[Sequential.ActiveSupplier].ReceiverCompleteSeconds=Time;
@@ -413,7 +426,7 @@ bool FPlantSupplyABatch::Transition(const std::vector<powder::Grain>& P,double T
   int32 Count=0;double Kg=0;
   for(const auto& Material:Sequential.Materials){
    if(Material.SelectedCount!=Material.ReceiverCount){RejectTransition(Revision,TEXT("선행 계량분 수취 보관 불일치"));return false;}
-   Count+=Material.SelectedCount;Kg+=Material.FinalKg;
+   Count+=Material.SelectedCount;Kg+=Material.SelectedCount*Mass.ForSource(&Material-Sequential.Materials.GetData());
   }
   Sequential.Combined=true;SelectedDose.Init(0,Labels.Num());IsA.Init(0,Labels.Num());
   for(int32 I=0;I<Labels.Num();++I){
@@ -433,10 +446,10 @@ bool FPlantSupplyABatch::BeginAdditive(const std::vector<powder::Grain>& P,doubl
  if(Revision>0&&Sequential.RejectedRevision==Revision)return false;
  Observe(P,Time);
  if(!State.Valid||Revision<=0||State.CaptureRevision!=CaptureRevision||CaptureRevision<=0||
-    !Sequential.Combined||Sequential.AdditiveActive||State.MixerCount!=State.TotalCount||State.TotalCount<=0||
+    !Sequential.Combined||Sequential.AdditiveActive||State.MixerCount!=State.TotalCount||(State.TotalCount<=0&&!State.ExcludedCount)||
     State.ForeignCount||State.UnknownCount||Feed.State!=EPlantTransferState::Complete||
     Feed.CloseRevision<=Feed.OpeningRevision||Feed.ClosedSimulationSeconds<0||
-    !Sequential.Materials.IsValidIndex(Supplier)||!Cohorts[Supplier].IsEmpty()||Sequential.Materials[Supplier].InitialCount<=0||Sequential.Materials[Supplier].SourceCount!=Sequential.Materials[Supplier].InitialCount||
+    !Sequential.Materials.IsValidIndex(Supplier)||!Cohorts[Supplier].IsEmpty()||Sequential.Materials[Supplier].InitialCount<=0||Sequential.Materials[Supplier].SourceCount!=Sequential.Materials[Supplier].AvailableCount()||
     !FMath::IsFinite(Delay)||Delay<0){
   RejectTransition(Revision,TEXT("첨가제 준비 시작 금지 · 일반 원료 전량 도착/수취 닫힘/첨가제 초기 재고 미확인"));return false;
  }
@@ -456,7 +469,7 @@ bool FPlantSupplyABatch::BeginAdditive(const std::vector<powder::Grain>& P,doubl
 void FPlantSupplyABatch::ObserveAdditiveReady(double Time,bool ClosedAndVented)
 {
  if(!Sequential.AdditiveActive)return;
- const bool Ready=ClosedAndVented&&State.Valid&&State.DoseFinalized&&State.TotalCount>0&&
+ const bool Ready=ClosedAndVented&&State.Valid&&State.DoseFinalized&&(State.TotalCount>0||State.ExcludedCount)&&
   State.ReceiverCount==State.TotalCount&&State.UnknownCount==0&&State.ForeignCount==0&&Feed.OpeningRevision==0&&
   Sequential.RegularsInMixer();
  if(Ready&&!Sequential.AdditiveReady){ReadyMixSeconds=Recovery.AutomaticMixSeconds;Sequential.AdditiveReadySeconds=Time;Sequential.Materials[Sequential.ActiveSupplier].ReceiverCompleteSeconds=Time;Sequential.Additive=Sequential.Materials[Sequential.ActiveSupplier];}

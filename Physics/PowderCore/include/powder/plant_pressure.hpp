@@ -70,6 +70,7 @@ struct PlantReceiverAirPermit {
 struct PlantPressureState {
  bool discharge_air_fitted=false,vacuum_active=false,vacuum_isolated=true;
  double discharge_m3s=0;
+ std::array<double,6> supply_m3s{};
  PlantPressureTargets applied;double weighing_regulator_m3s=0,transfer_m3s=0;
  PlantSupplyAPurge purge;double purge_m3s=0;
 };
@@ -121,7 +122,7 @@ inline PlantPressureState plant_set_regulated_pressures(std::vector<Grain>&d,con
   if((r.phase==0&&!inlets.empty())||(r.phase==1&&inlets.size()==7)){
    const size_t inlet=r.phase==0?branch-1:6;
    const int at=inlets[inlet];
-   const double aperture=apertures?(*apertures)[gates.size()+2+inlet]:d[at+1].y;
+   const double aperture=d[at+1].x==4.f?1.:(apertures?(*apertures)[gates.size()+2+inlet]:d[at+1].y);
    if(aperture<=1.e-8)enabled=false;
    else{
     const double bore=d[int(d[5].x)+2*int(d[5].y)+inlet].y;
@@ -136,7 +137,7 @@ inline PlantPressureState plant_set_regulated_pressures(std::vector<Grain>&d,con
   for(int at:r.cells){double radius=std::min(d[at].w,d[at+1].w);if(std::abs(q)/(3.141592653589793*radius*radius)>80)throw std::invalid_argument("pressure produces carrier speed above model limit");}
   std::vector<double> values(r.cells.size(),0);
   for(size_t ci=first;ci<values.size();++ci)values[ci]=q;
-  flows.push_back(std::move(values));if(r.phase==0)input+=q;else if(r.phase==1)state.transfer_m3s=q;else state.discharge_m3s=q;
+  flows.push_back(std::move(values));if(r.phase==0){input+=q;state.supply_m3s[branch-1]=q;}else if(r.phase==1)state.transfer_m3s=q;else state.discharge_m3s=q;
   if(purging)state.purge_m3s=q;
   ++route_index;
  }

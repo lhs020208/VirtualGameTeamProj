@@ -22,6 +22,30 @@ struct FTransferFixture
 FPlantSimulationSnapshot Read(const FPlantTransferTelemetry& T){FPlantSimulationSnapshot S;T.Publish(S);return S;}
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlantStalledGrainTest,"ProcessUI.Transfer.IndividualMotion",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FPlantStalledGrainTest::RunTest(const FString&)
+{
+    FTransferFixture F; FPlantTransferTelemetry T(F.C,F.Routes,{});
+    using Leg=FPlantTransferTelemetry::ELeg;
+    T.Begin(F.P,0,1,false);
+    T.TrackMotion(0,F.P[0],0,Leg::Receiver);
+    T.TrackMotion(0,F.P[0],2.99,Leg::None);
+    T.TrackMotion(0,F.P[0],10,Leg::Receiver);
+    T.TrackMotion(0,F.P[0],12.99,Leg::Receiver);
+    TestFalse(TEXT("closed-valve time excluded"),T.Excluded(0));
+    T.TrackMotion(0,F.P[0],13,Leg::Receiver);
+    TestTrue(TEXT("stationary for three simulated seconds"),T.Excluded(0));
+    for(int32 i=0;i<50;++i){
+        F.P[1].x+=.00002f;T.TrackMotion(1,F.P[1],13+i*.1,Leg::Receiver);
+    }
+    TestFalse(TEXT("slow cumulative travel remains eligible"),T.Excluded(1));
+    F.P[1]=F.P[2];T.Observe(F.P,19,true,false);T.Observe(F.P,21,true,false);
+    auto S=Read(T);
+    TestTrue(TEXT("one arrived ID plus one stranded ID completes transfer"),S.Transfer.State==EPlantTransferState::Complete&&S.StrandedGrains==1&&S.Transfer.ArrivedKg==T.ForId(1));
+    T.Quarantine(0);T.Quarantine(0);S=Read(T);
+    TestTrue(TEXT("fault replaces stall disposition once"),S.StrandedGrains==0&&S.QuarantinedGrains==1);
+    return true;
+}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlantMassGeometryTest,"ProcessUI.Transfer.GeometryAndMass",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FPlantMassGeometryTest::RunTest(const FString&)
 {

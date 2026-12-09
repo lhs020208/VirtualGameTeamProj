@@ -41,6 +41,11 @@ int main(int argc,char** argv){try{
   const auto states=gpu.plant_valve_states();
   for(size_t i=0;i<states.size();++i){
    const auto& v=states[i];const auto& cpu=reference.valves[i];
+   if(data[base+2*i+1].x==4.f){
+    check(v.open()&&cpu.open()&&v.omega_rad_s==0&&cpu.omega_rad_s==0,"BV122 moved on an inlet command");
+    check(v.energy_j==0&&cpu.energy_j==0&&!v.tripped&&!cpu.tripped,"fixed BV122 energized or tripped");
+    continue;
+   }
    check(v.angle_rad>0&&v.angle_rad<1.5707964f&&!v.tripped,"stroke reached limit or tripped during reversal");
    check(opening?v.omega_rad_s>0:v.omega_rad_s<0,"motor did not reverse");
    check(std::abs(v.angle_rad-cpu.angle_rad)<.001,"reversing CPU/OpenCL valve mismatch");
@@ -48,7 +53,29 @@ int main(int argc,char** argv){try{
   return states;
  };
  const auto closing=stroke(false,400);const auto reopening=stroke(true,400);
- for(size_t i=0;i<valves.size();++i)
+ for(size_t i=0;i<valves.size();++i)if(data[base+2*i+1].x!=4.f)
   check(closing[i].angle_rad<valves[i].angle_rad&&reopening[i].angle_rad>closing[i].angle_rad,"valve did not change travel direction");
+ // A particle leaving the validated domain should not poison an unrelated neighbour.
+ for(bool simplified:{false,true}){
+  auto fault=cfg;fault.count=2;fault.plant_recover_particles=true;fault.simplified_plant=simplified;
+  fault.radius=.002f;fault.dt=.00001f;
+  std::vector<powder::Grain> positions{p.front(),{g.x+.1f,g.y,g.z+1.f,1}};
+  std::vector<powder::Grain> velocities(2);
+  velocities[0].z=-.2f;
+  powder::GranularGPU recovery(fault,positions,velocities);
+  positions[1].z=data[2].z-.001f;
+  recovery.set_state(positions,velocities);
+  recovery.advance(8,0,false);
+  auto first=recovery.snapshot();
+  check(recovery.quarantined_particles()==std::vector<unsigned>{1},"incorrect quarantine ID");
+  recovery.advance(8,0,false);auto after=recovery.snapshot();
+  check(first[1].z==positions[1].z&&first[1].z==after[1].z&&after[1].w==1,"frozen transform or original species lost");
+  check(after[0].z<first[0].z&&recovery.velocity_snapshot()[1].z==0,"independent particle did not continue");
+  positions[1].z=g.z+1.f;recovery.set_state(positions,velocities);recovery.advance(1,0,false);
+  check(recovery.quarantined_particles().empty(),"reset retained quarantine");
+  velocities[1].x=101.f;recovery.set_state(positions,velocities);
+  recovery.advance(1,0,false);
+  check(recovery.quarantined_particles().empty()&&std::abs(recovery.velocity_snapshot()[1].x)<100.f,"recoverable impulse unnecessarily quarantined");
+ }
  std::cout<<"PASS independent counts, 20400 nonoverlapping generated grains, zero GPU allocation, clock, valves, powered mixer and CPU/OpenCL equivalence\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

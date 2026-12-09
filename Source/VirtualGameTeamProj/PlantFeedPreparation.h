@@ -27,6 +27,7 @@ public:
     bool AtSupplyGate(int32 Id) const { return Tracks.IsValidIndex(Id) && Tracks[Id].InThroat; }
     bool InSupplier(int32 Supplier,const powder::Grain& Position) const;
     int32 SupplyPath(const powder::Grain& Position, int32 Id=INDEX_NONE) const;
+    bool UpstreamOfInlet(int32 Path,const powder::Grain& Position,int32 Id) const;
     bool HeldBeforeInlet(int32 Path,const powder::Grain& Position,int32 Id) const;
     void CountSupplyConnectors(const std::vector<powder::Grain>& Positions,int32 (&Counts)[6],double* MassKg=nullptr) const;
     int32 SupplyAInventory(const std::vector<powder::Grain>& Positions,int32 Supplier=0) const;

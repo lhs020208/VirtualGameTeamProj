@@ -133,7 +133,7 @@ FString ProcessWebSnapshot::Serialize(const FContext& C,const FPlantSimulationSn
     Text(Q,TEXT("discharge_air_caption"),Discharge.Air);
    }
    if(Id==TEXT("mixer"))Text(Q,TEXT("feed_arrival_caption"),Discharge.Arrival);
-   if(Id==TEXT("receiver")&&S->ReceiverInletUnrated)Text(Q,TEXT("inlet_notice"),TEXT("BV122 · 구동 사양 미설정 · WH-101 출구 열기 보류"));
+   if(Id==TEXT("receiver")&&S->ReceiverInletFixedOpen)Text(Q,TEXT("inlet_notice"),TEXT("BV122 · 90° 상시 개방"));
    if(!ValvePosition.IsEmpty())Text(Q,TEXT("valve_position"),ValvePosition);
    if(E.MeteredClosing&&ValvePosition==TEXT("closing"))Q->SetBoolField(TEXT("metered_closing"),true);
    if(Material)Text(Q,TEXT("role"),Material->Additive?TEXT("첨가제"):TEXT("일반 원료"));Text(Q,TEXT("kind"),Supply?TEXT("supplier"):Id);Equipment.Add(Val(Q));

@@ -18,11 +18,23 @@ public:
     void Observe(const std::vector<powder::Grain>& Positions, double Time, bool OutletOpen, bool ReceiverOpen);
     void ReceiverDischarging();
     void Publish(FPlantSimulationSnapshot& Snapshot) const;
+    // Separate physical inventories from the IDs an automatic transfer must still deliver.
+    enum class ELeg : uint8 { None, Supply, Receiver, Mixer };
+    bool MovingToReceiver(int32 Id) const {return Transfer.State==EPlantTransferState::Moving&&Membership.IsValidIndex(Id)&&Membership[Id]==1;}
+    bool Excluded(int32 Id) const {return Disposition.IsValidIndex(Id)&&Disposition[Id]!=0;}
+    bool Quarantined(int32 Id) const {return Disposition.IsValidIndex(Id)&&Disposition[Id]==2;}
+    void Quarantine(int32 Id);
+    void TrackMotion(int32 Id,const powder::Grain& P,double Time,ELeg Leg);
+    void ResetMotion();
+    int32 StrandedCount=0,QuarantinedCount=0;
     double ParticleMassKg = 0;
     TArray<double> SupplierMassKg;
     double ForId(int32 Id) const {return IdMassKg.IsValidIndex(Id)?IdMassKg[Id]:ParticleMassKg;}
     double ForSource(int32 Source) const {return SupplierMassKg.IsValidIndex(Source)?SupplierMassKg[Source]:ParticleMassKg;}
 private:
+    struct FMotion {FVector3d Anchor=FVector3d::ZeroVector;double Since=0;ELeg Leg=ELeg::None;};
+    TArray<FMotion> Motion;
+    TArray<uint8> Disposition;
     TArray<double> IdMassKg;
     int32 RegionCounts[3]{};
 private:

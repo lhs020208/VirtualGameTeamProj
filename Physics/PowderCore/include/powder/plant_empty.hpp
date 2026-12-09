@@ -27,13 +27,16 @@ public:
  void reset(){
   reference=0;mixer={};mixer.supported=config.plant_powered_mixer;mixer.power_fraction=config.mixer_drive.supply_fraction;
   valves.assign(config.plant_powered_valves?gate_records.size():0,{});
-  for(size_t i=0;i<valves.size();++i){auto c=config.valve_drive_at(gate_records[i]-1);valves[i].power_fraction=c.supply_fraction;valves[i].voltage=c.voltage;}
+  for(size_t i=0;i<valves.size();++i){auto c=config.valve_drive_at(gate_records[i]-1);valves[i].power_fraction=c.supply_fraction;valves[i].voltage=c.voltage;
+   if(config.plant_data[gate_records[i]].x==4.f)valves[i].angle_rad=valves[i].target_rad=1.57079632679f;
+  }
   std::fill(targets.begin(),targets.end(),false);
  }
  void controls(const std::vector<Grain>& d){for(size_t i=0;i<targets.size();++i)targets[i]=d.at(gate_records[i]).y;}
  void advance(double dt,double rpm){
   constexpr double halfpi=1.5707963267948966;
   for(size_t j=0;j<valves.size();++j){auto& s=valves[j];const auto c=config.valve_drive_at(gate_records[j]-1);
+   if(config.plant_data[gate_records[j]].x==4.f)continue;
    const double target=targets[j]*halfpi;
    if(std::abs(target-s.target_rad)>1.e-6||s.power_fraction==0){s.stalled_seconds=0;s.tripped=false;}s.target_rad=float(target);
    double err=target-s.angle_rad,rate=halfpi/c.travel_seconds,load=c.external_torque_nm,cap=c.torque_nm*s.power_fraction;

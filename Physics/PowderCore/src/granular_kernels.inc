@@ -109,13 +109,14 @@ __kernel void grid(__global const float4* pos,__global int* head,__global int* l
  if(!control[0])return;
 #endif
  int i=get_global_id(0);if(i>=n)return;
+ if(FROZEN(pos[i]))return;
 #if PLANT_LOCAL_STEPS
  if(tick && (tick & ((int)schedule[i].w-1)))return;
 #endif
 #ifdef PLANT_SPHERE_FIRST
  if(i>=PLANT_SPHERE_FIRST)return; // These neighbours are checked directly by every active particle.
 #endif
- int c=cellid(pos[i].xyz,cell,nx,ny,nz);if(c<0){atomic_or(error,1);link[i]=-1;return;}
+ int c=cellid(pos[i].xyz,cell,nx,ny,nz);if(c<0){particle_fault(error,1);link[i]=-1;return;}
 #if PLANT_LOCAL_STEPS
  insert_plant_grain(c,i,head,link,buckets);
 #else
@@ -157,10 +158,11 @@ __kernel void predict(__global float4* pos,__global float4* old,__global float4*
 #endif
  ){
  int i=get_global_id(0);if(i>=n)return;
+ if(FROZEN(pos[i])){old[i]=pos[i];predicted[i]=pos[i];return;}
 #if PLANT_LOCAL_STEPS
  if(tick){int stride=(int)schedule[i].w;if(tick & (stride-1))return;dt*=stride;}
 #endif
-#ifdef PLANT_SPHERE_FIRST
+#if PLANT_IMPLICIT_CONTACT
  // A rejected predictor may have left some scratch positions unwritten. The host
  // rolls the window back; later steps must not turn that into a second air fault.
  if(*error)return;
@@ -181,7 +183,7 @@ __kernel void predict(__global float4* pos,__global float4* old,__global float4*
  float rho=pos[i].w==0?AIR_SOLID_RHO0:AIR_SOLID_RHO1,d=2*r,slip=length(a.xyz-vel[i].xyz),re=a.w*d*slip/gas_mu,eps=b.w,er=eps*re;
  float cdre=er<=1000?24*(1+.15f*pow(er,.687f)):.44f*er;
  float beta=eps<.8f?gas_mu/(rho*eps*d*d)*(150*(1-eps)/eps+1.75f*re):.75f*gas_mu*cdre*pow(eps,-2.65f)/(rho*eps*d*d);
- if(!isfinite(beta)||slip>100||re>200000||beta*dt>.1f||eps<.35f||eps>1.000001f){atomic_or(error,32);return;}
+ if(!isfinite(beta)||slip>100||re>200000||beta*dt>.1f||eps<.35f||eps>1.000001f){particle_fault(error,32);return;}
  float3 gravity=external;v=(vel[i].xyz+dt*(gravity+beta*a.xyz-b.xyz/rho))/(1+beta*dt);
  float volume=4.188790204786391f*r*r*r,mass=volume*rho;
  float3 impulse=mass*(v-vel[i].xyz-dt*gravity);
@@ -206,22 +208,22 @@ __kernel void predict(__global float4* pos,__global float4* old,__global float4*
    break;
   }
  }
- if(!isfinite(beta)||length(air-vel[i].xyz)>100.f||re>200000.f||beta*dt>.1f){atomic_or(error,32);return;}
- if(any(pos[i].xyz<plant[2].xyz)||any(pos[i].xyz>plant[3].xyz)){atomic_or(error,1);return;}
+ if(!isfinite(beta)||length(air-vel[i].xyz)>100.f||re>200000.f||beta*dt>.1f){particle_fault(error,32);return;}
+ if(any(pos[i].xyz<plant[2].xyz)||any(pos[i].xyz>plant[3].xyz)){particle_fault(error,1);return;}
 #elif GRANULAR_AIR
  float rho=pos[i].w==0?AIR_SOLID_RHO0:AIR_SOLID_RHO1;
  float3 air=(float3)(AIR_U0,AIR_U1,AIR_U2);
  float slip=length(vel[i].xyz-air),re=AIR_RHO*(2*r)*slip/AIR_MU;
  float cdre=re<=1000.f?24.f*(1.f+.15f*pow(re,.687f)):.44f*re;
  float beta=3.f*AIR_MU*cdre/(16.f*rho*r*r);
- if(!isfinite(beta)||!isfinite(re)||slip>100.f||re>200000.f||beta*dt>.25f){atomic_or(error,32);return;}
+ if(!isfinite(beta)||!isfinite(re)||slip>100.f||re>200000.f||beta*dt>.25f){particle_fault(error,32);return;}
  v=(vel[i].xyz+dt*(external+(float3)(0,0,9.81f)*AIR_RHO/rho+beta*air))/(1.f+dt*beta);
 #else
  v=vel[i].xyz+external*dt;
 #endif
  old[i]=pos[i];
- if(!all(isfinite(v))){atomic_or(error,4);return;}
- if(length(v)*dt>r*.5f){atomic_or(error,2);return;}
+ if(!all(isfinite(v))){particle_fault(error,4);return;}
+ if(length(v)*dt>r*.5f){particle_fault(error,2);return;}
 
 #if GRANULAR_ROTATION
  angular[i]=(float4)(spin[i].xyz*dt,0);
@@ -321,14 +323,14 @@ __kernel void adhesive_loads(__global const float4* pos,__global const int* head
  ,__global const int* candidates,__global const int* counts,int capacity
 #endif
  ){
- int i=get_global_id(0);if(i>=n)return;float ri=grain_radius(pos[i].w,r),mi=pos[i].w==0?MAT_M0:MAT_M1;float3 p=pos[i].xyz,force=(float3)(0);int3 q=convert_int3(floor((p+GRID_OFFSET)/cell));
+ int i=get_global_id(0);if(i>=n)return;if(FROZEN(pos[i])){acceleration[i]=(float4)(0);return;}float ri=grain_radius(pos[i].w,r),mi=pos[i].w==0?MAT_M0:MAT_M1;float3 p=pos[i].xyz,force=(float3)(0);int3 q=convert_int3(floor((p+GRID_OFFSET)/cell));
  if(COHESION_GAMMA>0){
 #if GRANULAR_CANDIDATES
- if(counts[i]>=0){for(int k=0;k<counts[i];++k){int j=candidates[candidate_index(i,k,n,capacity)];if(i!=j)force+=cohesive_force(pos[i],pos[j],r);}}else
+ if(counts[i]>=0){for(int k=0;k<counts[i];++k){int j=candidates[candidate_index(i,k,n,capacity)];if(i!=j&&!FROZEN(pos[j]))force+=cohesive_force(pos[i],pos[j],r);}}else
 #endif
  for(int z=-1;z<=1;++z)for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){int3 a=q+(int3)(x,y,z);if(any(a<(int3)(0))||a.x>=nx||a.y>=ny||a.z>=nz)continue;for(int j=head[(a.z*ny+a.y)*nx+a.x];j>=0;j=link[j])if(i!=j)force+=cohesive_force(pos[i],pos[j],r);}}
  if(WALL_GAMMA>0){float3 lo=(float3)(-.8f,-.5f,-.5f),hi=-lo;float magnitude=12.56637061435917f*WALL_GAMMA*ri;for(int k=0;k<3;++k){if(p[k]-lo[k]-ri<=ri*1e-5f)force[k]-=magnitude;if(hi[k]-p[k]-ri<=ri*1e-5f)force[k]+=magnitude;}}
- float3 result=force/mi;if(!all(isfinite(result))){atomic_or(error,4);return;}acceleration[i]=(float4)(result,0);
+ float3 result=force/mi;if(!all(isfinite(result))){particle_fault(error,4);return;}acceleration[i]=(float4)(result,0);
 }
 #endif
 )CLC"
@@ -380,9 +382,9 @@ __kernel void reuse_check(__global const float4* pos,__global const float4* refe
  // This flag is immutable for this dispatch, avoiding N contended atomic reads.
  if(control[5])return;
  int i=get_global_id(0),lid=get_local_id(0);int need=0;
- if(i<n){float3 p=pos[i].xyz;
-  if(!all(isfinite(p))){atomic_or(error,4);need=1;}
-  else if(cellid(p,cell,nx,ny,nz)<0){atomic_or(error,1);need=1;}
+ if(i<n&&!FROZEN(pos[i])){float3 p=pos[i].xyz;
+  if(!all(isfinite(p))){particle_fault(error,4);need=1;}
+  else if(cellid(p,cell,nx,ny,nz)<0){particle_fault(error,1);need=1;}
   else{float3 d=p-reference[i].xyz;float limit=skin*.49f;need=dot(d,d)>=limit*limit;}
  }
  // run() uses exactly 128 lanes; padded lanes participate with zero.
@@ -395,7 +397,8 @@ __kernel void audit_candidates(__global const float4* pos,int n,float r,__global
  __global const int* counts,int capacity,__global const int* head,__global const int* link,
  float cell,int nx,int ny,int nz,__global int* error){
  int i=get_global_id(0);if(i>=n)return;
- for(int j=0;j<n;++j)if(j!=i){float3 d=pos[i].xyz-pos[j].xyz;float reach=grain_radius(pos[i].w,r)+grain_radius(pos[j].w,r);if(dot(d,d)>=reach*reach)continue;int found=0;
+ if(FROZEN(pos[i]))return;
+ for(int j=0;j<n;++j)if(j!=i&&!FROZEN(pos[j])){float3 d=pos[i].xyz-pos[j].xyz;float reach=grain_radius(pos[i].w,r)+grain_radius(pos[j].w,r);if(dot(d,d)>=reach*reach)continue;int found=0;
   if(counts[i]>=0){for(int k=0;k<counts[i];++k)if(candidates[candidate_index(i,k,n,capacity)]==j){found=1;break;}}
   else{int3 q=convert_int3(floor((pos[i].xyz+GRID_OFFSET)/cell));for(int z=-1;z<=1;z++)for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
    int3 c=q+(int3)(x,y,z);if(any(c<(int3)(0))||c.x>=nx||c.y>=ny||c.z>=nz)continue;
@@ -408,7 +411,7 @@ __kernel void audit_candidates(__global const float4* pos,int n,float r,__global
 float3 large_sphere_contacts(int i,__global const float4* pos,__global const float4* old,float r,float mu){
  float3 correction=(float3)(0);
  for(int j=PLANT_SPHERE_FIRST;j<PLANT_SPHERE_END;++j){
-  if(i!=j)correction+=pair_correction(pos[i],pos[j],old[i].xyz,old[j].xyz,i,j,r,mu);
+  if(i!=j&&!FROZEN(pos[j]))correction+=pair_correction(pos[i],pos[j],old[i].xyz,old[j].xyz,i,j,r,mu);
  }
  return correction;
 }
@@ -452,6 +455,7 @@ __kernel void local_particle_sweep(__global const float4* pos,__global const flo
  __global const int* head,__global const int* link,__global const int* buckets,int n,float r,float cell,float mu,
  __global const float4* schedule,int tick,float limit2,__global int* error){
  int i=get_global_id(0);if(i>=n)return;
+ if(FROZEN(pos[i])){next[i]=pos[i];return;}
  if(tick && (tick & ((int)schedule[i].w-1))){next[i]=pos[i];return;}
  float3 correction=local_contact_correction(i,pos,old,head,link,buckets,r,cell,mu);
 #ifdef PLANT_SPHERE_FIRST
@@ -484,12 +488,13 @@ __kernel void solve(__global const float4* pos,__global const float4* old,__glob
 #endif
  ){
  int i=get_global_id(0);if(i>=n)return;
+ if(FROZEN(pos[i])){next[i]=pos[i];return;}
 #if PLANT_LOCAL_STEPS
  if(tick && (tick & ((int)schedule[i].w-1))){next[i]=pos[i];return;}
 #endif
  float3 ac=(float3)(0);float3 p=pos[i].xyz;int3 q=convert_int3(floor((p+GRID_OFFSET)/cell));float3 correction=(float3)(0);
 #if GRANULAR_CANDIDATES
- if(counts[i]>=0){for(int k=0;k<counts[i];++k){int j=candidates[candidate_index(i,k,n,capacity)];if(j!=i){correction+=pair_correction(pos[i],pos[j],old[i].xyz,old[j].xyz,i,j,r,mu
+ if(counts[i]>=0){for(int k=0;k<counts[i];++k){int j=candidates[candidate_index(i,k,n,capacity)];if(j!=i&&!FROZEN(pos[j])){correction+=pair_correction(pos[i],pos[j],old[i].xyz,old[j].xyz,i,j,r,mu
 #if GRANULAR_ROTATION
  ,angular[i].xyz,angular[j].xyz,&ac
 #endif
@@ -537,7 +542,7 @@ correction+=pair_correction(pos[i],pos[j],old[i].xyz,old[j].xyz,i,j,r,mu
 #if GRANULAR_BINARY
  // Independent per-particle clipping would destroy mass-weighted momentum and
  // angular consistency. Reject through the finite-state guard instead.
- if(l>r*.35f){atomic_or(error,16);correction=(float3)(0);ac=(float3)(0);}
+ if(l>r*.35f){particle_fault(error,16);correction=(float3)(0);ac=(float3)(0);}
 #else
  if(l>r*.35f)correction*=r*.35f/l;
 #endif
@@ -582,6 +587,15 @@ correction+=pair_correction(pos[i],pos[j],old[i].xyz,old[j].xyz,i,j,r,mu
  contact_correction[i].xyz+=correction+(p-unbounded);
 #endif
 #endif
+#ifdef PLANT_FAULT_SLOT
+ // The usual wall projection already attempts depenetration. A second large
+ // correction indicates incompatible overlapping surfaces at this position.
+ if(dot(p-unbounded,p-unbounded)>r*r*.25f){
+  float3 probe_normal,probe_velocity;
+  float3 probe=plant_boundary_ref(p,r,angle,bounds,&probe_normal,&probe_velocity,old[i].xyz);
+  if(!all(isfinite(probe))||dot(probe-p,probe-p)>r*r*.25f)particle_fault(error,4096);
+ }
+#endif
 #if PLANT_LOCAL_STEPS
  if(tick)check_local_travel(pos[i].xyz,p,schedule[i].xyz,limit2,error);
 #endif
@@ -621,13 +635,14 @@ __kernel void velocity(__global float4* pos,__global const float4* old,__global 
 #endif
  ){
  int i=get_global_id(0);if(i>=n)return;
+ if(FROZEN(pos[i]))return;
 #if PLANT_LOCAL_STEPS
  if(tick){int stride=(int)schedule[i].w;if(tick & (stride-1))return;dt*=stride;}
 #endif
 #if PLANT_WEIGHING
  const float max_radius=r;
 #endif
-#ifdef PLANT_SPHERE_FIRST
+#if PLANT_IMPLICIT_CONTACT
  if(*error)return;
 #endif
  r=grain_radius(pos[i].w,r);mu=grain_wall_mu(pos[i].w,mu);float3 p=pos[i].xyz;
@@ -704,9 +719,9 @@ __kernel void velocity(__global float4* pos,__global const float4* old,__global 
 #endif
 
 #if GRANULAR_ROTATION
- if(!all(isfinite(w))){atomic_or(error,4);return;}spin[i]=(float4)(w,0);
+ if(!all(isfinite(w))){particle_fault(error,4);return;}spin[i]=(float4)(w,0);
 #endif
- if(!all(isfinite(v))||!all(isfinite(p))){atomic_or(error,4);return;}vel[i]=(float4)(v,0);
+ if(!all(isfinite(v))||!all(isfinite(p))){particle_fault(error,4);return;}vel[i]=(float4)(v,0);
 }
 #if PLANT_WEIGHING
 __kernel void read_weighing_impulses(__global float4* weighing,__global float* groups,int n){
@@ -724,7 +739,7 @@ __kernel void read_weighing_impulses(__global float4* weighing,__global float* g
 #endif
 // Diagnostic split only: preserve projection order, expose the cost of boundary work.
 __kernel void project_boundary(__global float4* pos,int n,float r,float angle,int gate,__global const float4* bounds){
- int i=get_global_id(0);if(i>=n)return;r=grain_radius(pos[i].w,r);float3 wn,wv;pos[i].xyz=boundaries(pos[i].xyz,r,angle,gate,&wn,&wv,bounds);
+ int i=get_global_id(0);if(i>=n||FROZEN(pos[i]))return;r=grain_radius(pos[i].w,r);float3 wn,wv;pos[i].xyz=boundaries(pos[i].xyz,r,angle,gate,&wn,&wv,bounds);
 }
 __kernel void probe_boundary(__global const float4* pos,int n,float r,float angle,int gate,__global float4* normals,__global float4* velocities,__global const float4* bounds){
  int i=get_global_id(0);if(i>=n)return;r=grain_radius(pos[i].w,r);float3 wn,wv;boundaries(pos[i].xyz,r*1.002f,angle,gate,&wn,&wv,bounds);normals[i]=(float4)(wn,0);velocities[i]=(float4)(wv,0);

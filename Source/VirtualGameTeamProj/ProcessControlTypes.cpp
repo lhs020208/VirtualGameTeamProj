@@ -151,8 +151,6 @@ FString FProcessControlMachine::UnavailableReason(const FString& Id, EProcessCom
     }
     if(C==EProcessCommand::Valve&&ProcessPlantBinding::InletIndex(Id)!=INDEX_NONE&&!Snapshot.HasInlet(ProcessPlantBinding::InletIndex(Id)))
         return TEXT("이 해석 데이터에는 선택한 입구 구동기가 없습니다.");
-    if(C==EProcessCommand::Valve&&V==1&&Id==TEXT("weigher")&&Snapshot.ReceiverInletUnrated)
-        return TEXT("BV122 구동 사양 설정 후 WH-101 출구를 여세요.");
     if(C==EProcessCommand::PurgePressure||C==EProcessCommand::PurgeEnabled)
     {
         if(ProcessPlantBinding::SupplierIndex(Id)<0)return TEXT("공급호퍼를 선택하세요.");

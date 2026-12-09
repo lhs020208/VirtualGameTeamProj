@@ -12,6 +12,8 @@ ROOT=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser()
 parser.add_argument('--moving-wh-inlets',action='store_true',
                     help='Pack six source-aligned V102 drives instead of their fixed-open collision triangles')
+parser.add_argument('--rotary-weigher-outlet', action='store_true',
+                    help='Seal the former slide-gate slot around the rotating WH101 disc')
 parser.add_argument('--source', type=Path, default=ROOT/'SourceAssets/ProcessPlantPhysics')
 parser.add_argument('--mixer-pivot', type=float, nargs=3, default=[3,0,.9], help='Source-world shaft axis point in metres')
 parser.add_argument('--receiver-discharge-air', action='store_true',
@@ -60,6 +62,16 @@ def sleeve(a,b,ra,rb,name):
     for j in range(64):
         k=(j+1)%64;generated.extend([[rings[0][j],rings[1][j],rings[1][k]],[rings[0][j],rings[1][k],rings[0][k]]])
     triangles.extend(np.array(generated).tolist());overrides.append(dict(kind='open_sleeve',id=name,a=a.tolist(),b=b.tolist(),radius_a_m=ra,radius_b_m=rb))
+if args.rotary_weigher_outlet:
+    # The supplied slide-gate body has a circumferential slot. The rotating
+    # disc needs a continuous bore wall while either axial end stays open.
+    bore=np.asarray(mesh('CollisionPreview_ASSUMED_VT_BoreBody')['vertices'])
+    lower=bore[bore[:,2]<.6,2].max()
+    upper=bore[bore[:,2]>.6,2].min()
+    inner=np.linalg.norm(bore[np.isclose(bore[:,2],lower),:2],axis=1).min()
+    if not (.595<lower<.6<upper<.605 and .021<inner<.023):
+        raise ValueError('Check revised WH101 valve slot and bore dimensions')
+    sleeve([0,0,lower],[0,0,upper],inner,inner,'CollisionPreview_ASSUMED_VT_RotarySeat')
 # Existing source endpoints leave this 100 mm axial gap. Match both bores.
 sleeve([.7,0,1.712],[.7,0,1.812],.061,.065,'Test_PL_cuff_connection')
 # Closed valve-body split seams and receiver gasket seats are real interfaces.

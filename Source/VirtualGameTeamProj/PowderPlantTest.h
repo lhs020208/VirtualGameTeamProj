@@ -46,9 +46,6 @@ public:
  UPROPERTY(EditAnywhere,Category="Plant|Valve Drive") bool PoweredValves=false;
  // V102 uses the V101 speed and power with its own shaft torque rating.
  UPROPERTY(EditAnywhere,Category="Plant|Valve Drive|V102",meta=(DisplayName="V102 Drive Torque (N m)",ClampMin="0.1")) double WHInletTorqueNm=10;
- UPROPERTY(EditAnywhere,Category="Plant|Valve Drive|BV122|BV272 기준 시험값",meta=(DisplayName="90° 공칭 전행정 시간 (해석초)",Units="s",ClampMin="0")) double RHInletTravelSeconds=24;
- UPROPERTY(EditAnywhere,Category="Plant|Valve Drive|BV122|BV272 기준 시험값",meta=(DisplayName="구동 토크 (N·m)",ClampMin="0")) double RHInletTorqueNm=100;
- UPROPERTY(EditAnywhere,Category="Plant|Valve Drive|BV122|BV272 기준 시험값",meta=(DisplayName="정격 전력 (W)",ClampMin="0")) double RHInletElectricalW=45;
  UPROPERTY(EditAnywhere,Category="Plant|Valve Drive",meta=(ClampMin="0",ClampMax="1")) double ValvePowerFraction=1;
  UPROPERTY(EditAnywhere,Category="Plant|Valve Drive",meta=(ClampMin="0.1")) double SmallValveTorqueNm=10;
  UPROPERTY(EditAnywhere,Category="Plant|Valve Drive",meta=(ClampMin="0.1")) double LargeValveTorqueNm=100;

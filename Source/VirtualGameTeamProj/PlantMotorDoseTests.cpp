@@ -122,7 +122,7 @@ bool FInletScaleDoseTest::RunTest(const FString&)
    Meter.Sync(Whole,1,1,Aperture,3,3);
    for(int N=0;N<125;++N)Sample(0);
    TestTrue(TEXT("proven whole stock can use more carrier air while still partially open"),
-    !Meter.Closing&&Meter.OpeningDegrees>42.&&Meter.OpeningDegrees<90.);
+    !Meter.Closing&&Meter.OpeningDegrees>Initial.OpeningDegrees&&Meter.OpeningDegrees<90.);
    Meter=Initial;
   }
   Sample(0);TestFalse(TEXT("zero scale does not close normal bulk feeding"),Meter.Closing);
@@ -179,7 +179,27 @@ bool FInletBulkRefill::RunTest(const FString&)
  FPlantInletDoseTarget T;T.Count=1000;T.Kg=1000*Kg;T.Capture=1;T.Supplier=0;
  C.wh_inlet_valve.travel_seconds=5.5f;
  const auto Aperture=FPlantInletAperture::ForSupplier(C,0,InletGate);
- FPlantInletDose Meter;Meter.Sync(T,1,0,Aperture,1000,C.count);
+ {
+  auto ElbowConfig=C;ElbowConfig.count=1;ElbowConfig.radius=.001f; // 2 mm charge used in the measured A delivery run.
+  FPlantTransferTelemetry ElbowMass(ElbowConfig,Routes,Criteria);
+  FPlantFeedPreparation Elbow(ElbowConfig,Routes,ElbowMass,.10,true);
+  TestEqual(TEXT("two tangent cuts on the upstream A elbow retain tube ownership"),
+      Elbow.SupplyPath({-.3167f,-.1790f,2.0721f,0}),0);
+  std::vector<powder::Grain> Tracked{C.plant_data[Gate]};
+  Tracked[0].z+=.15f;TArray<int32> Source{0};
+  auto OpenDrives=Drives;OpenDrives[0].angle_rad=UE_HALF_PI;
+  Elbow.TrackPoweredGates(Tracked,Source,OpenDrives,0);
+  Tracked[0].z=C.plant_data[Gate].z-.04f;
+  Elbow.TrackPoweredGates(Tracked,Source,OpenDrives,.1);
+  const powder::Grain WallContact{-.9080798f,.8777253f,2.0304868f,0};
+  TestEqual(TEXT("measured wall contact stays in the confirmed supply tube"),Elbow.SupplyPath(WallContact,0),0);
+  TestEqual(TEXT("untracked stock gets no wall-contact allowance"),Elbow.SupplyPath(WallContact),INDEX_NONE);
+ }
+ FPlantInletDose Meter;Meter.Sync(T,1,0,Aperture,500,C.count);
+ TestTrue(TEXT("500-grain target uses a narrow first opening"),Meter.OpeningDegrees<Aperture.BulkDegrees);
+ Meter.Sync(T,1,1,Aperture,501,C.count);
+ TestEqual(TEXT("501-grain target retains the bulk opening"),Meter.OpeningDegrees,Aperture.BulkDegrees);
+ Meter.Sync(T,1,0,Aperture,1000,C.count);
  auto& Supply=Drives[0];auto& Inlet=Drives[8];Supply.angle_rad=UE_HALF_PI;
  double Time=0;
  auto Sample=[&](int LoadGrains,double EncoderDegrees=-1.){

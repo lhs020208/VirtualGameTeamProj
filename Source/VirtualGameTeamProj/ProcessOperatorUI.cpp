@@ -494,6 +494,7 @@ void UProcessControlUI::RefreshOperatorLayout()
      (CountKnown?FString::Printf(TEXT("%d개 · "),Snap.InWeighingHopper):FString())+ProcessDisplay::Mass(Snap.WeighingMass.Kg,CountKnown)+TEXT("\n출구 ")+Position;
   }
   const int32 Inlet=I<6?I:I==7?6:INDEX_NONE;
+  if(I==7&&Fresh&&Snap.ReceiverInletFixedOpen)Caption+=TEXT("\nBV122 · 90° 상시 개방");
   if(I==7&&Fresh&&Snap.HasInlet(Inlet)){
    const int32 Index=Snap.RequestedSuppliers.Num()+2+Inlet;
    const auto& V=Snap.ValveActuators[Index];

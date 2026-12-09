@@ -82,7 +82,12 @@ double FPlantFeedPreparation::RouteStation(const FSupply& Supply,const FVector3d
 
 bool FPlantFeedPreparation::HeldBeforeInlet(int32 Path,const powder::Grain& P,int32 Id)const
 {
-    if(!Supplies.IsValidIndex(Path)||!Supplies[Path].InletClosed||!Tracks.IsValidIndex(Id)||
+    return Supplies.IsValidIndex(Path)&&Supplies[Path].InletClosed&&UpstreamOfInlet(Path,P,Id);
+}
+
+bool FPlantFeedPreparation::UpstreamOfInlet(int32 Path,const powder::Grain& P,int32 Id)const
+{
+    if(!Supplies.IsValidIndex(Path)||!Tracks.IsValidIndex(Id)||
        Tracks[Id].Source!=Path||!Tracks[Id].Passed)return false;
     const double R=ParticleRadii.empty()?Radius:ParticleRadii[Id];
     const FVector3d Position(P.x,P.y,P.z);
@@ -170,6 +175,7 @@ FPlantFeedPreparation::FClosingForecast FPlantFeedPreparation::ForecastClosing(i
     const FVector3d Centre(Supply.Gate.x,Supply.Gate.y,Supply.Gate.z);
     const FVector3d Down=(Supply.Cells[0].B-Supply.Cells[0].A).GetSafeNormal();
     for (int32 Id=0;Id<Tracks.Num();++Id) {
+        if(Mass.Excluded(Id))continue;
         const auto& Track=Tracks[Id];
         if (Track.Source!=Supplier || !Track.InThroat || Track.Passed ||
             Track.State==EPassage::Unverified || Track.State==EPassage::Returned) continue;
@@ -245,6 +251,7 @@ void FPlantFeedPreparation::TrackPoweredGates(const std::vector<powder::Grain>& 
     }
     Tracks.SetNum(Sources.Num());
     for (int32 Id=0; Id<Sources.Num(); ++Id) {
+        if(Mass.Excluded(Id))continue;
         FTrack& Track=Tracks[Id];
         Track.Source=Sources[Id];
         if (!Supplies.IsValidIndex(Track.Source)) continue;
@@ -324,11 +331,23 @@ int32 FPlantFeedPreparation::SupplyPath(const powder::Grain& P,int32 Id) const
         if (Tracks.IsValidIndex(Id) && Tracks[Id].Source==I && !Tracks[Id].Passed) continue;
         const auto& S=Supplies[I];if(!S.Bounds.IsInsideOrOn(Point))continue;
         if(P.z>=S.Gate.z&&FMath::Square(double(P.x)-S.Gate.x)+FMath::Square(double(P.y)-S.Gate.y)<=FMath::Square(S.Gate.w+Radius))continue;
-        for(const auto& C:S.Cells)
+        // Hydraulic centerlines and the collision mesh have different inner profiles.
+        // Only a grain with a proven V101 crossing can use the narrow wall-contact
+        // allowance inside its own tube. Keep valve ends and other routes exact.
+        const bool Proven=Tracks.IsValidIndex(Id)&&Tracks[Id].Source==I&&Tracks[Id].Passed;
+        const double GrainR=Proven&&!ParticleRadii.empty()?ParticleRadii[Id]:Radius;
+        for(int32 K=0;K<S.Cells.Num();++K)
         {
+            const auto& C=S.Cells[K];
             const auto Axis=C.B-C.A;const double Length=Axis.Length();
             const double Along=FVector3d::DotProduct(Point-C.A,Axis)/Length;
-            if(Along < -Radius || Along > Length+Radius)continue;
+            if(Along < -Radius || Along > Length+Radius){
+                // Continuous round elbows own the spherical cap between two
+                // tangent cuts. Keep the flat limits on boxes and open ends.
+                if(C.Rectangular||Along < -C.RA-Radius||Along > Length+C.RB+Radius)continue;
+                if(Along<0&&(K==0||!S.Cells[K-1].B.Equals(C.A,1.e-5)))continue;
+                if(Along>Length&&(K+1==S.Cells.Num()||!C.B.Equals(S.Cells[K+1].A,1.e-5)))continue;
+            }
             const double T=FMath::Clamp(Along/Length,0.,1.);
             const auto Delta=Point-(C.A+T*Axis);
             if(C.Rectangular)
@@ -336,7 +355,11 @@ int32 FPlantFeedPreparation::SupplyPath(const powder::Grain& P,int32 Id) const
                 const FVector3d Side(-Axis.Y/Length,Axis.X/Length,0);
                 if(FMath::Abs(FVector3d::DotProduct(Delta,Side))<=C.RA+Radius&&FMath::Abs(Delta.Z)<=C.RB+Radius)return I;
             }
-            else if(Delta.SquaredLength()<=FMath::Square(FMath::Lerp(C.RA,C.RB,T)+Radius))return I;
+            else{
+                const bool Interior=Proven&&K>0&&K+1<S.Cells.Num();
+                const double Margin=Interior?FMath::Max(Radius,FMath::Min(3.*GrainR,.15*FMath::Min(C.RA,C.RB))):Radius;
+                if(Delta.SquaredLength()<=FMath::Square(FMath::Lerp(C.RA,C.RB,T)+Margin))return I;
+            }
         }
     }
     return INDEX_NONE;
@@ -389,11 +412,14 @@ bool FPlantFeedPreparation::Evaluate(const std::vector<powder::Grain>& P,double 
     State.WeighingKg=State.SupplyResidualKg=0;TArray<int32> Ids;State.SupplyResidualCount=0;State.SupplyResidualByPath.Init(0,6);
     for(int32 I=0;I<int32(P.size());++I)
     {
+        if(Mass.Excluded(I))continue;
         const auto Region=Mass.Classify(P[I]);if(Region==EPlantMassRegion::Invalid)return Fail(TEXT("입자 좌표가 유효하지 않습니다."));
         if(Region==EPlantMassRegion::Weighing){Ids.Add(I);State.WeighingKg+=Mass.ForId(I);}
         else if(const int32 Path=SupplyPath(P[I],I);Path!=INDEX_NONE&&!HeldBeforeInlet(Path,P[I],I)){State.SupplyResidualKg+=Mass.ForId(I);++State.SupplyResidualCount;++State.SupplyResidualByPath[Path];}
     }
-    for (const auto& Track:Tracks) {
+    for (int32 Id=0;Id<Tracks.Num();++Id) {
+        if(Mass.Excluded(Id))continue;
+        const auto& Track=Tracks[Id];
         if (Track.State==EPassage::Returned || Track.State==EPassage::Unverified)
             return Fail(TEXT("공급 밸브 통과 이력과 현재 위치 불일치"));
         if (Track.State==EPassage::Observing) {
@@ -441,6 +467,7 @@ void FPlantFeedPreparation::CountSupplyConnectors(const std::vector<powder::Grai
     for(int32& N:Counts)N=-1;
     if(!State.Enabled||!GeometryError.IsEmpty()||Positions.size()!=Count)return;
     for(size_t Id=0;Id<Positions.size();++Id){
+        if(Mass.Excluded(int32(Id)))continue;
         const auto& P=Positions[Id];
         if(Mass.Classify(P)==EPlantMassRegion::Invalid)return;
         const int32 Source=SupplyPath(P,int32(Id));
@@ -452,6 +479,6 @@ int32 FPlantFeedPreparation::SupplyAInventory(const std::vector<powder::Grain>& 
 {
     if(!State.Enabled||!GeometryError.IsEmpty()||Positions.size()!=Count)return -1;
     int32 N=0;
-    for(int32 Id=0;Id<int32(Positions.size());++Id){const auto& P=Positions[Id];if(Mass.Classify(P)==EPlantMassRegion::Invalid)return -1;if(SupplyPath(P,Id)==Supplier)++N;}
+    for(int32 Id=0;Id<int32(Positions.size());++Id){if(Mass.Excluded(Id))continue;const auto& P=Positions[Id];if(Mass.Classify(P)==EPlantMassRegion::Invalid)return -1;if(SupplyPath(P,Id)==Supplier)++N;}
     return N;
 }

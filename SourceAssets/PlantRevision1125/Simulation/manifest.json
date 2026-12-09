@@ -1,10 +1,10 @@
 {
   "schema": "plant-hybrid/1",
-  "static_shapes": 250506,
+  "static_shapes": 250634,
   "rotor_shapes": 25244,
   "static_obbs": 9962,
   "rotor_obbs": 0,
-  "source_static_triangles": 273706,
+  "source_static_triangles": 273834,
   "source_rotor_triangles": 25244,
   "patch_half_thickness_m": 2.5e-06,
   "meshes": [
@@ -134,8 +134,8 @@
   "flow_cells": 896,
   "ordered_leaf_index": [
     {
-      "original_leaves": 32716,
-      "spatial_nodes": 16381
+      "original_leaves": 32725,
+      "spatial_nodes": 16383
     },
     {
       "original_leaves": 4096,

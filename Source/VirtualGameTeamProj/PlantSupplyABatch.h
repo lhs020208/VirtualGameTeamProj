@@ -9,6 +9,8 @@ public:
     FPlantSupplyABatch(const powder::GranularConfig& Config, const TArray<int32>& SupplierById,
         const FPlantTransferTelemetry& Mass, const FPlantFeedPreparation& Preparation, bool Enabled);
     void Observe(const std::vector<powder::Grain>& Positions, double Time);
+    bool SelectedForTransfer(int32 Id) const {return State.DoseFinalized&&SelectedDose.IsValidIndex(Id)&&SelectedDose[Id];}
+    bool InMixer(const powder::Grain& P) const {return Geometry.Classify(P)==EPlantMixerRegion::Mixer;}
     void ObserveTransitArrivals(const std::vector<powder::Grain>& Positions);
     void InvalidateCapture();
     FPlantBatchRecoverySnapshot Recovery;

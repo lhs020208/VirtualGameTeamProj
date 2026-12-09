@@ -43,7 +43,7 @@ struct GranularConfig {
  std::vector<float> plant_particle_radii;
  std::array<float,6> plant_supplier_radii{};
  // Semi-implicit driven-surface contacts for the operator simplified mode.
- PlantMixerStops mixer_stops;bool plant_powered_mixer=false;bool simplified_plant=false; PlantMixerDriveSettings mixer_drive;bool plant_powered_valves=false; bool receiver_inlet_unrated=false;PlantActuatorSettings wh_inlet_valve,rh_inlet_valve;PlantActuatorSettings small_valve,large_valve=PlantActuatorSettings::large();GranularBackend backend=GranularBackend::OpenCL;std::string cuda_ptx_file="SourceAssets/PowderCUDA/plant_sm89.ptx";unsigned plant_wall_mode=0;bool plant_boundary_audit=false;bool plant_triangle_fast=false;bool plant_threaded=false;bool plant=false;std::vector<Grain> plant_data;float cohesion_gamma_j_m2=0,wall_adhesion_gamma_j_m2=0;bool simple_box=false;bool coupled_air=false;GranularAir air;unsigned diagnostic_local_size=128;bool rotation=false;float rolling_friction=0;bool binary_materials=false;std::array<GranularMaterial,2> materials{};float cross_friction=.4f;unsigned count=30000,iterations=16;bool fast_bounds=true,profile=false,test_mixer=false,profile_split=false,candidates=false,candidate_reuse=false,candidate_audit=false,boundary_candidates=false,kernel_optimize=false;float candidate_skin_ratio=.5f;unsigned candidate_capacity=64;float radius=0,dt=.00025f,friction=.4f;
+ PlantMixerStops mixer_stops;bool plant_powered_mixer=false;bool plant_recover_particles=false;bool simplified_plant=false; PlantMixerDriveSettings mixer_drive;bool plant_powered_valves=false; PlantActuatorSettings wh_inlet_valve,rh_inlet_valve;PlantActuatorSettings small_valve,large_valve=PlantActuatorSettings::large();GranularBackend backend=GranularBackend::OpenCL;std::string cuda_ptx_file="SourceAssets/PowderCUDA/plant_sm89.ptx";unsigned plant_wall_mode=0;bool plant_boundary_audit=false;bool plant_triangle_fast=false;bool plant_threaded=false;bool plant=false;std::vector<Grain> plant_data;float cohesion_gamma_j_m2=0,wall_adhesion_gamma_j_m2=0;bool simple_box=false;bool coupled_air=false;GranularAir air;unsigned diagnostic_local_size=128;bool rotation=false;float rolling_friction=0;bool binary_materials=false;std::array<GranularMaterial,2> materials{};float cross_friction=.4f;unsigned count=30000,iterations=16;bool fast_bounds=true,profile=false,test_mixer=false,profile_split=false,candidates=false,candidate_reuse=false,candidate_audit=false,boundary_candidates=false,kernel_optimize=false;float candidate_skin_ratio=.5f;unsigned candidate_capacity=64;float radius=0,dt=.00025f,friction=.4f;
  bool dedicated_supply_drive=false; PlantActuatorSettings supply_drive;
  const PlantActuatorSettings& valve_drive_at(int gate) const {
   const auto phase=plant_data.at(gate+1).x;
@@ -88,6 +88,7 @@ public:
  void set_gas_field(const GranularGasField&); // Required before coupled advance. Clears exchange ledger.
  GranularGasExchange gas_exchange(); // Same CIC weights for applied particle impulse and gas reaction.
 
+ const std::vector<unsigned>& quarantined_particles() const;
  std::vector<Grain> snapshot();
  std::vector<Grain> velocity_snapshot();
  // Read-only diagnostic: evaluate the current plant field at the current particle positions.

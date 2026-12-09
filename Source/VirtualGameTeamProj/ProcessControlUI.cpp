@@ -246,8 +246,8 @@ void UProcessControlUI::Refresh()
             if(R.Epoch==State.Snapshot.Epoch&&R.Connection==State.Connection&&R.Command==EProcessCommand::Valve&&R.EquipmentId==ValveId&&
                (!LatestValve||R.AcceptedAt>LatestValve->AcceptedAt))LatestValve=&R;
         }
-        if(Fresh&&Id==TEXT("receiver")&&State.Snapshot.ReceiverInletUnrated)
-            Caption+=TEXT("\nBV122 · 구동 사양 미설정 · WH-101 출구 열기 보류");
+        if(Fresh&&Id==TEXT("receiver")&&State.Snapshot.ReceiverInletFixedOpen)
+            Caption+=TEXT("\nBV122 · 90° 상시 개방");
         if(Fresh&&LatestValve)Caption+=TEXT("\n")+FString(LatestValve->Value?TEXT("열기 요청 · "):TEXT("닫기 요청 · "))+LatestValve->Message;
         const bool VT=ValveId==TEXT("weigher");
         if(!VT&&!Reason.IsEmpty())Caption+=TEXT("\n열기 · ")+Reason;

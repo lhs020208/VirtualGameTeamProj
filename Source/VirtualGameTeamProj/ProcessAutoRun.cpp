@@ -102,7 +102,7 @@ FString FProcessAutoRun::CanStart(const FProcessControlMachine& M,double Now,FSt
    if(E.TargetKg>Mat.SourceCount*S.SourceKg(E.Supplier)+1e-12&&S.SourceKg(E.Supplier)>0)
     return Stock(E.Supplier,E.TargetKg,Mat.SourceCount*S.SourceKg(E.Supplier),Mat.SourceCount);
    if(Mat.InitialCount==0)return Prefix+TEXT("장입 원료 없음");
-   if(Mat.InitialCount!=Mat.SourceCount)return Prefix+TEXT("원료 상류 보존 미확인");
+   if(Mat.AvailableCount()!=Mat.SourceCount)return Prefix+TEXT("원료 상류 보존 미확인");
    if(E.FullStock)continue;
    const auto Why=PlantDose::Validate(E.TargetKg,E.ToleranceKg,S.SourceKg(E.Supplier),Mat.SourceCount*S.SourceKg(E.Supplier));
    if(!Why.IsEmpty())return Prefix+Why;
@@ -116,7 +116,7 @@ FString FProcessAutoRun::CanStart(const FProcessControlMachine& M,double Now,FSt
  }
  if(Settings.BatchMode==EProcessBatchMode::SequentialAB){
   const auto& BMaterial=S.SequentialBatch.B;
-  if(!PlantDoseValveReady(S,1)||!S.SupplyBPurge.Supported||!S.SupplyBPurge.Valid||BMaterial.SourceCount!=BMaterial.InitialCount)return TEXT("B 상류 재고·밸브 구동·하류 공기 구성 미확인");
+  if(!PlantDoseValveReady(S,1)||!S.SupplyBPurge.Supported||!S.SupplyBPurge.Valid||BMaterial.SourceCount!=BMaterial.AvailableCount())return TEXT("B 상류 재고·밸브 구동·하류 공기 구성 미확인");
   if(Settings.TargetMassBKg>BMaterial.SourceCount*S.SourceKg(1)+1e-12)return Stock(1,Settings.TargetMassBKg,BMaterial.SourceCount*S.SourceKg(1),BMaterial.SourceCount);
   const auto Why=PlantDose::Validate(Settings.TargetMassBKg,Settings.WeighingToleranceBKg,S.SourceKg(1),BMaterial.SourceCount*S.SourceKg(1));if(!Why.IsEmpty())return TEXT("B: ")+Why;
  }
@@ -125,7 +125,7 @@ FString FProcessAutoRun::CanStart(const FProcessControlMachine& M,double Now,FSt
   if(!FMath::IsFinite(Settings.AdditiveDelaySeconds)||Settings.AdditiveDelaySeconds<0||
      (Settings.AdditiveScheduled&&Settings.AdditiveDelaySeconds>=Settings.MixingDurationSeconds))return TEXT("예약 시각 N은 0 이상이며 혼합 종료 시각보다 앞서야 합니다.");
   const auto& C=S.SequentialBatch.Additive;
-  if(!PlantDoseValveReady(S,2)||!S.SupplyCPurge.Supported||!S.SupplyCPurge.Valid||C.SourceCount!=C.InitialCount)return TEXT("첨가제 C 초기 재고·밸브 구동·하류 공기 구성 미확인");
+  if(!PlantDoseValveReady(S,2)||!S.SupplyCPurge.Supported||!S.SupplyCPurge.Valid||C.SourceCount!=C.AvailableCount())return TEXT("첨가제 C 초기 재고·밸브 구동·하류 공기 구성 미확인");
   if(Settings.AdditiveTargetKg>C.SourceCount*S.SourceKg(2)+1e-12)return Stock(2,Settings.AdditiveTargetKg,C.SourceCount*S.SourceKg(2),C.SourceCount);
   const auto Why=PlantDose::Validate(Settings.AdditiveTargetKg,Settings.AdditiveToleranceKg,S.SourceKg(2),C.SourceCount*S.SourceKg(2));
   if(!Why.IsEmpty())return TEXT("첨가제 C: ")+Why;
@@ -416,6 +416,9 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
  if(State.BatchRevision>0&&!Transitioning&&B.CaptureRevision!=State.BatchRevision){
   State.Reason=TEXT("현재 배치의 관측값 수신 대기");return;
  }
+ if(B.ExcludedCount&&B.CaptureRevision==State.BatchRevision&&!Transitioning&&!Finalizing){
+  State.BatchCount=B.TotalCount;State.BatchKg=B.TotalKg;
+ }
  const bool InventoryWarning=State.BatchRevision>0&&!Transitioning&&
   (B.UnknownCount||B.ForeignCount||!S.Recovery.ForeignIds.IsEmpty()||(!Finalizing&&(B.TotalCount!=State.BatchCount||B.TotalKg!=State.BatchKg)));
  const bool ReceiverStage=State.Stage==EProcessAutoStage::OpenReceiver||State.Stage==EProcessAutoStage::FeedingMixer||State.Stage==EProcessAutoStage::CloseReceiver;
@@ -558,7 +561,6 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
   if(State.PreparationStableSeconds>=S.Transfer.Criteria.StableSimulationSeconds)Enter((S.InletCount||State.BatchMode!=EProcessBatchMode::Full)?EProcessAutoStage::FinalizeDose:EProcessAutoStage::TransferPressure,S,Now);break;
  case EProcessAutoStage::FinalizeDose:Go(EProcessCommand::FinalizeADose,SupplierId,0,EProcessAutoStage::TransferPressure);break;
  case EProcessAutoStage::TransferPressure:
-  if(S.ReceiverInletUnrated){Fail(TEXT("계량 후 수취 이송 보류 · BV122 구동 사양 설정 필요"),M,Now,Send);break;}
   Go(EProcessCommand::Pressure,TEXT("weigher"),State.LockedTransferPressurePa.Y,EProcessAutoStage::ReceiverPressure);break;
  case EProcessAutoStage::ReceiverPressure:Go(EProcessCommand::Pressure,TEXT("receiver"),State.LockedTransferPressurePa.Z,S.InletCount==7?EProcessAutoStage::OpenReceiverInlet:EProcessAutoStage::OpenWeigher);break;
  case EProcessAutoStage::OpenReceiverInlet:Go(EProcessCommand::Valve,TEXT("receiver-inlet"),1,EProcessAutoStage::OpenWeigher);break;
@@ -578,13 +580,14 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
   if(T.Id!=State.TransferId||T.State==EPlantTransferState::Indeterminate||T.AdditionalInflowCount){State.Reason=TEXT("이송량 재관측 중 · ")+T.Reason;break;}
   State.Reason=T.Reason;
   if(T.State==EPlantTransferState::Complete&&T.RemainingKg<=T.Criteria.WeighingResidualKg&&T.InTransitKg<=T.Criteria.PipeResidualKg&&
-     T.UnclassifiedKg==0&&FMath::Abs(T.ArrivedKg-State.BatchKg)<=T.Criteria.MassErrorKg&&T.StableSeconds>=T.Criteria.StableSimulationSeconds){
+     T.UnclassifiedKg==0&&B.ReceiverCount==State.BatchCount&&T.StableSeconds>=T.Criteria.StableSimulationSeconds){
    // A pressure upload may race the final arrival. Remember only the actual boundary
-   // while waiting for the UI completion acknowledgement and closing the outlet.
+   // when closing the outlet on the worker-confirmed arrival.
    State.ExpectedPressurePa=S.AppliedGaugePressurePa;
    State.ExpectedPressurePa.X=S.SupplierPressure(State.ActiveSupplier,true);
    State.ReceiverPressureConfirmedPa=S.AppliedGaugePressurePa.Z;EndReceiverPressure();
-   if(State.UICompleteSimulationSeconds>=0)Enter(EProcessAutoStage::CloseWeigher,S,Now);else State.Reason=TEXT("작업자 전량 도착·안정 확인 · UI 완료 표시 확인 중");
+   State.UICompleteSimulationSeconds=S.PhysicalSeconds; // Record the worker-confirmed arrival for existing UI readers.
+   Enter(EProcessAutoStage::CloseWeigher,S,Now);
   }else WatchProgress(S,Settings.TransferSimulationSeconds);
   break;}
  case EProcessAutoStage::CloseWeigher:
@@ -618,7 +621,7 @@ void FProcessAutoRun::Tick(FProcessControlMachine& M,double Now,const FProcessAu
   if(!S.AppliedReceiverOpen||!S.RequestedReceiverOpen||S.AppliedHopperOpen||!PurgeOff(S)||!S.SuppliersVented()||S.AppliedGaugePressurePa!=FVector::ZeroVector)
   {Fail(TEXT("혼합 투입 유로·압력 적용 상태 변경"),M,Now,Send);break;}
   if((State.BatchMode!=EProcessBatchMode::SequentialAB||(S.SequentialBatch.Combined&&S.SequentialBatch.RegularsInMixer()))&&F.State==EPlantTransferState::Complete&&F.ReceiverKg<=S.Transfer.Criteria.WeighingResidualKg&&F.ConnectorKg<=S.Transfer.Criteria.PipeResidualKg&&
-     FMath::Abs(F.MixerKg-State.BatchKg)<=S.Transfer.Criteria.MassErrorKg&&F.AdditionalInflowCount==0&&F.StableSeconds>=S.Transfer.Criteria.StableSimulationSeconds)
+     B.MixerCount==State.BatchCount&&F.AdditionalInflowCount==0&&F.StableSeconds>=S.Transfer.Criteria.StableSimulationSeconds)
    Enter(EProcessAutoStage::CloseReceiver,S,Now);
   else WatchProgress(S,Settings.MixerFeedSimulationSeconds);
   break;}

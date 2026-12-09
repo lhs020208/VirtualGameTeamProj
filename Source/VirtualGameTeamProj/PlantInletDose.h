@@ -36,6 +36,7 @@ private:
     FPlantInletAperture Aperture;
     int64 ConnectionId=0, Ticket=0;
     double ArmedSeconds=-1, LastReport=-1;
+    bool SmallDose=false, CarrierStroke=false, FinalGrains=false;
     bool LoggedSeat=false, HasTrim=false;
     double HoldStartKg=0, LargestBulkRunOnKg=0;
     double TrimReversalDegrees=0;

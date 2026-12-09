@@ -131,6 +131,8 @@ void UProcessControlUI::RefreshAutomatic()
    if(A.AdditiveEnabled)Body+=FString::Printf(TEXT(" / C [%s]"),*A.RecipeMaterialC);
    Body+=TEXT("\n");
   }
+  if(Snapshot.StrandedGrains||Snapshot.QuarantinedGrains)
+   Body+=FString::Printf(TEXT("이송 대기 제외 · 정체 %d개 · 물리 격리 %d개\n"),Snapshot.StrandedGrains,Snapshot.QuarantinedGrains);
   if(A.Entries.IsEmpty()&&A.BatchMode==EProcessBatchMode::SequentialAB){
    const auto FinalMass=[](double Kg){return Kg>0?FString::Printf(TEXT("확정 %.6f g"),Kg*1000):FString(TEXT("미확정"));};
    Body+=FString::Printf(TEXT("A 목표 %.6f g ± %.6f g · %s\nB 목표 %.6f g ± %.6f g · %s\n"),A.LockedTargetAKg*1000,A.LockedToleranceAKg*1000,*FinalMass(A.FinalAKg),A.LockedTargetBKg*1000,A.LockedToleranceBKg*1000,*FinalMass(A.FinalBKg));
@@ -168,7 +170,7 @@ void UProcessControlUI::RefreshAutomatic()
   else Body+=TEXT("초기화·연결 변경 · 이전 배치 결과 무효\n");
   if(Same&&A.DownstreamStarted){
    const auto& F=Snapshot.MixerFeed;
-   Body+=FString::Printf(TEXT("수취 전량 도착 확인 기록 %.6f g (%.6f 해석초)\n"),A.ArrivedKg*1000.,A.UICompleteSimulationSeconds);
+   Body+=FString::Printf(TEXT("수취부 직접 집계 완료 %.6f g (%.6f 해석초)\n"),A.ArrivedKg*1000.,A.UICompleteSimulationSeconds);
    if(F.Valid&&Snapshot.Validity==EPlantValueValidity::Valid&&FPlatformTime::Seconds()-Snapshot.PublishedWallSeconds<=2.)
     Body+=FString::Printf(TEXT("이번 배치: 수취 잔량 %.6f g · 혼합 연결부 %.6f g\n혼합기 도착 %.6f g / %.6f g\n기존 혼합 원료 %.6f g 제외 · 추가 유입 %d개\n안정 %.3f / %.3f 해석초 · 수취 출구 %s\n혼합 목표 %.3f RPM · 계산 적용 %.3f RPM\n%s"),
      F.ReceiverKg*1000.,F.ConnectorKg*1000.,F.MixerKg*1000.,A.BatchKg*1000.,F.InitialMixerKg*1000.,F.AdditionalInflowCount,

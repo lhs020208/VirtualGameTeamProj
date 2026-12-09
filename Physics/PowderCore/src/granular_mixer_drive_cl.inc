@@ -5,6 +5,7 @@ R"CLC(
 __kernel void mixer_contacts(__global const float4* pos,__global const float4* vel,
  __global const float4* d,__global float4* motor,int n,float r,float dt,float mu,__global int* error){
  int i=get_global_id(0);if(i>=n)return;
+ if(FROZEN(pos[i])){motor[7+i]=(float4)(0);motor[7+n+i]=(float4)(0);return;}
  if(pos[i].w<0.f)r=-pos[i].w;
 #if PLANT_IMPLICIT_CONTACT
  // Rotation is about world X. A point outside the complete rotor X bounds
@@ -24,7 +25,7 @@ __kernel void mixer_contacts(__global const float4* pos,__global const float4* v
  float3 moved=d[10].x==2.f?plant_hybrid(rotorPoint,r,(int)d[12].y,(int)d[13].y,d,&correction,&unmeasured):plant_mesh(rotorPoint,r,(int)d[0].y,d,&correction);
  float penetration=length(correction),mass=4.188790204786391f*r*r*r*d[1].w;
  float3 force=(float3)(0);float4 ledger=(float4)(0);
- if(!all(isfinite(moved))||!isfinite(penetration)){atomic_or(error,512);return;}
+ if(!all(isfinite(moved))||!isfinite(penetration)){particle_fault(error,512);return;}
  if(penetration>1.e-9f){
   float3 normal=plant_rotate(correction/penetration,s.x),arm=offset-normal*r;
   float3 relative=vel[i].xyz-(float3)(0,-s.y*arm.z,s.y*arm.y);
@@ -37,7 +38,7 @@ __kernel void mixer_contacts(__global const float4* pos,__global const float4* v
   float3 tangent=relative-vn*normal;float speed=length(tangent);force=fn*normal;
   if(speed>1.e-9f)force-=tangent*(fmin(mu*fn,mass*speed/dt)/speed);
   ledger=(float4)(-cross(arm,force).x,fn,penetration,0);
-  if(penetration>r*.8f)atomic_or(error,512);
+  if(penetration>r*.8f)particle_fault(error,512);
  }
  motor[7+i]=(float4)(force/mass,0);motor[7+n+i]=ledger;
 }

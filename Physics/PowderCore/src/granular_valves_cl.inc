@@ -77,6 +77,11 @@ __kernel void valve_contacts(__global const float4* pos,__global const float4* v
 #endif
 ) {
  int i=get_global_id(0);if(i>=n)return;int count=(int)d[5].y,base=(int)d[5].z,scratch=(int)d[5].w;
+ if(FROZEN(pos[i])){
+  d[scratch+i]=(float4)(0);
+  for(int j=0;j<count;++j)d[scratch+n+j*n+i]=(float4)(0);
+  return;
+ }
  if(pos[i].w<0.f)r=-pos[i].w;
 #if PLANT_LOCAL_STEPS
  int stride=tick?(int)schedule[i].w:1;dt*=stride;
@@ -124,7 +129,7 @@ __kernel void valve_contacts(__global const float4* pos,__global const float4* v
 #endif
     acceleration+=force/mass;ledger=(float4)(-dot(cross(arm,force),shaft),fn,penetration,0);
     // Never silently tunnel through a driven disc or conceal an invalid contact step.
-    if(penetration>r*.8f)atomic_or(error,128);
+    if(penetration>r*.8f)particle_fault(error,128);
    }
   }
 #if PLANT_SPARSE_VALVES
@@ -170,7 +175,14 @@ __kernel void valve_drive(__global float4* d,int n,float dt,__global int* error
  for(int stride=64;stride>0;stride/=2){if(lane<stride){loads[lane].xy+=loads[lane+stride].xy;loads[lane].z=fmax(loads[lane].z,loads[lane+stride].z);}barrier(CLK_LOCAL_MEM_FENCE);}
  if(lane)return;if(error[0])return;
  float4 cfg=d[k],s=d[k+1],e=d[k+2],fault=d[k+3],contact=d[k+4],detail=d[k+5];
- float target=d[(int)d[5].x+2*j+1].y*1.57079632679f;
+ float4 command=d[(int)d[5].x+2*j+1];
+ if(command.x==4.f){
+  // Locked at the open stop. Particle contact against the disc remains active.
+  d[k+2]=(float4)(0,loads[0].x,0,e.w);
+  detail.z=loads[0].y;detail.w=loads[0].z;d[k+5]=detail;
+  return;
+ }
+ float target=command.y*1.57079632679f;
  if(target!=s.z||s.w==0){fault.x=0;fault.y=0;}s.z=target;
  float load=loads[0].x+detail.x,err=target-s.x;float cap=cfg.x*s.w;
  int powered=s.w>0&&fault.y==0&&fabs(err)>.00001f;
