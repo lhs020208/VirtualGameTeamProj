@@ -139,17 +139,22 @@ bool FInletScaleDoseTest::RunTest(const FString&)
   auto Pipe=C.plant_data[Gates[I]];Pipe.z-=.04f;
   for(auto& Grain:P)Grain=Pipe;
   Inlet.angle_rad=FMath::DegreesToRadians(Meter.OpeningDegrees);Sample(0);
-  P[0]=P[1]={0,0,1,0};Sample(2*Kg);
+  P[0]=P[1]={0,0,1,0};
+  const bool HasRunOn=I==5;
+  if(HasRunOn)P[2]=P[1];
+  const int32 Actual=HasRunOn?3:2;
+  Sample(Actual*Kg);
   Inlet.target_rad=Inlet.angle_rad=FMath::DegreesToRadians(Meter.OpeningDegrees);
-  for(int N=0;N<12&&!Meter.Closing;++N)Sample(2*Kg);
+  for(int N=0;N<12&&!Meter.Closing;++N)Sample(Actual*Kg);
   TestTrue(TEXT("verified target requests a full seat even with upstream stock"),Meter.Closing&&Meter.OpeningDegrees==0&&!Meter.Delivered);
   Inlet.target_rad=Inlet.angle_rad=0;
-  for(int N=0;N<12;++N)Sample(2*Kg);
+  for(int N=0;N<12;++N)Sample(Actual*Kg);
   TestTrue(TEXT("only verified dose releases V101"),Meter.Delivered&&!Meter.Fault&&!Meter.LoadReady);
   Batch.SupplyCloseRequested(P,Time,2);Supply.angle_rad=0;Batch.SupplyClosed(P,Time,2);
-  for(int N=0;N<5;++N)Sample(2*Kg);
-  TestTrue(TEXT("both seated, extra grain remains isolated"),Meter.LoadReady&&Prep.HeldBeforeInlet(I,P[2],2));
-  TestTrue(TEXT("exact admitted IDs finalize with one upstream hold"),Batch.FinalizeDose(P,Time,1,3,2*Kg,0,false,2));
+  for(int N=0;N<5;++N)Sample(Actual*Kg);
+  TestTrue(TEXT("both seated, upstream stock accounted for"),Meter.LoadReady&&(HasRunOn||Prep.HeldBeforeInlet(I,P[2],2)));
+  TestTrue(TEXT("settled actual IDs finalize against the two-grain target"),Batch.FinalizeDose(P,Time,1,3,2*Kg,0,false,2));
+  TestEqual(TEXT("any extra crossing is included in the transfer"),Batch.Snapshot().TotalCount,Actual);
  }
  return true;
 }
@@ -257,8 +262,8 @@ bool FMotorDoseLedger::RunTest(const FString&)
  TestFalse(TEXT("arrival alone is insufficient"),Unstable.FinalizeDose(P,4,10,17,Target,0));
  auto Wrong=B;auto Contaminated=P;Contaminated.back()=WH;Wrong.Observe(Contaminated,4.5);
  TestFalse(TEXT("foreign E cannot enter D dose"),Wrong.FinalizeDose(Contaminated,5,10,18,Target,0));
- auto Over=B;TestFalse(TEXT("extra crossings above target rejected"),Over.FinalizeDose(P,5,10,19,Target-2*Mass.ForSource(3),Mass.ForSource(3)*.5));
- TestTrue(TEXT("rejected actual mass retained"),FMath::IsNearlyEqual(Over.Snapshot().DoseFinalKg,Target,1e-12));
+ auto Over=B;TestTrue(TEXT("extra crossings above target included in actual dose"),Over.FinalizeDose(P,5,10,19,Target-2*Mass.ForSource(3),Mass.ForSource(3)*.5));
+ TestTrue(TEXT("actual mass retained despite deviation"),FMath::IsNearlyEqual(Over.Snapshot().DoseFinalKg,Target,1e-12));
  TestTrue(TEXT("100 arrived, worker finalizes"),B.FinalizeDose(P,5,10,20,Target,0));
  TestEqual(TEXT("100 distinct final IDs"),B.Recovery.Materials[3].SelectedIds.Num(),100);
  TestEqual(TEXT("10 remain upstream D"),B.Snapshot().InventorySourceCount,10);

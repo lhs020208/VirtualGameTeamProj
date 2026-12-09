@@ -29,7 +29,9 @@ bool FSequentialIDs::RunTest(const FString&){try{
  TestTrue(TEXT("duplicate beginB does not overwrite cohort"),B.Transition(P,.7,1,4,false));
  auto Escaped=B;auto Wrong=P;Wrong[0]={0,0,1,0};Escaped.Observe(Wrong,.8);TestEqual(TEXT("A escaping RH detected"),Escaped.Snapshot().ForeignCount,1);
  P[3]={0,0,1,0};P[4]={.02f,0,1,0};B.Observe(P,.8);B.Observe(P,1.31);
- auto OutsideTolerance=B;TestFalse(TEXT("B overfill cannot offset A"),OutsideTolerance.FinalizeDose(P,1.31,4,5,M,0));
+ auto OutsideTolerance=B;TestTrue(TEXT("B overfill confirms actual B"),OutsideTolerance.FinalizeDose(P,1.31,4,5,M,0));
+ TestEqual(TEXT("B deviation preserves A cohort"),OutsideTolerance.SequentialSnapshot().A.CohortHash,AHash);
+ TestEqual(TEXT("B deviation retains actual B mass"),OutsideTolerance.Snapshot().TotalKg,2*M);
  TestTrue(TEXT("B own target accepted"),B.FinalizeDose(P,1.31,4,5,2*M,0));
  Mass.Begin(P,1.31,6,false);FPlantSimulationSnapshot Snap;Mass.Publish(Snap);
  TestEqual(TEXT("B transfer initial RH excludes A"),Snap.Transfer.InitialReceiverKg,M);TestEqual(TEXT("B baseline only B"),Snap.Transfer.BaselineKg,2*M);

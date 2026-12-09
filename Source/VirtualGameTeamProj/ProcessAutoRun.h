@@ -56,5 +56,5 @@ private:
  void Fail(const FString& Reason,FProcessControlMachine& M,double Now,const FProcessAutoCommand& Send);
  bool Command(EProcessCommand C,const TCHAR* Id,double Value,EProcessAutoStage Next,
               FProcessControlMachine& M,double Now,const FProcessAutoCommand& Send);
- bool WatchProgress(const FPlantSimulationSnapshot& S,double Limit,FString& Reason);
+ void WatchProgress(const FPlantSimulationSnapshot& S,double Limit);
 };

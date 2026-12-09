@@ -42,8 +42,7 @@ struct FAutoFixture {
    case EProcessCommand::MixerRPM:S.RequestedRPM=S.WorkerTargetRPM=C.V;break;
    case EProcessCommand::MixerEnabled:S.RequestedMixerEnabled=S.WorkerMixerEnabled=C.V!=0;S.AppliedRPM=C.V!=0?S.RequestedRPM:0;if(C.V!=0){S.MixerFeed.MixerStartRevision=S.MixerFeed.MixerAppliedRevision=C.Revision;S.MixerFeed.MixerStartSimulationSeconds=S.MixerFeed.MixerAppliedSimulationSeconds=S.PhysicalSeconds;}break;
    case EProcessCommand::FinalizeADose:{auto& B=S.SupplyABatch;B.DoseFinalKg=B.WeighingCount*S.ModelParticleMassKg;B.DoseFinalSimulationSeconds=S.PhysicalSeconds;
-    if(FMath::Abs(B.DoseFinalKg-A.State.TargetMassKg)>A.State.WeighingToleranceKg+1e-12){B.DoseRejectedRevision=C.Revision;B.DoseReason=TEXT("계량 범위 벗어남");}
-    else{B.DoseFinalized=true;B.DoseFinalizeRevision=C.Revision;B.TotalKg=B.DoseFinalKg;B.TotalCount=B.WeighingCount;B.InventorySourceCount=B.SourceCount;B.SourceCount=0;auto& Material=A.State.ActiveSupplier==1?S.SequentialBatch.B:S.SequentialBatch.A;Material.SelectedCount=B.TotalCount;Material.FinalKg=B.TotalKg;}break;}
+    B.DoseFinalized=true;B.DoseFinalizeRevision=C.Revision;B.TotalKg=B.DoseFinalKg;B.TotalCount=B.WeighingCount;B.InventorySourceCount=B.SourceCount;B.SourceCount=0;auto& Material=A.State.ActiveSupplier==1?S.SequentialBatch.B:S.SequentialBatch.A;Material.SelectedCount=B.TotalCount;Material.FinalKg=B.TotalKg;break;}
    case EProcessCommand::Valve:
     if(C.Id==TEXT("supply-a")||C.Id==TEXT("supply-b")){const int I=C.Id==TEXT("supply-b")?1:0;S.RequestedSuppliers[I]=C.V!=0;S.AppliedSupplierMask=C.V!=0?(1<<I):0;if(C.V==0){S.SupplyABatch.SupplyClosedRevision=C.Revision;S.SupplyABatch.SupplyClosedSeconds=S.PhysicalSeconds;}}
     else if(C.Id==TEXT("weigher")){S.RequestedHopperOpen=S.AppliedHopperOpen=C.V!=0;if(C.V!=0){S.Transfer.Id=S.SequentialBatch.ActiveSupplier==1?12:11;S.Transfer.BaselineKg=S.SupplyABatch.TotalKg;S.Transfer.RemainingKg=S.Transfer.BaselineKg;S.Transfer.StartedSimulationSeconds=S.PhysicalSeconds;S.Transfer.State=EPlantTransferState::Moving;S.Transfer.Validity=EPlantValueValidity::Valid;S.FeedPreparation.RequestRevision=C.Revision;S.FeedPreparation.State=EPlantFeedPreparationState::Opened;S.FeedPreparation.OutletAppliedSimulationSeconds=S.PhysicalSeconds;}}
@@ -127,9 +126,14 @@ bool FAutoCancel::RunTest(const FString&){
  for(int Mode=0;Mode<4;++Mode){FAutoFixture G;G.Start();G.Until(EProcessAutoStage::Feeding);
   if(Mode==0)++G.M.Snapshot.Epoch;else if(Mode==1)G.M.Connected=false;else if(Mode==2)G.M.Snapshot.SupplyABatch.ForeignCount=1;else G.A.Settings.StageWallSeconds=.001;
   G.Tick();if(Mode<2)TestTrue(TEXT("reset/detach invalidates sequence"),G.A.State.Stage==EProcessAutoStage::Cancelled&&!G.A.State.Active);
-  else{for(int I=0;I<12;++I)G.Tick();TestTrue(TEXT("foreign/timeout invokes whole stop"),G.A.State.Stage==EProcessAutoStage::Failed&&G.M.Snapshot.Execution==EPlantExecutionState::Paused);}
+  else{for(int I=0;I<12;++I)G.Tick();TestTrue(TEXT("inventory warning and stage timer leave feeding active"),G.A.State.Stage==EProcessAutoStage::Feeding&&G.M.Snapshot.Execution==EPlantExecutionState::Running);}
  }
- FAutoFixture H;H.Start();H.Until(EProcessAutoStage::Feeding);H.FeedOut();H.Until(EProcessAutoStage::Clearing);for(int I=0;I<50&&H.A.State.Active;++I)H.Tick();TestTrue(TEXT("stagnant connector stops instead of silently skipping"),H.A.State.Stage==EProcessAutoStage::Failed||H.A.State.Stage==EProcessAutoStage::Stopping);
+ FAutoFixture H;H.Start();H.Until(EProcessAutoStage::Feeding);H.FeedOut();H.Until(EProcessAutoStage::Clearing);const int Commands=H.Sent.Num();
+ const double Started=H.M.Snapshot.PhysicalSeconds;
+ for(int I=0;I<50;++I)H.Tick();
+ TestTrue(TEXT("stationary inventory keeps its stage and advances physics"),H.A.State.Stage==EProcessAutoStage::Clearing&&H.M.Snapshot.PhysicalSeconds>Started);
+ TestEqual(TEXT("inventory watchdog issues no equipment or pause command"),H.Sent.Num(),Commands);
+ H.Cleared();TestTrue(TEXT("new observation advances the same run"),H.Until(EProcessAutoStage::WeighingStable));
  return true;
 }
 
@@ -163,8 +167,8 @@ bool FMotorDoseCancelClosing::RunTest(const FString&)
   Fault.M.Snapshot.ValveActuators[0].Tripped=Trip;
   if(!Trip)Fault.M.Snapshot.PublishedWallSeconds=Fault.Now-100;
   Fault.A.Tick(Fault.M,Fault.Now,Fault.Send);
-  TestTrue(TEXT("stale data or overloaded drive routes to stop"),Fault.A.State.Stage==EProcessAutoStage::Stopping);
-  TestTrue(TEXT("specific reason retained"),Fault.A.State.Reason.Contains(Trip?TEXT("과부하"):TEXT("최신")));
+  TestTrue(TEXT("stale data waits and a tripped actuator suspends commands only"),Fault.A.State.Stage==(Trip?EProcessAutoStage::Failed:EProcessAutoStage::CloseA)&&Fault.M.Snapshot.Execution==EPlantExecutionState::Running);
+  TestTrue(TEXT("specific reason retained"),Fault.A.State.Reason.Contains(Trip?TEXT("과부하"):TEXT("최근 상태 수신")));
   for(const auto& Call:Fault.Sent)
    TestFalse(TEXT("no WH opening on fault"),Call.C==EProcessCommand::Valve&&Call.Id==TEXT("weigher")&&Call.V!=0);
  }
@@ -283,18 +287,19 @@ bool FTimedMixFaults::RunTest(const FString&){
   if(Mode==0)G.M.Snapshot.AppliedRPM=14;
   if(Mode==1)G.M.Snapshot.AppliedRPMValid=false;
   if(Mode==2)G.Now+=3;
-  if(Mode==3)G.M.Snapshot.Error=TEXT("worker fault");
+  if(Mode==3){G.M.Snapshot.Error=TEXT("worker fault");G.M.Snapshot.Execution=EPlantExecutionState::Fault;}
   if(Mode==4)++G.M.Snapshot.Epoch;
   if(Mode==5)G.M.Connected=false;
   if(Mode==6){G.Tick(.2);G.Queued.Empty();G.Now+=11;G.Tick(0);}
   else G.A.Tick(G.M,G.Now,G.Send);
   TestTrue(TEXT("fault/cancel never completes timed batch"),G.A.State.Stage!=EProcessAutoStage::Complete);
   if(Mode==4||Mode==5)TestTrue(TEXT("epoch/detach cancels timer"),G.A.State.Stage==EProcessAutoStage::Cancelled);
-  else TestTrue(TEXT("RPM/stale/error/stop timeout uses existing whole-stop failure"),G.A.State.Stage==EProcessAutoStage::Stopping||G.A.State.Stage==EProcessAutoStage::Failed);
+  else if(Mode==3)TestTrue(TEXT("solver fault retains the emergency stop path"),G.A.State.Stage==EProcessAutoStage::Stopping);
+  else TestTrue(TEXT("missing telemetry or acknowledgement cannot pause physics"),G.A.State.Stage!=EProcessAutoStage::Stopping&&G.M.Snapshot.Execution==EPlantExecutionState::Running);
  }
  FAutoFixture H;H.ArmMixing();H.Tick(.2);const int64 Requested=H.A.State.MixerStopRequestRevision;H.Queued.Empty();
  auto S=H.M.Snapshot;S.AppliedRPM=0;S.RequestedMixerEnabled=S.WorkerMixerEnabled=false;S.ProcessedControlRevision=S.RequestedControlRevision=Requested;S.AppliedRPMRevision=Requested-1;S.AppliedRPMSimulationSeconds=S.PhysicalSeconds;++S.Sequence;H.Now+=.1;S.PublishedWallSeconds=H.Now;
- H.M.Observe(S,H.Now,H.Transport);H.A.Tick(H.M,H.Now,H.Send);TestTrue(TEXT("previous revision zero cannot complete current batch"),H.A.State.Stage==EProcessAutoStage::Stopping);
+ H.M.Observe(S,H.Now,H.Transport);H.A.Tick(H.M,H.Now,H.Send);TestTrue(TEXT("previous revision zero cannot complete current batch"),H.A.State.Stage==EProcessAutoStage::Failed&&S.Execution==EPlantExecutionState::Running);
  return true;
 }
 
@@ -325,8 +330,13 @@ bool FDoseWorker::RunTest(const FString&){try{
  TestEqual(TEXT("worker records closing extra actual mass"),B.Snapshot().ClosingExtraKg,M);
  TestEqual(TEXT("worker measures request time"),B.Snapshot().SupplyCloseRequestedSeconds,.1);TestEqual(TEXT("worker measures applied close time"),B.Snapshot().SupplyClosedSeconds,.2);
  B.Observe(P,.2);TestFalse(TEXT("no stability from repeated frame"),B.FinalizeDose(P,.2,8,10,2*M,0));
- B.Observe(P,.71);auto Bad=B;TestFalse(TEXT("out of range never selects or opens"),Bad.FinalizeDose(P,.71,8,11,M,0));TestTrue(TEXT("out of range reason"),Bad.Snapshot().DoseReason.Contains(TEXT("계량 범위 벗어남")));
- TestEqual(TEXT("rejected actual kg retained"),Bad.Snapshot().DoseFinalKg,2*M);TestEqual(TEXT("full inventory not silently rebased"),Bad.Snapshot().TotalCount,3);
+ B.Observe(P,.71);auto Over=B;TestTrue(TEXT("count over target confirms actual dose"),Over.FinalizeDose(P,.71,8,11,M,0,false,1));TestTrue(TEXT("deviation recorded"),Over.Snapshot().DoseReason.Contains(TEXT("허용 범위 밖")));
+ TestEqual(TEXT("actual kg retained"),Over.Snapshot().DoseFinalKg,2*M);TestEqual(TEXT("actual cohort retained"),Over.Snapshot().TotalCount,2);
+ auto Short=B;
+ TestTrue(TEXT("two measured grains can finalize a three-grain target"),Short.FinalizeDose(P,.71,8,11,3*M,0,false,3));
+ TestEqual(TEXT("short dose records only the measured grains"),Short.Snapshot().TotalCount,2);
+ TestEqual(TEXT("short dose retains its actual mass"),Short.Snapshot().DoseFinalKg,2*M);
+ TestTrue(TEXT("short dose records the deviation"),Short.Snapshot().DoseReason.Contains(TEXT("허용 범위 밖")));
  TestTrue(TEXT("exact measured subset finalized"),B.FinalizeDose(P,.71,8,11,2*M,0));TestEqual(TEXT("selected two IDs"),B.Snapshot().TotalCount,2);TestEqual(TEXT("unselected upstream kept separate"),B.Snapshot().InventorySourceCount,1);
  TestTrue(TEXT("duplicate immutable finalize"),B.FinalizeDose(P,.71,8,11,M,0));TestEqual(TEXT("duplicate cannot change baseline"),B.Snapshot().TotalKg,2*M);
  TestTrue(TEXT("existing preparation accepts measured cohort"),B.VerifyOpening(P,.72,8));
@@ -357,8 +367,8 @@ bool FDoseSequence::RunTest(const FString&){
   T.SupplyABatch.WeighingSetRevision++;T.SupplyABatch.WeighingStableSeconds=0;T.WeighingMass.Kg=T.SupplyABatch.WeighingCount*.00041;
   TestTrue(TEXT("purge off and stable wait"),F.Until(EProcessAutoStage::WeighingStable));
   for(int I=0;I<5;++I)F.Tick(0);TestTrue(TEXT("same simulation time never finalizes"),F.A.State.Stage==EProcessAutoStage::WeighingStable);
-  if(Mode==1){F.Until(EProcessAutoStage::Failed);TestTrue(TEXT("out of range invokes whole stop"),F.A.State.Stage==EProcessAutoStage::Failed);TestFalse(TEXT("out of range WH closed"),F.M.Snapshot.AppliedHopperOpen);TestTrue(TEXT("failure preserves measured difference"),F.A.State.FinalDoseKg>0);}
-  else{TestTrue(TEXT("subset accepted then existing transfer"),F.Until(EProcessAutoStage::Transferring));TestEqual(TEXT("baseline only measured kg"),F.A.State.BatchKg,.00082);TestEqual(TEXT("upstream residue retained"),F.M.Snapshot.SupplyABatch.InventorySourceCount,1);TestTrue(TEXT("dose confirmed flag"),F.A.State.DoseFinalized);}
+  TestTrue(TEXT("settled dose proceeds to transfer"),F.Until(EProcessAutoStage::Transferring));
+  TestEqual(TEXT("transfer uses actual measured kg"),F.A.State.BatchKg,Mode==1?.00041:.00082);TestEqual(TEXT("upstream residue retained"),F.M.Snapshot.SupplyABatch.InventorySourceCount,Mode==1?2:1);TestTrue(TEXT("dose confirmed"),F.A.State.DoseFinalized);
  }
  return true;
 }
@@ -433,7 +443,7 @@ bool FAdditiveDeadline::RunTest(const FString&){
  A.AdditiveEnabled=A.AdditiveScheduled=true;A.AdditiveDelaySeconds=.1;A.AdditiveDueSeconds=10.1;A.ActiveSupplier=2;A.Stage=EProcessAutoStage::WaitAdditive;A.DownstreamStarted=false;
  S.SequentialBatch.AdditiveActive=S.SequentialBatch.AdditiveScheduled=true;
  F.Tick(.02);TestTrue(TEXT("not ready before due keeps closed and waits"),A.Stage==EProcessAutoStage::WaitAdditive&&!S.AppliedReceiverOpen);
- F.Tick(.04);TestTrue(TEXT("due without readiness invokes whole stop"),A.Stage==EProcessAutoStage::Stopping);TestTrue(TEXT("deadline reason"),A.Reason.Contains(TEXT("예약 준비 미완료")));
+ F.Tick(.04);TestTrue(TEXT("missed reservation fails without pausing physics"),A.Stage==EProcessAutoStage::Failed&&S.Execution==EPlantExecutionState::Running);TestTrue(TEXT("deadline reason"),A.Reason.Contains(TEXT("예약 준비 미완료")));
  for(int I=0;I<12;++I)F.Tick();TestTrue(TEXT("stop eventually failed not complete"),A.Stage==EProcessAutoStage::Failed&&!A.Active);
  const int Before=F.Sent.Num();S.SequentialBatch.AdditiveReady=true;S.SequentialBatch.AdditiveReadySeconds=S.PhysicalSeconds;
  S.Execution=EPlantExecutionState::Running;S.RequestedRunning=true;for(int I=0;I<5;++I)F.Tick();
@@ -467,7 +477,7 @@ bool FAdditiveEndGuard::RunTest(const FString&){
  for(bool Delivered:{false,true}){FAutoFixture F;F.ArmMixing();auto& A=F.A.State;auto& S=F.M.Snapshot;
   A.AdditiveEnabled=true;A.ActiveSupplier=2;A.AdditiveDelivered=Delivered;A.Stage=EProcessAutoStage::Mixing;
   S.MixerFeed.ReceiverKg=.00041;S.SupplyABatch.ReceiverCount=1;S.SupplyABatch.MixerCount=2;
-  F.Tick(.2);TestTrue(TEXT("unfinished or changed confirmed material fails at original deadline"),A.Stage==EProcessAutoStage::Stopping);
+  F.Tick(.2);TestTrue(TEXT("missed dose deadline leaves the physics worker running"),A.Stage==EProcessAutoStage::Failed&&S.Execution==EPlantExecutionState::Running);
   TestEqual(TEXT("duration not extended"),A.MixingDurationSeconds,.2);
  }
  return true;

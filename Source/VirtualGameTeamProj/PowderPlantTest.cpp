@@ -897,10 +897,10 @@ struct FPlantRuntime {
         const auto& Valve=ValveStates[I];
         if(Valve.tripped)DoseCutoff.Fault(TEXT("공급 전동 밸브 과부하 · 닫힘 미확인"));
         else if(!InletDose.Current(B.CaptureRevision,I)&&!Forecast.Valid)DoseCutoff.Fault(TEXT("공급 밸브 닫기 예측의 위치·속도·구동 상태 미확인"));
-        else if(!B.Valid||B.UnknownCount||B.ForeignCount||!Batch.Recovery.ForeignIds.IsEmpty()||
+        else if(!B.Valid||B.ForeignCount||!Batch.Recovery.ForeignIds.IsEmpty()||
                 !ValveStates[Gates.size()].closed()||ValveStates[Gates.size()].tripped)
          DoseCutoff.Fault(TEXT("공급원·통과 입자 또는 칭량 출구 닫힘 미확인"));
-        else {
+        else if(!B.UnknownCount){ // Re-evaluate cutoff from the next classified sample.
          const auto& PassedIds=Batch.Recovery.Materials[I].PassedIds;
          const int32 Passed=PassedIds.Num();double PassedKg=0;
          TOptional<bool> CountCutoff;

@@ -77,9 +77,12 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
     if(Fault||!Current(B.CaptureRevision,Batch.ActiveSupplier()))return;
     auto& Report=Batch.WeighingReport();
     if(!B.DoseFinalized&&!Report.Rejected)Report.AwaitingStability=false;
-    if(!B.Valid||B.UnknownCount||B.ForeignCount||!Batch.Recovery.ForeignIds.IsEmpty()||
+    if(!B.Valid||B.ForeignCount||!Batch.Recovery.ForeignIds.IsEmpty()||
         !Batch.Recovery.Materials.IsValidIndex(I)||Points.size()!=C.count){
         Fault=true;LoadReady=false;Reason=TEXT("V102 입자 위치·공급원 미확인 · 계량 중단");return;
+    }
+    if(B.UnknownCount){
+        LoadReady=false;Reason=TEXT("입자 위치 재관측 중");return;
     }
     if(!Load.supported||Inlet.tripped||Supply.tripped){
         Fault=true;LoadReady=false;
@@ -249,15 +252,11 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
     }
     // With V101 isolated and every admitted grain already in WH, further V102 pulses cannot change the dose.
     const bool IsolatedMiss=Isolated&&BodyCount==Sent.Num()&&B.ConnectorCount==0&&!AtTarget;
-    if(((Holding||Closing)&&TooMuch)||IsolatedMiss){
+    if((Holding&&TooMuch)||IsolatedMiss){
         StopFlow(true);
-        Fault=true;Delivered=false;Report.Rejected=true;Report.ArrivedCount=BodyCount;Report.ArrivedKg=BodyKg;
-        Reason=TooMuch?FString::Printf(TEXT("V102 실제 목표 초과 · %d개 / %.6f g · 자동 투입 중단"),BodyCount,BodyKg*1000):
-            FString::Printf(TEXT("공급 차단 후 WH-101 계량 부족 · %.6f g / 목표 %.6f g"),BodyKg*1000,Goal*1000);
-        Report.DecisionSeconds=Now;Report.DecisionReason=Reason;
-        if(Report.Seconds!=Now)Report.HopperParticles=INDEX_NONE;
-        Report.Capture=Scope.Capture;Report.Seconds=Now;
-        return;
+        if(IsolatedMiss&&(Scope.FullStock||BodyCount==0)){
+            Fault=true;LoadReady=false;Reason=TEXT("공급 차단 후 이송할 계량분 또는 전량 도착 미확인");return;
+        }
     }
     const bool HoldReached=Holding&&FMath::Abs(Angle-OpeningDegrees)<.15&&
         FMath::Abs(FMath::RadiansToDegrees(double(Inlet.target_rad))-OpeningDegrees)<.01;
@@ -284,7 +283,9 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
     const bool Stable=PreviousMean>=0&&FMath::Abs(Mean-PreviousMean)<=Band&&FMath::Abs(Mean-BodyKg)<=Band;
     PreviousMean=Mean;SeatIntegral=0;SeatWindow=0;
     if(!Stable){LoadReady=false;return;}
-    if(AtTarget){
+    // A closed metering valve can no longer correct this dose. Commit the actual
+    // settled material after both end switches and load-cell agreement are proven.
+    if(AtTarget||(Closing&&!Scope.FullStock&&BodyCount>0)){
         if(Holding){StopFlow(true);Reason=TEXT("계량 목표 도달 · V102 최종 닫힘");return;}
         Delivered=true;LoadReady=Isolated;
         Report.AwaitingStability=!LoadReady;
@@ -318,7 +319,9 @@ void FPlantInletDose::Observe(const powder::GranularConfig& C,int Gate,
                 // instead of opening wider with surplus stock and no upstream mass-flow sensor.
                 const bool AtLimit=TrimDegrees>=Limit-.01&&(TrimReversalDegrees<=0.||TrimReversalDegrees>=Limit-.01);
                 if(AtLimit&&++EmptyLimitPulses>=3){
-                    StopFlow(true);Fault=true;Reason=TEXT("V102 안전 개도에서 연속 3회 보충량 없음 · 부족분 확인 후 공급 정지");return;
+                    StopFlow(true);
+                    if(!Scope.FullStock&&BodyCount>0){Reason=TEXT("보충 유입 없음 · 현재 계량분 안정 확인 중");return;}
+                    Fault=true;Reason=TEXT("V102 안전 개도에서 연속 3회 보충량 없음 · 이송할 계량분 또는 전량 도착 미확인");return;
                 }
                 TrimDegrees=FMath::Min(Limit,TrimDegrees+Increment);
             }else{

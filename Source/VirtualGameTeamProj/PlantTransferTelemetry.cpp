@@ -223,7 +223,6 @@ void FPlantTransferTelemetry::Observe(const std::vector<powder::Grain>& Position
     Transfer.ArrivedKg=Arrived;Transfer.UnclassifiedKg=Unknown;
     if(Arrived>0&&Transfer.FirstArrivalSimulationSeconds<0)Transfer.FirstArrivalSimulationSeconds=Time;
     if(!ForeignReason.IsEmpty())Indeterminate(ForeignReason);
-    if(Unknown)Indeterminate(TEXT("이번 이송 입자가 칭량호퍼·배관·수취호퍼 밖에 있습니다. 미분류량을 확인하세요."));
     if(ReceiverOpen)ReceiverDischarging();
     if(Transfer.State==EPlantTransferState::Indeterminate)return;
     if(Transfer.BaselineKg==0){Transfer.State=EPlantTransferState::Empty;Transfer.Reason=TEXT("이송할 원료 없음 · 개방 직전 칭량호퍼 0 g");return;}
@@ -231,7 +230,8 @@ void FPlantTransferTelemetry::Observe(const std::vector<powder::Grain>& Position
     const bool Within=Weighing.Kg<=Criteria.WeighingResidualKg&&Pipe.Kg<=Criteria.PipeResidualKg&&Unknown==0&&
         FMath::Abs(Transfer.ArrivedKg-Transfer.BaselineKg)<=Criteria.MassErrorKg;
     if(!Within){StableSince=-1;Transfer.StableSeconds=0;Transfer.State=EPlantTransferState::Moving;
-        Transfer.Reason=Transit>0?TEXT("배관에 원료가 남아 있습니다."):!OutletOpen?TEXT("칭량호퍼 출구 닫힘 · 잔량 이동 대기"):TEXT("잔량·도착량 조건 확인 중");return;}
+        Transfer.Reason=Unknown>0?TEXT("이송 입자 위치 재관측 중 · 미분류량 확인"):
+            Transit>0?TEXT("배관에 원료가 남아 있습니다."):!OutletOpen?TEXT("칭량호퍼 출구 닫힘 · 잔량 이동 대기"):TEXT("잔량·도착량 조건 확인 중");return;}
     if(StableSince<0)StableSince=Time;
     Transfer.StableSeconds=Time-StableSince;
     if(Transfer.StableSeconds>=Criteria.StableSimulationSeconds)

@@ -190,11 +190,15 @@ bool FOperatingReadoutParity::RunTest(const FString&)
  };
  Obs.ArrivedCount=10;Obs.ArrivedKg=Obs.LoadKg=10*S.SourceKg(3);Material.FinalSimulationSeconds=S.PhysicalSeconds;
  Result(TEXT("count-exact"),TEXT("목표 일치 · 계량 확정"));
- Material.FinalSimulationSeconds=-1;Obs.Rejected=true;Obs.ArrivedCount=11;Obs.ArrivedKg=11*S.SourceKg(3);
+ Obs.ArrivedCount=11;Obs.ArrivedKg=Obs.LoadKg=11*S.SourceKg(3);
+ Result(TEXT("count-over-confirmed"),TEXT("1개 초과 · 허용 범위 밖 · 실측량으로 계량 확정"));
+ Material.FinalSimulationSeconds=-1;Obs.Rejected=true;
  Result(TEXT("count-rejected"),TEXT("1개 초과 · 계량 확정 거부"));
  Obs.Rejected=false;A.LockedTargetCounts[3]=0;A.Entries[0].TargetKg=.1;A.Entries[0].ToleranceKg=.002;
  Material.FinalSimulationSeconds=S.PhysicalSeconds;Obs.ArrivedKg=Obs.LoadKg=.0995;
  Result(TEXT("mass-in-range"),TEXT("0.5 g 미달 · 허용 범위 내"));
+ Obs.ArrivedKg=Obs.LoadKg=.097;
+ Result(TEXT("mass-under-confirmed"),TEXT("3 g 미달 · 허용 범위 밖 · 실측량으로 계량 확정"));
  Material.FinalSimulationSeconds=-1;Obs.Seconds=S.PhysicalSeconds-1;
  Result(TEXT("unpaired"),TEXT("현재 도착 미확인"));
  TestTrue(TEXT("rendering does not send commands"),M.History.IsEmpty());

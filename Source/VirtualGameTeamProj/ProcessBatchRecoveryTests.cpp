@@ -123,7 +123,7 @@ bool FRecoveryInletWatchdog::RunTest(const FString&)
  Stalled.M.Snapshot.PublishedWallSeconds=3000;Stalled.M.Snapshot.PhysicalSeconds+=1;++Stalled.M.Snapshot.Sequence;
  Stalled.A.Tick(Stalled.M,3000,Send);
  Stalled.M.Snapshot.PublishedWallSeconds=3707;Stalled.A.Tick(Stalled.M,3707,Send);
- TestTrue(TEXT("same angle and repeated heartbeat do not renew the deadline"),Stalled.A.State.Stage==EProcessAutoStage::Stopping);
+ TestTrue(TEXT("no motion past the deadline keeps observing the pending command"),Stalled.A.State.Stage==EProcessAutoStage::OpenPurgeInlet&&Stalled.A.State.Reason.Contains(TEXT("예상 대기 시간 초과")));
  Valve.AngleDegrees=90;Valve.Open=true;Valve.AngularSpeedDegrees=0;
  F.M.History[A.PendingRequest].Status=EProcessCommandStatus::Applied;++S.Sequence;Tick(2000);
  TestTrue(TEXT("worker acknowledgement advances to purge"),A.Stage==EProcessAutoStage::PurgeStart);

@@ -93,7 +93,15 @@ bool FPlantTransferInvalidTest::RunTest(const FString&)
         if(Case==2)P[3]={0,0,1.2f,0};
         if(Case==4)P[2]={3,0,2.15f,0};
         T.Observe(P,2,true,Case==3);
-        TestTrue(TEXT("old pipe / unclassified cohort / inflow / receiver discharge prevent completion"),Read(T).Transfer.State==EPlantTransferState::Indeterminate&&!Read(T).Transfer.Reason.IsEmpty());
+        if(Case==1){
+            const auto Missing=Read(T).Transfer;
+            TestTrue(TEXT("unclassified grain remains pending without a false arrival"),Missing.State==EPlantTransferState::Moving&&Missing.UnclassifiedKg>0&&Missing.StableSeconds==0);
+            T.Observe(F.P,3,true,false);
+            const auto Reentered=Read(T).Transfer;
+            TestTrue(TEXT("reentry restores measured mass on the same transfer"),Reentered.Id==Missing.Id&&Reentered.State==EPlantTransferState::Moving&&Reentered.UnclassifiedKg==0&&Reentered.RemainingKg==Reentered.BaselineKg);
+            continue;
+        }
+        TestTrue(TEXT("old pipe / inflow / receiver discharge prevent completion"),Read(T).Transfer.State==EPlantTransferState::Indeterminate&&!Read(T).Transfer.Reason.IsEmpty());
         if(Case==2)TestTrue(TEXT("inflow explains the affected region"),Read(T).Transfer.Reason.Contains(TEXT("칭량호퍼에 새 원료")));
         if(Case==4)TestTrue(TEXT("old receiver departure has its own cause"),Read(T).Transfer.Reason.Contains(TEXT("기존 수취 원료")));
         T.Observe(F.P,20,false,false);TestTrue(TEXT("indeterminate cannot recover silently"),Read(T).Transfer.State==EPlantTransferState::Indeterminate);

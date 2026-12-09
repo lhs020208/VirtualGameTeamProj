@@ -106,8 +106,7 @@ bool FProcessAutoRun::TickRecovery(FProcessControlMachine& M,double Now,const FP
 {
  if(State.Stage<EProcessAutoStage::RecoveryAdmit||State.Stage>EProcessAutoStage::RecoveryCloseOutlet)return false;
  const auto& S=M.Snapshot;
- if(Now-EnteredWall>Settings.StageWallSeconds){Fail(TEXT("배치 재개 작업자 응답 시간 초과"),M,Now,Send);return true;}
- if(!S.Recovery.ForeignIds.IsEmpty()||S.SupplyABatch.ForeignCount||S.SupplyABatch.UnknownCount){Fail(TEXT("재개 준비 중 원료 이력/현재 위치 변경 · 전체 정지"),M,Now,Send);return true;}
+ if(!S.Recovery.ForeignIds.IsEmpty()||S.SupplyABatch.ForeignCount||S.SupplyABatch.UnknownCount){State.Reason=TEXT("재개 준비 중 원료 이력·현재 위치 재관측 중");return true;}
  const auto Go=[&](EProcessCommand C,const TCHAR* Id,double V,EProcessAutoStage N){return Command(C,Id,V,N,M,Now,Send);};
  switch(State.Stage){
  case EProcessAutoStage::RecoveryAdmit:Go(EProcessCommand::RecoverBatch,TEXT("plant"),0,EProcessAutoStage::RecoveryRun);break;

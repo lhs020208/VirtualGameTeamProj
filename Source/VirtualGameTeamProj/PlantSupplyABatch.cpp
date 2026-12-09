@@ -174,10 +174,10 @@ void FPlantSupplyABatch::Observe(const std::vector<powder::Grain>& P,double Time
     }
     if(Feed.OpeningRevision<=0)return;
     if(Feed.MixerKg>0&&Feed.FirstArrivalSimulationSeconds<0)Feed.FirstArrivalSimulationSeconds=Time;
-    if(State.ForeignCount||State.UnknownCount||State.SourceCount||State.ConnectorCount||State.WeighingCount||State.PipeCount){
+    if(State.ForeignCount||State.SourceCount||State.ConnectorCount||State.WeighingCount||State.PipeCount){
         Feed.State=EPlantTransferState::Indeterminate;Feed.Reason=TEXT("배치 외 원료 유입·기존 혼합 원료 이동 또는 대상 입자 구역 이탈");}
     if(Feed.State==EPlantTransferState::Indeterminate){StableSince=-1;Feed.StableSeconds=0;return;}
-    const bool Within=Feed.ReceiverKg<=Criteria.WeighingResidualKg&&Feed.ConnectorKg<=Criteria.PipeResidualKg&&
+    const bool Within=State.UnknownCount==0&&Feed.ReceiverKg<=Criteria.WeighingResidualKg&&Feed.ConnectorKg<=Criteria.PipeResidualKg&&
         FMath::Abs(Feed.MixerKg-Feed.BaselineKg)<=Criteria.MassErrorKg&&Feed.AdditionalInflowCount==0;
     if(!Within){StableSince=-1;Feed.StableSeconds=0;Feed.State=EPlantTransferState::Moving;Feed.Reason=TEXT("수취호퍼·혼합 연결부 잔류 확인 중");return;}
     if(StableSince<0)StableSince=Time;Feed.StableSeconds=Time-StableSince;
@@ -370,11 +370,11 @@ bool FPlantSupplyABatch::FinalizeDose(const std::vector<powder::Grain>& P,double
   if(State.SourceCount!=0||WeighingIds.Num()!=State.InitialCount){
    RejectDose(Revision,TEXT("전량 계량분의 마지막 입자 도착 미확인"));return false;
   }
- }else if(RequiredCount>0){
-  if(WeighingIds.Num()!=RequiredCount){RejectDose(Revision,TEXT("WH-101 실제 도착 ID 수와 확정 목표 개수 불일치"));return false;}
- }else if((ToleranceKg==0 && WeighingIds.Num()!=FMath::RoundToInt(TargetKg/Mass.ForSource(Sequential.ActiveSupplier))) ||
-    FMath::Abs(State.DoseFinalKg-TargetKg)>ToleranceKg+1e-12){
-  RejectDose(Revision,FString::Printf(TEXT("계량 범위 벗어남 · 목표 %.9f g ± %.9f g · 실제 도착 %.9f g · 계량 편차 %+.9f g · 계량 확정 거부"),TargetKg*1000,ToleranceKg*1000,State.DoseFinalKg*1000,(State.DoseFinalKg-TargetKg)*1000));return false;}
+ }
+ const bool OutsideTolerance=RequiredCount>0?WeighingIds.Num()!=RequiredCount:
+     FMath::Abs(State.DoseFinalKg-TargetKg)>ToleranceKg+1e-12;
+ const FString Verdict=!FullStock&&OutsideTolerance?
+     TEXT("허용 범위 밖 · 실측량으로 계량 확정"):TEXT("작업자 계량 확정");
  SelectedDose.Init(0,IsA.Num());for(int32 I:WeighingIds)SelectedDose[I]=1;
  State.TotalCount=WeighingIds.Num();State.TotalKg=State.DoseFinalKg;State.DoseFinalized=true;State.DoseFinalizeRevision=Revision;
  auto& Material=Sequential.Materials[Sequential.ActiveSupplier];
@@ -387,10 +387,10 @@ bool FPlantSupplyABatch::FinalizeDose(const std::vector<powder::Grain>& P,double
  }
  Material.Weighing.EverArrived=SeenInWeigher.Num();Material.Weighing.EverKg=SeenKg;
  Material.Weighing.ArrivedCount=WeighingIds.Num();Material.Weighing.ArrivedKg=State.DoseFinalKg;
- Material.Weighing.Capture=CaptureRevision;Material.Weighing.Seconds=Time;Material.Weighing.Rejected=false;Material.Weighing.DecisionSeconds=Time;Material.Weighing.DecisionReason=TEXT("작업자 계량 확정");
+ Material.Weighing.Capture=CaptureRevision;Material.Weighing.Seconds=Time;Material.Weighing.Rejected=false;Material.Weighing.DecisionSeconds=Time;Material.Weighing.DecisionReason=Verdict;
  Material.TargetKg=TargetKg;Material.ToleranceKg=ToleranceKg;Material.FinalKg=State.DoseFinalKg;Material.FinalSimulationSeconds=Time;
  Cohorts[Sequential.ActiveSupplier]=SelectedDose;
- State.DoseReason=TEXT("작업자 최종 계량 확정 · 허용 범위 내 실제 입자만 이송 대상으로 고정");
+ State.DoseReason=Verdict;
  Observe(P,Time);return State.Valid;
 }
 

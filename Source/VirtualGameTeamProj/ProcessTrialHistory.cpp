@@ -102,6 +102,8 @@ void FProcessTrialHistory::Observe(const FPlantSimulationSnapshot& S,const FProc
   const bool Confirmed=W&&W->DecisionSeconds>=0&&!W->Rejected;
   const double Decision=W&&W->DecisionSeconds>=0?W->DecisionSeconds:Stop;
   FString Verdict=Confirmed?(Full?TEXT("전량 확인 · 계량 확정"):ByCount?TEXT("목표 개수 충족 · 계량 확정"):TEXT("허용 범위 내 · 계량 확정")):W&&W->Rejected?TEXT("계량 확정 거부"):Cancelled?TEXT("시험 취소 · 계량 미확정"):Interrupted?TEXT("운전 중단 · 계량 미확정"):TEXT("계량 미확정");
+  if(Confirmed&&(ByCount?W->ArrivedCount!=Target:FMath::Abs(W->ArrivedKg-Kg)>A.DoseFor(I,true)+1e-12))
+   Verdict=TEXT("허용 범위 밖 · 실측량으로 계량 확정");
   if(W&&!W->DecisionReason.IsEmpty()&&!Confirmed)Verdict+=TEXT(" · ")+W->DecisionReason;
   if(!Confirmed&&!(W&&W->Rejected)&&!Cancelled&&!Interrupted&&W&&W->AwaitingStability)Verdict=TEXT("칭량 안정 대기");
   if(!Confirmed&&!(W&&W->Rejected)&&!A.Active&&!A.Reason.IsEmpty())Verdict+=TEXT(" · ")+A.Reason;

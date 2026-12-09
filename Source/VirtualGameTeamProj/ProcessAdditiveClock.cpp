@@ -32,7 +32,7 @@ bool FProcessAutoRun::TickAdditiveClock(FProcessControlMachine& M,double Now,con
   const bool ReadyByDue=S.SequentialBatch.AdditiveReady&&S.SequentialBatch.AdditiveReadySeconds>=0&&S.SequentialBatch.AdditiveReadySeconds<=State.AdditiveDueSeconds;
   if(!ReadyByDue){
    State.AdditiveStatus=TEXT("예약 준비 미완료 · 늦은 자동 투입 취소");
-   Fail(FString::Printf(TEXT("예약 준비 미완료 · N=%.6f초 / 예약시각 %.9f / 현재 %.9f · %s · 연결부 %d개 / 칭량 %.6f g / 수취 %.6f g · 출구 닫힘·전체 정지"),
+   Fail(FString::Printf(TEXT("예약 준비 미완료 · N=%.6f초 / 예약시각 %.9f / 현재 %.9f · %s · 연결부 %d개 / 칭량 %.6f g / 수취 %.6f g · 투입 명령 보류"),
     State.AdditiveDelaySeconds,State.AdditiveDueSeconds,S.PhysicalSeconds,*StageText(State.Stage),S.SupplyABatch.ConnectorCount,
     S.WeighingMass.Kg*1000,S.ReceiverMass.Kg*1000),M,Now,Send);return true;
   }

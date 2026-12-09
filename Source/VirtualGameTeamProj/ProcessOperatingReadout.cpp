@@ -250,7 +250,10 @@ ProcessOperatingReadout::FDose ProcessOperatingReadout::WeighingResult(const FPl
  const bool Rejected=ActiveSample&&R.Rejected;
  const bool Known=R.ArrivedCount>=0&&(Accepted||Rejected||(ActiveSample&&S.SupplyABatch.Valid&&R.Seconds==S.PhysicalSeconds));
  FString Verdict;
- if(Accepted)Verdict=ByCount?TEXT("계량 확정"):TEXT("허용 범위 내 · 계량 확정");
+ if(Accepted){
+  const bool Outside=ByCount?R.ArrivedCount!=GoalCount:FMath::Abs(R.ArrivedKg-GoalKg)>A.DoseFor(I,true)+1e-12;
+  Verdict=Outside?TEXT("허용 범위 밖 · 실측량으로 계량 확정"):ByCount?TEXT("계량 확정"):TEXT("허용 범위 내 · 계량 확정");
+ }
  else if(Rejected)Verdict=TEXT("계량 확정 거부");
  else if(A.RecoveryPending)Verdict=TEXT("계량 중단");
  else if(Known&&A.Active&&(R.AwaitingStability||A.Stage==Stage::WeighingStable))Verdict=TEXT("칭량 안정 대기");

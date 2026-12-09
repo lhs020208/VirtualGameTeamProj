@@ -165,7 +165,7 @@ void UProcessControlService::ObserveOperatorWarnings(double Now)
         // Report the watchdog's observation site and its current inventory.
         // A feeding stall may occur before any particle enters the connection.
         const bool Stalled=A.StalledStage!=EProcessAutoStage::Idle && !A.RecoveryAbandoned &&
-            (A.Stage==EProcessAutoStage::Stopping || A.Stage==EProcessAutoStage::Failed || A.RecoveryPending);
+            (A.Active || A.Stage==EProcessAutoStage::Failed || A.RecoveryPending);
         SetOperatorWarning(TEXT("stall"),Id,Stalled,Label,
             Count>0?FString::Printf(TEXT("입자 %d개 남음 · 이송 정체 감지"),Count):FString(TEXT("잔량 분포 변화 없음 · 이송 정체 감지")),
             TEXT("장비 상세에서 원료 위치를 확인하세요."));
